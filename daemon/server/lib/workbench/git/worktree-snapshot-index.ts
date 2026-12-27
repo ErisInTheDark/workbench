@@ -102,8 +102,8 @@ export default class WorktreeSnapshotIndex {
       throw error;
     });
     const match = recorded ? /^([0-9a-f]+) ([0-9a-f]+)\n$/u.exec(recorded) : null;
-    if (!match || match[1]!.length !== match[2]!.length) return null;
-    return await indexChecksum(seeded, match[2]!.length / 2) === match[1] ? match[2]! : null;
+    if (!match || match[1].length !== match[2].length) return null;
+    return await indexChecksum(seeded, match[2].length / 2) === match[1] ? match[2] : null;
   }
 
   async forget() {

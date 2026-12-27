@@ -37,7 +37,7 @@ function addFields<Shape extends Record<string, number>>(target: Shape, source: 
 
 /** The attached daemon's view decides the frame (buckets, range, catalogue), since that is the build in use. */
 function frameSource<Data>(sources: readonly StatsMergeSource<Data>[]) {
-  return sources.find(({ attached }) => attached) ?? sources[0]!;
+  return sources.find(({ attached }) => attached) ?? sources[0];
 }
 
 /**
@@ -404,7 +404,7 @@ function mergeStatus(sources: readonly StatsMergeSource<Section<"status">>[]): S
 /** Every source must answer the same section; mixed sections are a caller defect. */
 export function mergeStatsSections(sources: readonly StatsMergeSource[], context: StatsMergeContext): WorkbenchStatsResponse | null {
   if (!sources.length) return null;
-  const section = sources[0]!.data.section;
+  const section = sources[0].data.section;
   if (sources.some(({ data }) => data.section !== section)) throw new Error("Stats sections from different reads cannot merge.");
   const typed = <Name extends WorkbenchStatsSection>() => sources as unknown as readonly StatsMergeSource<Section<Name>>[];
   switch (section) {

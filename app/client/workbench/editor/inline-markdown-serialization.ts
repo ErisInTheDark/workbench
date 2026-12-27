@@ -42,12 +42,12 @@ function isCodeTextLeaf(leaf: WrittenLeaf) {
 
 function getNeighbourCharacter(leaves: readonly WrittenLeaf[], fromIndex: number, direction: 1 | -1) {
   for (let index = fromIndex + direction; index >= 0 && index < leaves.length; index += direction) {
-    const leaf = leaves[index]!;
+    const leaf = leaves[index];
     if (leaf.type === "break") {
       return null;
     }
     if (leaf.type === "text" && leaf.text) {
-      return direction === 1 ? leaf.text[0]! : leaf.text.at(-1)!;
+      return direction === 1 ? leaf.text[0] : leaf.text.at(-1)!;
     }
   }
 
@@ -166,7 +166,7 @@ function chooseDelimiter(
       const touchesWord = WORD_CHARACTER.test(before ?? "") || WORD_CHARACTER.test(after ?? "");
       const partner = mark.tag === "strong" ? "em" : "strong";
       const enclosing = [...open].reverse().find((entry) => entry.mark.tag === partner);
-      const preferred = (mark.tag === "strong" ? style.strong : style.emphasis)[0]!;
+      const preferred = (mark.tag === "strong" ? style.strong : style.emphasis)[0];
       const holdsPartner = leaves.slice(start, end).some((leaf) => leaf.marks.some((candidate) => candidate.tag === partner));
       const partnerCharacter = enclosing?.delimiter[0]
         ?? (holdsPartner ? (mark.tag === "strong" ? style.emphasis : style.strong)[0] : undefined);
@@ -182,7 +182,7 @@ function chooseDelimiter(
 
 function runEnd(leaves: readonly WrittenLeaf[], start: number, mark: InlineMark) {
   let end = start;
-  while (end < leaves.length && hasMark(leaves[end]!.marks, mark)) end += 1;
+  while (end < leaves.length && hasMark(leaves[end].marks, mark)) end += 1;
   return end;
 }
 
@@ -196,7 +196,7 @@ function writeLeaves(leaves: readonly WrittenLeaf[], style: MarkdownStyle) {
   leaves.forEach((leaf, index) => {
     const marks = leaf.marks.filter((mark) => mark.tag !== "code");
     let kept = 0;
-    while (kept < open.length && hasMark(marks, open[kept]!.mark)) kept += 1;
+    while (kept < open.length && hasMark(marks, open[kept].mark)) kept += 1;
     closeFrom(kept);
 
     const opening = marks

@@ -26,7 +26,7 @@ function render(controller: OpenDesignGoController) {
     },
   } as unknown as ProviderEditor;
   controller.providers(editor);
-  return added[0]!;
+  return added[0];
 }
 
 function setup(replies: (() => Response)[]) {
@@ -64,7 +64,7 @@ test("a transient failure keeps the last listing and schedules one retry; a reje
   await controller.refresh();
   assert.equal(scheduled.length, 1);
   assert.deepEqual(render(controller).models, ["deepseek-v4.1-flash"]);
-  scheduled[0]!();
+  scheduled[0]();
   await controller.refresh();
   assert.deepEqual(render(controller), { sourceConnection: undefined, models: [] });
   assert.equal(scheduled.length, 1);

@@ -60,7 +60,7 @@ for (const toolchain of ["existing", "missing"] as const) test(`a sandboxed inst
     throw new Error(`Sandboxed install failed in ${sandbox.root}\n${log.join("").slice(-8000)}`, { cause: error });
   }
 
-  const record = JSON.parse(await fs.readFile(path.join(sandbox.dataRoot, "installation", "installation.json"), "utf8"));
+  const record = JSON.parse(await fs.readFile(path.join(sandbox.dataRoot, "installation", "installation.json"), "utf8")) as unknown;
   assert.deepEqual(record, { version: 1, root: sandbox.defaultCheckout, phase: "ready" });
   assert.equal(prompts.length, 1, "a fresh install asks for consent once");
   const head = async (cwd: string) => (await sandbox.run("git", ["rev-parse", "HEAD"], { cwd })).trim();
@@ -72,11 +72,11 @@ for (const toolchain of ["existing", "missing"] as const) test(`a sandboxed inst
     await sandbox.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetEnvironmentVariable('Path', 'User')"]),
     userPath,
   );
-  const selection = JSON.parse(await fs.readFile(path.join(sandbox.dataRoot, "installation", "toolchain.json"), "utf8"));
+  const selection = JSON.parse(await fs.readFile(path.join(sandbox.dataRoot, "installation", "toolchain.json"), "utf8")) as { kind: string; environment: { VP_HOME: string } };
   assert.equal(selection.kind, toolchain === "existing" ? "external" : "managed");
   assert.equal(selection.environment.VP_HOME, sandbox.vpHome);
   if (process.platform === "win32") {
-    const powerShell = JSON.parse(await fs.readFile(path.join(sandbox.dataRoot, "installation", "powershell.json"), "utf8"));
+    const powerShell = JSON.parse(await fs.readFile(path.join(sandbox.dataRoot, "installation", "powershell.json"), "utf8")) as { ready: boolean; executable: string; release: string };
     assert.equal(powerShell.ready, true);
     assert.equal((await sandbox.run(powerShell.executable, [
       "-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()",
@@ -96,7 +96,7 @@ for (const toolchain of ["existing", "missing"] as const) test(`a sandboxed inst
     commands: new WorkbenchBootstrapCommand({ environment: freshEnvironment, output: { write: (bytes: string | Uint8Array) => { nodeVersion += String(bytes); } } }),
   });
   await selected.runNode(sandbox.defaultCheckout, "process.versions.node", [], { cwd: sandbox.home, nodeOptions: ["-p"] });
-  const manifest = JSON.parse(await fs.readFile(path.join(sandbox.defaultCheckout, "package.json"), "utf8"));
+  const manifest = JSON.parse(await fs.readFile(path.join(sandbox.defaultCheckout, "package.json"), "utf8")) as { devEngines: { runtime: { version: string } } };
   assert.equal(nodeVersion.trim(), manifest.devEngines.runtime.version);
   if (toolchain === "missing") {
     const repaired = await sandbox.run("bash", [globalWb, "repair"], { environment: freshEnvironment });

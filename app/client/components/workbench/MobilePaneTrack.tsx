@@ -4,7 +4,7 @@
  */
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode, type Touch as ReactTouch, type TouchEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode, type Touch as ReactTouch, type TouchEvent } from "react";
 import type { WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import MobilePaneSwipeController, { type MobilePaneDestination } from "../../workbench/navigation/MobilePaneSwipeController";
 import { useWorkbenchNavigate } from "../../workbench/navigation/use-workbench-project-navigation";
@@ -55,7 +55,7 @@ export default function MobilePaneTrack({ children, pane, route, slideRef }: {
   pane: MobilePane;
   route: WorkbenchRoute;
   /** Filled with the slide-then-navigate action while mobile, for controls outside the swipe gesture. */
-  slideRef?: MutableRefObject<((destination: MobilePaneDestination) => void) | null>;
+  slideRef?: RefObject<((destination: MobilePaneDestination) => void) | null>;
 }) {
   const navigateToRoute = useWorkbenchNavigate();
   const isMobile = useMediaQuery(MOBILE_MEDIA_QUERY);
@@ -157,7 +157,7 @@ export default function MobilePaneTrack({ children, pane, route, slideRef }: {
       controller.cancel();
       return;
     }
-    const touch = event.touches[0]!;
+    const touch = event.touches[0];
     gestureStarted.current = controller.start({
       ...touchPoint(touch, event.timeStamp),
       eligibleTarget: canStartSwipe(event.target, event.currentTarget),
@@ -172,7 +172,7 @@ export default function MobilePaneTrack({ children, pane, route, slideRef }: {
       stop();
       return;
     }
-    move(event.touches[0]!, event.timeStamp);
+    move(event.touches[0], event.timeStamp);
   };
   const onTouchEnd = (event: TouchEvent<HTMLDivElement>) => {
     if (!gestureStarted.current) return;
@@ -180,7 +180,7 @@ export default function MobilePaneTrack({ children, pane, route, slideRef }: {
       stop();
       return;
     }
-    const touch = event.changedTouches[0]!;
+    const touch = event.changedTouches[0];
     move(touch, event.timeStamp);
     const destination = controller.finish(touchPoint(touch, event.timeStamp));
     dragOriginX.current = null;

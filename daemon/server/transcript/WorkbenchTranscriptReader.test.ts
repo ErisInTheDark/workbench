@@ -63,10 +63,10 @@ test("canonical pages traverse mixed-provider turns without provider reads", asy
       cursor = page.nextCursor;
     }
     assert.equal(cursor, null);
-    const unknown = await reader.readPage({ threadId, cursor: turns[0]!, recoveryAware: true });
+    const unknown = await reader.readPage({ threadId, cursor: turns[0], recoveryAware: true });
     assert.deepEqual(unknown.recovery, { mode: "previous", beforeTurnId: turns[0] });
-    repository.settle([{ kind: "providerCursor", threadId, turnId: turns[0]!, previousCursor: null }]);
-    const exhausted = await reader.readPage({ threadId, cursor: turns[0]!, recoveryAware: true });
+    repository.settle([{ kind: "providerCursor", threadId, turnId: turns[0], previousCursor: null }]);
+    const exhausted = await reader.readPage({ threadId, cursor: turns[0], recoveryAware: true });
     assert.equal(exhausted.recovery, null);
     assert.equal(exhausted.nextCursor, null);
     assert.deepEqual(exhausted.thread.turns, []);
@@ -76,7 +76,7 @@ test("canonical pages traverse mixed-provider turns without provider reads", asy
     assert.deepEqual(bestAvailable.thread.turns.map(turn => turn.id), [turns[1]]);
     assert.deepEqual(bestAvailable.thread.turnHistory.map(turn => turn.turnId), turns);
     database.prepare("DELETE FROM thread_turn_materializations WHERE turn_id = ?").run(turns[1]);
-    const missing = await reader.readPage({ threadId, cursor: turns[2]!, recoveryAware: true });
+    const missing = await reader.readPage({ threadId, cursor: turns[2], recoveryAware: true });
     assert.deepEqual(missing.thread.turns, []);
     assert.deepEqual(missing.recovery, { mode: "previous", beforeTurnId: turns[2] });
   } finally {
@@ -194,18 +194,18 @@ test("empty canonical history and retained interaction facts need no provider in
         entryKey: "browse", recordedAt: 3, session: "session", state: "completed", threadId, turnId },
     }]);
     const page = await reader.readPage({ threadId, cursor: null });
-    const generic = page.thread.turns[0]!.items.find(item => item.type === "generic");
+    const generic = page.thread.turns[0].items.find(item => item.type === "generic");
     assert.ok(generic?.type === "generic");
     assert.equal(generic.nativeType, opaque.type);
     assert.deepEqual(generic.safeValue, opaque);
     assert.deepEqual(page.questionnaireEntries[0]?.response, response);
-    const command = page.thread.turns[0]!.items.find(item => item.type === "commandExecution")!;
+    const command = page.thread.turns[0].items.find(item => item.type === "commandExecution")!;
     assert.equal(page.questionnaireEntries[0]?.insertAfterItemId, command.id);
     // Held steers come back as history beside the transcript, never inside it; dismissed ones not at all.
     assert.deepEqual(page.steerEntries.map(({ status, input }) => ({ status, input })), [
       { status: "interrupted", input: [{ type: "text", text: "retry", text_elements: [] }] },
     ]);
-    assert.equal(page.thread.turns[0]!.items.some(item => item.type === "userMessage"), false);
+    assert.equal(page.thread.turns[0].items.some(item => item.type === "userMessage"), false);
     assert.equal(page.browseResultEntries[0]?.detailText, "retained result");
     assert.equal(page.browseResultEntries[0]?.commandItemId, command.id);
     const history = await reader.history(threadId);
@@ -242,7 +242,7 @@ test("turn-scoped history reads only the named turns, and reads the whole thread
     readMetadata: async () => ({ entry: null, harness: "codex" }),
   });
   try {
-    const scoped = await reader.history(threadId, [turns[1]!]);
+    const scoped = await reader.history(threadId, [turns[1]]);
     assert.deepEqual(scoped.scopedTurnIds, [turns[1]]);
     assert.deepEqual(scoped.steerEntries.map(entry => entry.entryKey), ["steer-1"]);
 
@@ -251,7 +251,7 @@ test("turn-scoped history reads only the named turns, and reads the whole thread
     assert.deepEqual(whole.steerEntries.map(entry => entry.entryKey), ["steer-0", "steer-1"]);
 
     database.prepare("DELETE FROM thread_turn_materializations WHERE turn_id = ?").run(turns[0]);
-    const fallback = await reader.history(threadId, [turns[0]!]);
+    const fallback = await reader.history(threadId, [turns[0]]);
     assert.equal("scopedTurnIds" in fallback, false, "an unmaterialised turn cannot be read alone");
     assert.deepEqual(fallback.steerEntries.map(entry => entry.entryKey), ["steer-1"]);
   } finally { database.close(); }
@@ -277,9 +277,9 @@ test("held steers equal whole-history undelivered steers without reading the tra
     nativeTurnId: NativeTurnIdSchema.parse(`native-${index}`), state: "completed" as const,
     createdAt: index + 1, startedAt: index + 1, endedAt: index + 2, durationMs: 1,
   })),
-  steer(turns[0]!, "on-expired-turn", "interrupted"),
-  steer(turns[1]!, "pending", "pending"), steer(turns[1]!, "failed", "failed"),
-  steer(turns[1]!, "dismissed", "dismissed"), steer(turns[1]!, "delivered", "sent")]);
+  steer(turns[0], "on-expired-turn", "interrupted"),
+  steer(turns[1], "pending", "pending"), steer(turns[1], "failed", "failed"),
+  steer(turns[1], "dismissed", "dismissed"), steer(turns[1], "delivered", "sent")]);
   database.prepare("DELETE FROM thread_turn_materializations WHERE turn_id = ?").run(turns[0]);
   const reader = new WorkbenchTranscriptReader({
     readSnapshot: async request => repository.read(request),
@@ -343,7 +343,7 @@ test("canonical pages retain delivered steer state and stored context usage", as
   });
   try {
     const page = await reader.readPage({ threadId, cursor: null });
-    const item = page.thread.turns[0]!.items[0]!;
+    const item = page.thread.turns[0].items[0]!;
     assert.deepEqual(getWorkbenchInputState(item), { kind: "steer", status: "sent" });
     assert.equal(page.steerEntries[0]?.canonicalItemId, item.id);
     assert.equal(page.steerEntries[0]?.clientUserMessageId, "client-steer");

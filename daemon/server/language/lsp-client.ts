@@ -11,7 +11,7 @@ export function dxlintInitializeParams(roots: readonly string[]) {
   return {
     processId: process.pid,
     clientInfo: { name: "Workbench" },
-    rootUri: pathToFileURL(roots[0]!).href,
+    rootUri: pathToFileURL(roots[0]).href,
     workspaceFolders: roots.map(folder => ({ uri: pathToFileURL(folder).href, name: path.basename(folder) })),
     // Projects are the user's own, as trusted as their project-scoped MCP servers, so `.dx` commands run.
     initializationOptions: { scanWorkspace: true, inspectHover: false, runCommands: true },

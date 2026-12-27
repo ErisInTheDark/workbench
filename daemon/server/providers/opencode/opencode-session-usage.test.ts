@@ -26,19 +26,19 @@ test("each turn carries the session total through its last message, counting com
   ], null);
   assert.deepEqual(usages.map(usage => usage.nativeTurnId), ["one", "two"]);
   assert.deepEqual(inputs(usages), [13, 18]);
-  assert.equal(usages[0]!.cumulative.outputTokens, 5);
+  assert.equal(usages[0].cumulative.outputTokens, 5);
 });
 
 test("a turn without model calls still gets a row carrying the previous total", () => {
   const { usages } = openCodeTurnUsage([user("one"), assistant("a1", 10), user("two"), idle("end")], null);
   assert.deepEqual(inputs(usages), [10, 10]);
-  assert.equal(usages[1]!.model, null);
+  assert.equal(usages[1].model, null);
 });
 
 test("the heaviest model names the turn and a second model flags the mix", () => {
   const [usage] = openCodeTurnUsage([user("one"), assistant("helper", 2, { model: "mini" }), assistant("main", 50)], null).usages;
-  assert.equal(usage!.model, "go/flash");
-  assert.equal(usage!.mixedModels, true);
+  assert.equal(usage.model, "go/flash");
+  assert.equal(usage.mixedModels, true);
 });
 
 test("continuing from a checkpoint matches a full read and rewrites only the turns that grew", () => {
@@ -56,7 +56,7 @@ function thread(sessions: Record<string, SessionMessageInfo[]>, admitted: Set<st
   const client = {
     message: {
       list: async (input: { sessionID: string; cursor?: string }) => {
-        const descending = [...sessions[input.sessionID]!].reverse();
+        const descending = [...sessions[input.sessionID]].reverse();
         const start = input.cursor ? Number(input.cursor) : 0;
         const data = descending.slice(start, start + pageSize);
         listed += data.length;

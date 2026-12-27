@@ -40,7 +40,7 @@ const autoCompact = z.object({ settings: ThreadAutoCompactSettingsSchema }).stri
 const autoResume = z.object({ settings: ThreadAutoResumeSettingsSchema }).strict();
 const profiles = z.object({ profiles: z.array(z.object({
   lastUsedAt: z.number().int().nonnegative().nullable().default(null),
-}).passthrough()) }).passthrough();
+}).loose()) }).loose();
 
 export const settingsDaemonRequests = {
   "command-approvals/read": defineDaemonRequest<CommandApprovalRead, CommandApprovalSnapshot>()({

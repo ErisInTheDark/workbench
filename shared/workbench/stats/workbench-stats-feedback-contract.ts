@@ -35,13 +35,13 @@ export const WORKBENCH_FEEDBACK_SORTS = ["importance", "newest"] as const;
 export type WorkbenchFeedbackSort = typeof WORKBENCH_FEEDBACK_SORTS[number];
 
 const count = z.number().int().nonnegative();
-const unit = z.number().finite().min(0).max(1);
+const unit = z.number().min(0).max(1);
 
 export const WorkbenchFeedbackItemSchema = z.object({
   id: count,
   category: WorkbenchFeedbackCategorySchema,
   channel: WorkbenchFeedbackChannelSchema,
-  createdAt: z.number().finite().nonnegative(),
+  createdAt: z.number().nonnegative(),
   /** The daemon storing the report, once merged across machines; ids are only unique per daemon. */
   daemonId: z.string().min(1).nullish(),
   harness: ProviderKeySchema.nullable(),
@@ -55,9 +55,9 @@ export const WorkbenchFeedbackItemSchema = z.object({
   reasoningEffort: z.string().max(50).nullable(),
   report: z.string().max(4_000),
   /** When the report was resolved; null while it is open or archived. */
-  resolvedAt: z.number().finite().nonnegative().nullable().default(null),
+  resolvedAt: z.number().nonnegative().nullable().default(null),
   /** When the report was archived, set aside unresolved; null while it is open or resolved. */
-  archivedAt: z.number().finite().nonnegative().nullable().default(null),
+  archivedAt: z.number().nonnegative().nullable().default(null),
   /** False when the author's model is missing from the trust registry and scored at its median. */
   scored: z.boolean(),
   /** Null once the authoring thread is gone. */

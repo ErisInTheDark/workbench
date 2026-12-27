@@ -95,7 +95,7 @@ export default class ThreadSkillExtensionsController {
     this.#flight?.abort();
     this.#flight = null;
     if (!enabled) {
-      this.#apply({ matchers: [], components: [], styles: [], failures: [] }, generation);
+      void this.#apply({ matchers: [], components: [], styles: [], failures: [] }, generation);
       return;
     }
     const flight = this.#flight = new AbortController();

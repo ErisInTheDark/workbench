@@ -166,7 +166,7 @@ test("logs background metadata failures without rejecting Browse execution", asy
   controller.record(createEvent("status"), await controller.captureOrigin("thread-1"));
   await controller.waitForIdle();
   assert.equal(errors.length, 1);
-  assert.match(errors[0]!, /result origin failed\n.*thread unavailable/u);
+  assert.match(errors[0], /result origin failed\n.*thread unavailable/u);
 });
 
 test("delayed results keep their originating command after a newer turn starts", async () => {
@@ -208,7 +208,7 @@ test("screenshot delivery never wakes stopped targets and propagates delivery fa
   const controller = controllerWith({
     readThread: async () => {
       const response = createThreadResponse("turn-1");
-      if (!active) response.thread.turns[0]!.status = "completed";
+      if (!active) response.thread.turns[0].status = "completed";
       return response;
     },
     screenshot: async () => { injections++; throw new Error("provider rejected injection"); },

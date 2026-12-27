@@ -198,7 +198,7 @@ export function parseGitArcStatus(output: string) {
     const lines = output.trim() && output.trim() !== EMPTY_STATUS ? output.trim().split(/\r?\n/u) : [];
     const seen = new Set<string>();
     for (let index = 0; index < lines.length; index++) {
-      const line = lines[index]!;
+      const line = lines[index];
       const separator = line.indexOf(":");
       const label = separator < 0 ? line : line.slice(0, separator);
       const value = separator < 0 ? "" : line.slice(separator + 1).trimStart();
@@ -219,7 +219,7 @@ export function parseGitArcStatus(output: string) {
           const match = /^("(?:[^"\\]|\\.)*") pending (.+)$/u.exec(value);
           const layers = result.stacked ?? [];
           if (!match || typeof layers === "number") throw new Error("Invalid stacked layer.");
-          result.stacked = [...layers, { title: unquote(match[1]!), pending: splitList(match[2]!).map(readProposal) }];
+          result.stacked = [...layers, { title: unquote(match[1]), pending: splitList(match[2]).map(readProposal) }];
           break;
         }
         case "Stacked layers":
@@ -238,7 +238,7 @@ export function parseGitArcStatus(output: string) {
           result.unavailable = splitList(value).map(entry => {
             const match = /^(\S+) ("(?:[^"\\]|\\.)*") because ("(?:[^"\\]|\\.)*")$/u.exec(entry);
             if (!match) throw new Error("Invalid unavailable summary.");
-            return { proposalId: unquote(match[1]!), title: unquote(match[2]!), reason: unquote(match[3]!) };
+            return { proposalId: unquote(match[1]), title: unquote(match[2]), reason: unquote(match[3]) };
           });
           break;
         case "Dirty claims": result.dirtyClaims = parseSummary(value); break;
@@ -255,7 +255,7 @@ export function parseGitArcStatus(output: string) {
           result.dirtStashes = splitList(value).map(entry => {
             const match = DIRT_STASH_PATTERN.exec(entry);
             if (!match) throw new Error("Invalid dirt stash summary.");
-            return { name: match[1]!, fileCount: Number(match[2]) };
+            return { name: match[1], fileCount: Number(match[2]) };
           });
           break;
         case "Unclaimed dirt": result.unclaimedDirt = parseSummary(value); break;
@@ -308,7 +308,7 @@ export function parseGitArcStatus(output: string) {
             if (!match) throw new Error("Invalid comparison row.");
             evidence.comparison.push({
               kind: match[1] === "A" ? "add" : match[1] === "D" ? "delete" : "update",
-              additions: Number(match[2]), deletions: Number(match[3]), path: unquote(match[4]!), binary: Boolean(match[5]),
+              additions: Number(match[2]), deletions: Number(match[3]), path: unquote(match[4]), binary: Boolean(match[5]),
             });
           }
           if (lines[++index] !== formatGitArcDriftComparison(evidence.comparison).at(-1)) throw new Error("Invalid comparison totals.");

@@ -39,7 +39,7 @@ test("a vis page streams from the daemon that owns it, path and query intact, ke
   const response = await f.get(`/${DAEMON}/${SESSION}/live/static/a%20b.png?wb-r=3`);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("content-security-policy"), "default-src 'self'");
-  const forwarded = new URL(f.fetched[0]!);
+  const forwarded = new URL(f.fetched[0]);
   assert.equal(forwarded.pathname, `/daemon/vis/${SESSION}/live/static/a%20b.png`);
   assert.equal(forwarded.searchParams.get("wb-r"), "3");
   assert.equal(forwarded.searchParams.get("wb-daemon"), DAEMON);

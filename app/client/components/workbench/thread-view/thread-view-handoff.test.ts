@@ -28,7 +28,7 @@ function turns(withInput: boolean, threadId = "accepted"): ThreadTurnsSlice {
   };
   if (withInput) projection.display.segments.push({
     id: "turn", turnId: "turn", isFirstForTurn: true, isLastForTurn: true,
-    kind: "canonical", ownsCanonicalTerminal: true, items: projection.turns[0]!.items,
+    kind: "canonical", ownsCanonicalTerminal: true, items: projection.turns[0].items,
   });
   return { ...EMPTY_THREAD_STORE_STATE.turns, transcript: { status: "ready", threadId, projection } };
 }

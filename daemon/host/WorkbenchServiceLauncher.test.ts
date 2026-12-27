@@ -77,7 +77,7 @@ test("a host that restarts before publication logs each observed run", async con
     read: async () => null,
     acquire: async () => ({ dispose: async () => {} }),
     waitForChange: async () => {},
-    startup: { start: async () => "before", status: async () => runs[Math.min(polls++, runs.length - 1)]! },
+    startup: { start: async () => "before", status: async () => runs[Math.min(polls++, runs.length - 1)] },
     log: entry => lines.push(text(entry)),
   });
   context.after(() => launcher.close());

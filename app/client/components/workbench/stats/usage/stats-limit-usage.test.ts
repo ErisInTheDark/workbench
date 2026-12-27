@@ -173,6 +173,6 @@ test("each provider follows its longest window, scaled to a week of that allowan
     limit([sample(0.1 * hour, 0), sample(0.5 * hour, 3)], { harness: "claude", limitId: "claude" }),
   ], hours);
   assert.deepEqual(usage.map(({ harness }) => harness), ["claude", "codex"]);
-  assert.deepEqual(round(usage[0]!.values), [3, 0, 0, 0, 0, 0]);
-  assert.deepEqual(round(usage[1]!.values).map((value) => value === null ? null : Math.round(value * 10) / 10), [30, 0, 0, 0, 0, 0]);
+  assert.deepEqual(round(usage[0].values), [3, 0, 0, 0, 0, 0]);
+  assert.deepEqual(round(usage[1].values).map((value) => value === null ? null : Math.round(value * 10) / 10), [30, 0, 0, 0, 0, 0]);
 });

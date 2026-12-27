@@ -147,7 +147,7 @@ export default function WorkbenchSvgEditorView({
     if (!parsed.ok) return [];
     let colorIndex = 0;
     return parsed.elements.flatMap(element => SVG_SEGMENT_TAGS.has(element.name) ? getSvgSegments(element).map(segment => ({
-      segment, color: SVG_SEGMENT_PALETTE[colorIndex++ % SVG_SEGMENT_PALETTE.length]!.sourceClass,
+      segment, color: SVG_SEGMENT_PALETTE[colorIndex++ % SVG_SEGMENT_PALETTE.length].sourceClass,
     })) : []);
   }, [parsed]);
 

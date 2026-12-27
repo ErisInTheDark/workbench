@@ -82,8 +82,8 @@ export function toolFileActivitySourceSql(source: ToolFileActivitySource) {
 /** Patch targets of one `apply_patch` body, in the order its headers first name them. */
 function patchPaths(text: string) {
   const paths = new Set<string>();
-  for (const match of text.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gmu)) paths.add(match[1]!.trim());
-  for (const match of text.matchAll(/^\*\*\* Move to: (.+)$/gmu)) paths.add(match[1]!.trim());
+  for (const match of text.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gmu)) paths.add(match[1].trim());
+  for (const match of text.matchAll(/^\*\*\* Move to: (.+)$/gmu)) paths.add(match[1].trim());
   return [...paths];
 }
 

@@ -304,7 +304,7 @@ test("one sender's messages in one delivery state share a bubble even when anoth
   assert.deepEqual(runs.map(run => [run.deliveryState, run.items.map(item => item.id)]), [
     [null, ["d1", "d2"]], [null, ["i1", "i2"]], ["unsent", ["i-held", "i-held-2"]], ["unsent", ["d-held"]], ["pending", ["i-pending"]],
   ]);
-  assert.deepEqual(runs[1]!.messages.map(message => message.message), ["i1", "i2"]);
+  assert.deepEqual(runs[1].messages.map(message => message.message), ["i1", "i2"]);
 });
 
 test("ordinary messages and non-message items remain steer grouping boundaries", () => {
@@ -441,11 +441,11 @@ test("completed user file messages join commentary as the Markdown the user read
   const blocks = buildRenderableBlocks(items);
 
   assert.equal(blocks[0]?.kind, "agentCommentarySequence");
-  assert.deepEqual(getRenderableBlockItems(blocks[0]!).map(item => item.type === "agentMessage" ? item.text : null), [
+  assert.deepEqual(getRenderableBlockItems(blocks[0]).map(item => item.type === "agentMessage" ? item.text : null), [
     "note", "direct\nreport", "deferred\nreport",
   ]);
   assert.notEqual(blocks.at(-1)?.kind, "agentCommentarySequence");
-  assert.equal(getRenderableBlockItems(buildRenderableBlocks(items)[0]!)[1], getRenderableBlockItems(blocks[0]!)[1], "rebuilds keep each message's identity");
+  assert.equal(getRenderableBlockItems(buildRenderableBlocks(items)[0])[1], getRenderableBlockItems(blocks[0])[1], "rebuilds keep each message's identity");
 });
 
 test("every CLI command with a dedicated renderer stays visible", () => {

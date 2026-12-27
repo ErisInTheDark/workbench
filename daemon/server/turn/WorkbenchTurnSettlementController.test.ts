@@ -162,7 +162,7 @@ test("the cold sweep retires abandoned holds on any thread, past one thread's fa
   }
   const retired = f.recorded as Array<{ kind: string; threadId: string; before: number }>;
   assert.deepEqual(retired.map(({ kind, threadId }) => `${kind}:${threadId}`), ["abandonedHolds:idle-a", "abandonedHolds:idle-b"]);
-  assert.ok(retired.every(observation => observation.before >= before && observation.before === retired[0]!.before));
+  assert.ok(retired.every(observation => observation.before >= before && observation.before === retired[0].before));
   assert.equal(f.warnings.filter(line => /broken.*disk gone/u.test(line)).length, 1);
 });
 

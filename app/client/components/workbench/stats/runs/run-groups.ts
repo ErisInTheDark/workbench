@@ -46,5 +46,5 @@ const SHADES = [
 ];
 
 export function runPhaseShade(index: number, count: number) {
-  return SHADES[Math.min(SHADES.length - 1, Math.round(index / Math.max(1, count - 1) * (SHADES.length - 1)))]!;
+  return SHADES[Math.min(SHADES.length - 1, Math.round(index / Math.max(1, count - 1) * (SHADES.length - 1)))];
 }

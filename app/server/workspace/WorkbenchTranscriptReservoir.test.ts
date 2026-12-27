@@ -98,7 +98,7 @@ function result(threadId: string, itemId: string, text: string, hasMore = false)
 
 function turnResult(itemId: string, turnIndex: number, hasMore: boolean): WorkbenchTranscriptPrefetchResult {
   const base = result("thread", itemId, itemId, hasMore);
-  const envelope = base.envelopes[0]!;
+  const envelope = base.envelopes[0];
   const turnId = `turn-${turnIndex}`;
   const rows = {
     ...envelope.snapshot.rows,
@@ -119,11 +119,11 @@ function turnResult(itemId: string, turnIndex: number, hasMore: boolean): Workbe
 function typedResult(items: ReadonlyArray<readonly [string, string]>, firstTurn: number, hasMore: boolean): WorkbenchTranscriptPrefetchResult {
   const pages = items.map(([itemId, type], index) => {
     const page = turnResult(itemId, firstTurn + index, hasMore);
-    const envelope = page.envelopes[0]!;
+    const envelope = page.envelopes[0];
     const rows = { ...envelope.snapshot.rows, threadItems: envelope.snapshot.rows.threadItems.map(item => ({ ...item, type: type as never })) };
     return { ...page, envelopes: [{ ...envelope, snapshot: { ...envelope.snapshot, rows } }] };
   });
-  return { ...pages[0]!, envelopes: pages.flatMap(page => page.envelopes) };
+  return { ...pages[0], envelopes: pages.flatMap(page => page.envelopes) };
 }
 
 test("demand credit counts visible rows: a stretch of work is one row, and a cache short of rows fetches older items", async context => {
@@ -342,7 +342,7 @@ test("one daemon refill advances fairly between active threads without building 
   const waiting = reservoir.open({ consumerId: "waiting", daemonId: "daemon", generation: 1, threadId: "waiting" });
   const busyDemand = busy.demand(1);
   const waitingDemand = waiting.demand(1);
-  busy.demand(10);
+  void busy.demand(10);
   assert.deepEqual(order, ["busy"]);
   assert.equal(reservoir.getDiagnostics().refillIntents, 2);
 

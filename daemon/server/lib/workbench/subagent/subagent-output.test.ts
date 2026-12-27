@@ -216,10 +216,10 @@ test("the profile list leads with described profiles and keeps the user's own ap
 
   const mixed = profileBlocks(renderSubagentProfilesOutput(library, null, { all: true }));
   assert.equal(mixed.length, 2);
-  assert.match(mixed[0]!, /worker[\s\S]*use for small edits/u);
-  assert.doesNotMatch(mixed[0]!, /own-/u);
-  assert.match(mixed[1]!, /own-a[\s\S]*own-b/u);
-  assert.doesNotMatch(mixed[1]!, /worker/u);
+  assert.match(mixed[0], /worker[\s\S]*use for small edits/u);
+  assert.doesNotMatch(mixed[0], /own-/u);
+  assert.match(mixed[1], /own-a[\s\S]*own-b/u);
+  assert.doesNotMatch(mixed[1], /worker/u);
 
   const hidden = renderSubagentProfilesOutput(library);
   assert.match(hidden, /worker/u);
@@ -228,8 +228,8 @@ test("the profile list leads with described profiles and keeps the user's own ap
 
   const undescribed = profileBlocks(renderSubagentProfilesOutput([listedProfile("own-a"), listedProfile("own-b")]));
   assert.equal(undescribed.length, 1);
-  assert.equal(undescribed[0]!.split("\n")[0], mixed[0]!.split("\n")[0]);
-  assert.match(undescribed[0]!, /own-a[\s\S]*own-b/u);
+  assert.equal(undescribed[0].split("\n")[0], mixed[0].split("\n")[0]);
+  assert.match(undescribed[0], /own-a[\s\S]*own-b/u);
 
   assert.doesNotMatch(renderSubagentProfilesOutput([]), /profileId/u);
 });

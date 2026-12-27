@@ -28,6 +28,7 @@ async function openFixture(directory: string) {
   }
   const panel = await MountedFilePanel.open("");
   await panel.replaceHtml(html!.trim());
+  // dxlint-ignore es-no-unnecessary-type-assertion:non-null -- tsc needs it, dxlint #779
   return { panel, source: html!, words: renderedWords(html!), fromMarkdown: false };
 }
 

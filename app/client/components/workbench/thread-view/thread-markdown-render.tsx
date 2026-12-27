@@ -175,7 +175,7 @@ function linksThreadIds (options: ThreadRenderOptions) {
 /** Plain text, with kaomoji kept whole in their own font and standalone uuids drawn as thread chips. */
 function renderThreadText (text: string, options: ThreadRenderOptions, key: string): ReactNode {
   const parts = splitKaomoji(text);
-  if (parts.length === 1 && parts[0]!.kind === "text") return renderThreadMentionText(text, options, key);
+  if (parts.length === 1 && parts[0].kind === "text") return renderThreadMentionText(text, options, key);
   return parts.map((part, index) => part.kind === "text"
     ? <Fragment key={`${key}-k${index}`}>{renderThreadMentionText(part.text, options, `${key}-k${index}`)}</Fragment>
     : <span className="font-kaomoji whitespace-nowrap" key={`${key}-k${index}`}>{renderRevealedText(part.text, options, `${key}-k${index}`)}</span>);
@@ -190,7 +190,7 @@ const CODE_CELL_CLASS: Record<1 | 2, string> = {
 /** Code text, with kaomoji faces kept whole and each non-ascii glyph boxed to whole code columns. */
 function renderCodeText (text: string, options: ThreadRenderOptions, key: string): ReactNode {
   const parts = splitKaomoji(text, { decorations: false });
-  if (parts.length === 1 && parts[0]!.kind === "text") return renderRevealedText(text, options, key);
+  if (parts.length === 1 && parts[0].kind === "text") return renderRevealedText(text, options, key);
   return parts.map((part, index) => {
     const partKey = `${key}-k${index}`;
     if (part.kind === "text") return <Fragment key={partKey}>{renderRevealedText(part.text, options, partKey)}</Fragment>;
@@ -212,7 +212,7 @@ function renderCodeText (text: string, options: ThreadRenderOptions, key: string
 function renderThreadMentionText (text: string, options: ThreadRenderOptions, key: string): ReactNode {
   if (!linksThreadIds(options)) return renderRevealedText(text, options, key);
   const parts = splitThreadIdMentions(text);
-  if (parts.length === 1 && parts[0]!.kind === "text") return renderRevealedText(text, options, key);
+  if (parts.length === 1 && parts[0].kind === "text") return renderRevealedText(text, options, key);
   return parts.map((part, index) => part.kind === "text"
     ? <Fragment key={`${key}-${index}`}>{renderRevealedText(part.text, options, `${key}-${index}`)}</Fragment>
     : renderRevealedAtom(

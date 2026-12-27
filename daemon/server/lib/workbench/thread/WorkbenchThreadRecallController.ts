@@ -76,14 +76,14 @@ function expiredWarning(query: HistoryQuery, expired: readonly string[], relayed
   const shown = `${expired.length} turn(s) in this window expired by retention; only their retained user and assistant text shows.`;
   if (relayed) return `${shown} Only their own daemon can recover them.`;
   if (query.turn) return shown;
-  return `${shown} Naming a turn recovers it: \`${threadRecallTurnCommand(query.threads[0]!, expired[0]!)}\``;
+  return `${shown} Naming a turn recovers it: \`${threadRecallTurnCommand(query.threads[0]!, expired[0])}\``;
 }
 
 /** Where the latest brief's narrative starts: its plan record, after the proofs of work filed just before it; -1 without a brief. */
 function briefStart(records: readonly HistoryRecord[]) {
   let index = records.findLastIndex(record => record.kind === "plan");
   if (index < 0) return -1;
-  while (index > 0 && records[index - 1]!.kind === "proof-of-work") index -= 1;
+  while (index > 0 && records[index - 1].kind === "proof-of-work") index -= 1;
   return index;
 }
 

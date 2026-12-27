@@ -101,7 +101,7 @@ async function createController(initialProfiles: WorkbenchComposerProfile[] = []
   const persistence = new MemoryPersistence(initialProfiles);
   const targets = new MemoryTargetPersistence();
   const controller = new WorkbenchComposerProfileController();
-  controller.initializeTargetPersistence(targets);
+  void controller.initializeTargetPersistence(targets);
   await controller.initializePersistence(persistence);
   return { controller, persistence, targets };
 }
@@ -329,14 +329,14 @@ test("target edits remain ordered and sending waits for their acknowledgement", 
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   const writes: WorkbenchComposerProfileTargetSelection[] = [];
-  controller.initializeTargetPersistence({
+  void controller.initializeTargetPersistence({
     read: async () => writes.at(-1) ?? null,
     write: async (_slot, selection) => { writes.push(selection); await gate; },
   });
   const slot = { kind: "new-thread" as const, projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("project-a") };
   try {
-    controller.selectCustom(slot, CODEX_SETTINGS);
-    controller.selectCustom(slot, { ...CODEX_SETTINGS, model: "new-model" });
+    void controller.selectCustom(slot, CODEX_SETTINGS);
+    void controller.selectCustom(slot, { ...CODEX_SETTINGS, model: "new-model" });
     await Promise.resolve();
     assert.equal(writes.length, 1);
     let ready = false;
@@ -595,7 +595,7 @@ test("a pushed target does not discard the current catalogue refresh", async (co
   context.after(() => { release(); controller.dispose(); });
   persistence.read = async () => { await gate; return { profiles: [profile({ model: "fresh-definition" })] }; };
   const loading = controller.loadSelection(slot);
-  controller.observeSelection(slot, selection);
+  void controller.observeSelection(slot, selection);
   release();
   await loading;
   assert.equal(controller.resolveSettings(slot)?.model, "fresh-definition");
@@ -644,7 +644,7 @@ test("daemon target settings remain available while profile labels are loading",
   let resolveProfiles: (value: { profiles: WorkbenchComposerProfile[] }) => void = () => undefined;
   const profiles = new Promise<{ profiles: WorkbenchComposerProfile[] }>((resolve) => { resolveProfiles = resolve; });
   const controller = new WorkbenchComposerProfileController();
-  controller.initializeTargetPersistence(targets);
+  void controller.initializeTargetPersistence(targets);
   const initialization = controller.initializePersistence({
     mutate: async () => ({ profiles: [] }),
     read: async () => await profiles,
@@ -669,7 +669,7 @@ test("late reads cannot erase newer selections and missing daemon targets clear 
   const persisted = new MemoryTargetPersistence();
   let reads = 0;
   const controller = new WorkbenchComposerProfileController();
-  controller.initializeTargetPersistence({
+  void controller.initializeTargetPersistence({
     read: async (target) => ++reads === 1 ? await read : await persisted.read(target),
     write: async (target, selection) => await persisted.write(target, selection),
   });
@@ -692,7 +692,7 @@ test("late reads cannot erase newer selections and missing daemon targets clear 
   controller.materializeDraftSelection({ ...draftSlot, composerSettings: CODEX_SETTINGS, profileId: null });
   assert.deepEqual(controller.getSelection(draftSlot), { kind: "custom", settings: CODEX_SETTINGS });
   const emptyTargets = new MemoryTargetPersistence();
-  controller.initializeTargetPersistence(emptyTargets);
+  void controller.initializeTargetPersistence(emptyTargets);
   await controller.loadSelection(draftSlot);
   assert.equal(controller.resolveSettings(draftSlot), null);
   controller.dispose();

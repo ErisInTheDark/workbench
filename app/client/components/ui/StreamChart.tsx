@@ -83,7 +83,7 @@ export default function StreamChart({
   const step = count > 1 ? 100 / (count - 1) : 100;
   // A lone sample spans its own column rather than collapsing to a point.
   const columns = (run: readonly number[]) => run.length > 1 ? run.map((index) => ({ x: x(index), index }))
-    : [{ x: Math.max(0, x(run[0]!) - step / 2), index: run[0]! }, { x: Math.min(100, x(run[0]!) + step / 2), index: run[0]! }];
+    : [{ x: Math.max(0, x(run[0]) - step / 2), index: run[0] }, { x: Math.min(100, x(run[0]) + step / 2), index: run[0] }];
   const pickLeft = picked ? Math.max(0, x(picked.first) - step / 2) : 0;
   const pickRight = picked ? Math.min(100, x(picked.last) + step / 2) : 100;
   const readoutValue = (value: number | null | undefined) => value === null || value === undefined ? "unavailable" : formatValue(value);
@@ -109,7 +109,7 @@ export default function StreamChart({
   const pickMenu = (opening: { x: number; y: number }): WorkbenchContextMenuDefinition | null => {
     const index = onPick ? pointerIndex({ clientX: opening.x, clientY: opening.y }) : null;
     if (index === null || !onPick) return null;
-    const period = formatBucket(buckets[index]!);
+    const period = formatBucket(buckets[index]);
     return {
       id: `stream-chart-pick:${fade}`,
       label: period,
@@ -172,8 +172,8 @@ export default function StreamChart({
               </defs>
               {runs(entry.values, count).map((run) => {
                 const points = columns(run);
-                const top = points.map(({ x: left, index }) => ({ x: left, y: y(stacks[index]![band]!) }));
-                const bottom = points.map(({ x: left, index }) => ({ x: left, y: band ? y(stacks[index]![band - 1]!) : HEIGHT })).reverse();
+                const top = points.map(({ x: left, index }) => ({ x: left, y: y(stacks[index][band]) }));
+                const bottom = points.map(({ x: left, index }) => ({ x: left, y: band ? y(stacks[index][band - 1]) : HEIGHT })).reverse();
                 return (
                   <g key={run[0]}>
                     <path d={`${chartSmoothPath(top)} ${chartSmoothPath(bottom, "L")} Z`} fill={`url(#${fade}-${band})`} />
@@ -194,7 +194,7 @@ export default function StreamChart({
                 <span
                   className={`absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-current ring-2 ring-canvas ${entry.textClassName}`}
                   key={entry.key}
-                  style={{ top: `${y(stacks[inspected]![band]!) / HEIGHT * 100}%` }}
+                  style={{ top: `${y(stacks[inspected][band]) / HEIGHT * 100}%` }}
                 />
               );
             })}
@@ -207,13 +207,13 @@ export default function StreamChart({
       </ContextMenuCapability>
       {count ? (
         <div aria-hidden="true" className="flex justify-between text-[0.68rem] tabular-nums text-fg/muted">
-          <span>{formatBucket(buckets[0]!)}</span>
-          <span>{formatBucket(buckets[latest]!)}</span>
+          <span>{formatBucket(buckets[0])}</span>
+          <span>{formatBucket(buckets[latest])}</span>
         </div>
       ) : null}
       <figcaption className="flex min-h-10 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[0.76rem] tabular-nums" aria-live="polite">
         <span className="font-semibold text-text">
-          {count ? formatBucket(buckets[selected]!) : "No samples"}
+          {count ? formatBucket(buckets[selected]) : "No samples"}
           {/* A lone series is its own total, so only stacks repeat the sum. */}
           {series.length > 1 || total ? <span className="ml-2 font-normal text-fg/muted">{formatValue(total?.[selected] ?? totals[selected] ?? 0)}</span> : null}
         </span>

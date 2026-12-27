@@ -567,7 +567,7 @@ test("the bounded window retains the newest work and reports omitted older items
     assert.ok(facts);
     assert.equal(facts.truncated, true);
     assert.ok(facts.events.length > 0 && facts.events.length < count);
-    assert.ok(facts.events[0]!.position > 1);
+    assert.ok(facts.events[0].position > 1);
     assert.equal(facts.events.at(-1)!.position, count);
   } finally { db.close(); }
 });

@@ -54,7 +54,7 @@ test("folders colliding across daemons are told apart by hostname, never by id, 
 
 test("folders order by their newest launch, unlaunched folders keep their order below", () => {
   const folders = ["/a", "/b", "/c", "/d", "/e"].map(rootPath => folder(server, rootPath));
-  const launch = (index: number, revision: number) => ({ target: folders[index]!.target, revision });
+  const launch = (index: number, revision: number) => ({ target: folders[index].target, revision });
   const ordered = ProjectFolderOption.byRecentLaunch(folders, [
     launch(3, 4),
     launch(1, 9),

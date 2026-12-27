@@ -251,7 +251,7 @@ export default class WorkbenchNetworkController {
     const sleep = this.options.sleep ?? abortableDelay;
     const relaunching = (async () => {
       for (let attempt = immediately ? 0 : 1; ; attempt++) {
-        if (attempt > 0) await sleep(RELAUNCH_BACKOFF_MS[Math.min(attempt, RELAUNCH_BACKOFF_MS.length) - 1]!, session.signal);
+        if (attempt > 0) await sleep(RELAUNCH_BACKOFF_MS[Math.min(attempt, RELAUNCH_BACKOFF_MS.length) - 1], session.signal);
         if (session.signal.aborted || this.client !== client) return;
         try {
           await this.options.ensure(session.signal);
@@ -375,7 +375,7 @@ export default class WorkbenchNetworkController {
     });
     // Attach rejection ownership before admission: a session may retire while
     // its acknowledgement is still in flight.
-    const outcome = completed.then(() => ({ error: null }), error => ({ error }));
+    const outcome = completed.then(() => ({ error: null }), (error: unknown) => ({ error }));
     try {
       const response = await client.request({ method: "service/reload", scopes: selected }, cancellation);
       if (response.kind === "error") throw new Error(response.message);

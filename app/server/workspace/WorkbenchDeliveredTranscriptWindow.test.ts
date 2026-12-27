@@ -66,7 +66,7 @@ function page(source: ReturnType<typeof history>, from: number, to: number, hasM
 }
 
 function live(source: ReturnType<typeof history>, ...indexes: number[]) {
-  return composeWorkbenchTranscriptWindow(source.catalog, indexes.map(index => source.envelopes[index]!), {
+  return composeWorkbenchTranscriptWindow(source.catalog, indexes.map(index => source.envelopes[index]), {
     hasPreviousItems: true,
   });
 }
@@ -140,7 +140,7 @@ test("live changes reach the browser incrementally without replaying or losing i
 
 /** Turns item `index` into a completed native Read call with one output body row. */
 function withReadTool(source: ReturnType<typeof history>, index: number) {
-  const envelope = source.envelopes[index]!;
+  const envelope = source.envelopes[index];
   const rows = emptyTranscriptSnapshotRows();
   const id = index + 1;
   rows.threadItems.push({ ...envelope.snapshot.rows.threadItems[0]!, type: "operation" });
@@ -195,7 +195,7 @@ test("a thread without history takes its first live baseline as the browser base
 function longHistory(turnCount: number) {
   const base = history(0);
   const turns = Array.from({ length: turnCount }, (_, index) => ({
-    ...base.catalog.turns[0]!, id: `turn-${index}`, native_turn_id: `turn-${index}`, turn_index: index,
+    ...base.catalog.turns[0], id: `turn-${index}`, native_turn_id: `turn-${index}`, turn_index: index,
     state: index === turnCount - 1 ? "inProgress" as const : "completed" as const,
   }));
   const catalog = { ...base.catalog, turns };
@@ -242,8 +242,8 @@ test("browsers receive source aliases only for provisional items, and project th
     component_index: 0, component_kind: "item" as const, id, item_identity_id: itemId, reference: `${sourceKind}-${itemId}`,
     source_kind: sourceKind, thread_id: threadId, turn_id: turnId,
   });
-  source.envelopes[0]!.snapshot.rows.itemSourceAliases.push(alias("item-0", "provisional", 1), alias("item-0", "stable", 2));
-  source.envelopes[1]!.snapshot.rows.itemSourceAliases.push(alias("item-1", "provisional", 3), { ...alias("item-1", "provisional", 4), reference: "again" });
+  source.envelopes[0].snapshot.rows.itemSourceAliases.push(alias("item-0", "provisional", 1), alias("item-0", "stable", 2));
+  source.envelopes[1].snapshot.rows.itemSourceAliases.push(alias("item-1", "provisional", 3), { ...alias("item-1", "provisional", 4), reference: "again" });
   const window = new WorkbenchDeliveredTranscriptWindow();
   const browser = new Browser();
   const baseline = window.deliver(page(source, 0, 2, false));
@@ -256,7 +256,7 @@ test("browsers receive source aliases only for provisional items, and project th
 
 test("history read at a place lands as its own range between sized gaps, and joins a neighbour only once a read reaches it", () => {
   const source = history(12);
-  const cursor = (index: number) => source.envelopes[index]!.cursor;
+  const cursor = (index: number) => source.envelopes[index].cursor;
   const window = new WorkbenchDeliveredTranscriptWindow();
   const browser = new Browser();
   const gaps = () => browser.projection?.display.gaps?.map(gap => [gap.beforeItemId, gap.rows]) ?? [];
@@ -265,19 +265,19 @@ test("history read at a place lands as its own range between sized gaps, and joi
   browser.apply(window.size([{ turnId, turnIndex: 0, items: 12, firstPosition: 0, lastPosition: 11 }]));
   assert.deepEqual(gaps(), [["item-10", 10]]);
 
-  const leading = browser.projection!.display.gaps![0]!;
+  const leading = browser.projection!.display.gaps![0];
   assert.deepEqual(window.gapRead(leading.id, 0.4), { before: cursor(10), around: { turnIndex: 0, itemPosition: 4 } });
   browser.apply(window.deliver({ ...page(source, 3, 6, true), hasNewer: true }, { before: cursor(10) }));
   assert.deepEqual(browser.itemIds, ["item-3", "item-4", "item-5", "item-10", "item-11"]);
   assert.deepEqual(gaps(), [["item-3", 3], ["item-10", 4]]);
   assert.deepEqual(
-    [browser.projection!.display.gaps![0]!.id, window.gapRead(leading.id, 0.4)],
+    [browser.projection!.display.gaps![0].id, window.gapRead(leading.id, 0.4)],
     [leading.id, { before: cursor(3), around: { turnIndex: 0, itemPosition: 1 } }],
     "history loaded inside a gap leaves its older part the same gap, so a reader resting there keeps their place",
   );
   assert.equal(window.receive(live(source, 7), []), null, "a live change inside unread history is not delivered");
 
-  const between = browser.projection!.display.gaps![1]!;
+  const between = browser.projection!.display.gaps![1];
   assert.deepEqual(window.gapRead(between.id, 0), { after: cursor(5), before: cursor(10), walk: "newer" });
   browser.apply(window.deliver({ ...page(source, 6, 8, false), hasNewer: true }, { after: cursor(5), before: cursor(10) }));
   assert.deepEqual(gaps(), [["item-3", 3], ["item-10", 2]], "a run that stopped short of the newer range leaves a gap");

@@ -153,6 +153,7 @@ test("retention globally bounds ordinary checkpoints behind the fresh verified s
   await fs.writeFile(`${history[0]}-wal`, "sidecar");
   await fs.writeFile(`${history[0]}-shm`, "sidecar");
   const checked: string[] = [];
+  // dxlint-ignore es-unbound-method -- use site rebinds with apply
   const pragma = Database.prototype.pragma;
   context.mock.method(Database.prototype, "pragma", function (this: Database.Database, ...args: Parameters<typeof pragma>) {
     if (args[0] === "quick_check" && history.includes(this.name)) checked.push(this.name);
@@ -178,6 +179,7 @@ test("retention bounds historical schema generations once a new checkpoint is ve
     await fs.utimes(file, new Date(expiredAt + index), new Date(expiredAt + index));
     history.push(file);
   }
+  // dxlint-ignore es-unbound-method -- use site rebinds with apply
   const pragma = Database.prototype.pragma;
   const checked: string[] = [];
   context.mock.method(Database.prototype, "pragma", function (this: Database.Database, ...args: Parameters<typeof pragma>) {

@@ -395,7 +395,7 @@ test("newly visible text fades in wherever it lands, without duplicating text", 
   ] as const;
   for (const [previous, next, revealed] of cases) {
     const html = renderGrowth(previous, next);
-    assert.equal(Array.from(html.matchAll(REVEALED), match => match[1]!.replace(/<[^>]+>/gu, "")).join(""), revealed, next);
+    assert.equal(Array.from(html.matchAll(REVEALED), match => match[1].replace(/<[^>]+>/gu, "")).join(""), revealed, next);
   }
 });
 

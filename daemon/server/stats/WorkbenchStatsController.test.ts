@@ -380,7 +380,7 @@ test("observations publish while capture writes are still queued, then refresh o
     await claimsShown;
     releaseWrite();
     await refreshed;
-    assert.ok(published[1]! > published[0]!, "the landed write must trigger a fresh read");
+    assert.ok(published[1] > published[0], "the landed write must trigger a fresh read");
   } finally {
     handle.release();
     releaseWrite();

@@ -37,7 +37,7 @@ function osReleaseIds(source: string) {
   for (const line of source.split(/\r?\n/u)) {
     const match = /^(?:ID|ID_LIKE)=(.*)$/u.exec(line.trim());
     if (!match) continue;
-    const encoded = match[1]!.trim();
+    const encoded = match[1].trim();
     const value = encoded.length > 1 && encoded[0] === encoded.at(-1) && (encoded[0] === "'" || encoded[0] === "\"")
       ? encoded.slice(1, -1)
       : encoded;

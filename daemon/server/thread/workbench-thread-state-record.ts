@@ -45,14 +45,14 @@ const StoredRecordLocatorSchema = z.discriminatedUnion("entryKind", [
     entryKind: z.literal("thread"),
     provider: WorkbenchHarnessSchema,
     threadId: WorkbenchThreadIdSchema,
-  }).passthrough(),
+  }).loose(),
   z.object({
     cwd: z.string().trim().min(1),
     entryKind: z.literal("subagent"),
     parentThreadId: WorkbenchThreadIdSchema,
     provider: WorkbenchHarnessSchema,
     threadId: WorkbenchThreadIdSchema,
-  }).passthrough(),
+  }).loose(),
 ]);
 
 function recordValue(value: unknown) {

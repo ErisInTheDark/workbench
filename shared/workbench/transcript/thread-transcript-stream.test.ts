@@ -79,7 +79,7 @@ test("a current-turn structural update leaves historical render inputs stable", 
   const changedSnapshot: WorkbenchTranscriptSnapshot = {
     ...snapshot,
     loadedTurnIds: ["current"],
-    turns: [{ ...snapshot.turns[1]!, state: "completed", ended_at: 3, duration_ms: 2 }],
+    turns: [{ ...snapshot.turns[1], state: "completed", ended_at: 3, duration_ms: 2 }],
     rows: {
       ...rows,
       threadItems: [{ ...rows.threadItems[1]!, updated_at: 3 }],

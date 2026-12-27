@@ -48,7 +48,7 @@ export function captureRichCaretAnchor(editor: HTMLElement): CaretAnchor | null 
   after.setStart(range.startContainer, range.startOffset);
   const index = Array.prototype.indexOf.call(editor.children, block) as number;
   return {
-    after: plain(after.toString()).split("\n")[0]!.slice(0, ANCHOR_LENGTH),
+    after: plain(after.toString()).split("\n")[0].slice(0, ANCHOR_LENGTH),
     before: (plain(before.toString()).split("\n").at(-1) ?? "").slice(-ANCHOR_LENGTH),
     depth: editor.children.length > 1 ? index / (editor.children.length - 1) : 0,
   };

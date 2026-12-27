@@ -75,7 +75,7 @@ test("analysis flags ends that stop just short of a whole circle", () => {
   const analysis = analyzeSvgSegments([circle, line("2:1", 2, { x: 15.4, y: 12 }, { x: 20, y: 12 })]);
   assert.equal(analysis.snaps.length, 1);
   assert.deepEqual(analysis.snaps[0]?.at, { x: 15.4, y: 12 });
-  assert.ok(Math.abs(analysis.snaps[0]!.suggestion!.x - 15) < 1e-9);
+  assert.ok(Math.abs(analysis.snaps[0].suggestion!.x - 15) < 1e-9);
 });
 
 test("analysis labels off-axis lines, flags near-miss endpoints with a snap suggestion, and groups separate glyph parts", () => {

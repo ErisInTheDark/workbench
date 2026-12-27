@@ -158,7 +158,7 @@ export default function WorkbenchSvgCanvasOverlay({
         <g key={layer.index} transform={layer.transform} fill="none" strokeLinecap="round" strokeLinejoin="round">
           {layer.segments.map((segment, position) => (
             <path key={segment.key} d={segment.d} strokeWidth={layer.strokeWidth}
-              stroke={SVG_SEGMENT_PALETTE[(layer.colorOffset + position) % SVG_SEGMENT_PALETTE.length]!.stroke} />
+              stroke={SVG_SEGMENT_PALETTE[(layer.colorOffset + position) % SVG_SEGMENT_PALETTE.length].stroke} />
           ))}
         </g>
       )) : null}
@@ -196,8 +196,8 @@ export default function WorkbenchSvgCanvasOverlay({
           {rootSegments.filter(segment => segment.kind === "curve").map(segment => (
             <g key={segment.key} stroke="currentColor" strokeOpacity={0.35} strokeWidth={1} vectorEffect="non-scaling-stroke">
               {segment.controls.length === 2 ? <>
-                <line x1={segment.start.x} y1={segment.start.y} x2={segment.controls[0]!.x} y2={segment.controls[0]!.y} vectorEffect="non-scaling-stroke" />
-                <line x1={segment.end.x} y1={segment.end.y} x2={segment.controls[1]!.x} y2={segment.controls[1]!.y} vectorEffect="non-scaling-stroke" />
+                <line x1={segment.start.x} y1={segment.start.y} x2={segment.controls[0].x} y2={segment.controls[0].y} vectorEffect="non-scaling-stroke" />
+                <line x1={segment.end.x} y1={segment.end.y} x2={segment.controls[1].x} y2={segment.controls[1].y} vectorEffect="non-scaling-stroke" />
               </> : segment.controls[0] ? <polyline vectorEffect="non-scaling-stroke"
                 points={[segment.start, segment.controls[0], segment.end].map(point => `${point.x},${point.y}`).join(" ")} /> : null}
             </g>

@@ -25,7 +25,7 @@ const MERGE_EASING = "cubic-bezier(0.2, 0, 0, 1)";
  * a timeline-relative delay continues the motion instead of restarting it.
  */
 function canAnimate(element: HTMLElement | null): element is HTMLElement {
-  return Boolean(element?.animate) && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  return typeof element?.animate === "function" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 
 function usePlayOnMount<Element extends HTMLElement>(motion: ThreadMotion | null, startedAt: number | null) {

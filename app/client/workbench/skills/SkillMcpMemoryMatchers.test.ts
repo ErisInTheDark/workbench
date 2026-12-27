@@ -46,9 +46,9 @@ test("a later call reads what earlier calls of its skill remembered, and nothing
     { identity: peek, call: call("peek") },
   ];
   const folded = new SkillMcpMemoryMatchers(matchers, calls);
-  assert.equal(summaryOf(folded, early, calls[0]!.call), "null", "memory never leaks backwards");
-  assert.equal(summaryOf(folded, member, calls[2]!.call), "\"Fix dialogs\"");
-  assert.equal(summaryOf(folded, peek, calls[3]!.call), "{}");
+  assert.equal(summaryOf(folded, early, calls[0].call), "null", "memory never leaks backwards");
+  assert.equal(summaryOf(folded, member, calls[2].call), "\"Fix dialogs\"");
+  assert.equal(summaryOf(folded, peek, calls[3].call), "{}");
 });
 
 test("loading older history reruns only calls whose memory changed, and an unchanged rerun stops the cascade", () => {
@@ -67,7 +67,7 @@ test("loading older history reruns only calls whose memory changed, and an uncha
   runs.length = 0;
   const withOlder = new SkillMcpMemoryMatchers(matchers, [{ identity: older, call: call("add", { id: "c0", name: "Old" }) }, ...loaded], appended);
   assert.deepEqual(runs, ["add:c0", "add:c1", "member:c1"], "only trello calls rerun; the other skill's call keeps its answer");
-  assert.equal(summaryOf(withOlder, member, loaded[1]!.call), "\"Fix dialogs\"");
+  assert.equal(summaryOf(withOlder, member, loaded[1].call), "\"Fix dialogs\"");
 
   runs.length = 0;
   new SkillMcpMemoryMatchers(matchers, [{ identity: { id: "older-again" }, call: call("unrelated") }, ...loaded], first);

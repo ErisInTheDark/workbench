@@ -27,8 +27,8 @@ test("a model without limits gets OpenCode's defaults, and an overstated output 
   const [bare, capped] = readOpenDesignCatalogue({
     data: [{ id: "brand-new-9" }, { id: "glm-5.3-flash", metadata: { context_limit: 1_048_000, context_budget: 232_000 } }],
   })!;
-  assert.deepEqual([bare!.context, bare!.output], [200_000, 32_000]);
-  assert.equal(capped!.output, 131_072);
+  assert.deepEqual([bare.context, bare.output], [200_000, 32_000]);
+  assert.equal(capped.output, 131_072);
 });
 
 test("a body that is no listing is unreadable rather than empty", () => {

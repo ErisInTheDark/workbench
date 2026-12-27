@@ -125,7 +125,7 @@ export default class WorkbenchGitIntegration {
     const branchCommits = new Map<string, string>();
     let parent = target;
     for (const { commit, metadata } of commits) {
-      const merged = await repository.mergeWorktreeTrees(metadata.parents[0]!, parent, commit);
+      const merged = await repository.mergeWorktreeTrees(metadata.parents[0], parent, commit);
       if (merged.conflictedPaths.length || merged.unsupportedConflictTypes.length) {
         return blocked(merged.conflictedPaths, "Replaying local commits conflicts and needs resolution.");
       }

@@ -896,10 +896,10 @@ export default class WorkbenchWorkspaceGitArcController {
   }
 
   private rootForRepoPath(member: RepoMember, repoPath: string) {
-    if (member.roots.length === 1) return member.roots[0]!;
+    if (member.roots.length === 1) return member.roots[0];
     const absolute = path.resolve(member.repoRoot, repoPath);
     return [...member.roots].filter((root) => isInside(absolute, root.root))
-      .sort((left, right) => comparable(right.root).length - comparable(left.root).length)[0] ?? member.roots[0]!;
+      .sort((left, right) => comparable(right.root).length - comparable(left.root).length)[0] ?? member.roots[0];
   }
 
   private qualify(project: AgentEndpointProjectResolution, member: RepoMember, repoPath: string) {
@@ -923,7 +923,7 @@ export default class WorkbenchWorkspaceGitArcController {
       : project.project.roots.find((root) => isMachineGitArcRoot(root) && isInside(absolute, root.root)) ?? fallback;
     if (!isInside(absolute, named.root)) throw new GitArcRejectionError({ reason: "pathOutsideWorkspaceRoot", rootId: named.id, path: rawPath }, `Git arc path escapes workspace root ${named.id}: ${rawPath}`);
     const root = project.project.roots.filter((candidate) => isInside(absolute, candidate.root))
-      .sort((left, right) => comparable(right.root).length - comparable(left.root).length)[0]!;
+      .sort((left, right) => comparable(right.root).length - comparable(left.root).length)[0];
     if (project.project.kind === "daemon" && isDaemonWorkspacePath(absolute)) {
       throw new GitArcRejectionError({ reason: "pathOutsideWorkspaceRoot", rootId: root.id, path: rawPath }, `${rawPath} is daemon scratch; scratch files need no claims.`);
     }
@@ -936,7 +936,7 @@ export default class WorkbenchWorkspaceGitArcController {
       if (!isMachineMember(member)) continue;
       for (const absolute of [...paths, ...adoptPaths]) {
         const rejection = await machineArcPathRejection(absolute, member.repoRoot);
-        if (rejection) throw new GitArcRejectionError({ reason: "pathOutsideWorkspaceRoot", rootId: member.roots[0]!.id, path: absolute }, rejection);
+        if (rejection) throw new GitArcRejectionError({ reason: "pathOutsideWorkspaceRoot", rootId: member.roots[0].id, path: absolute }, rejection);
       }
     }
   }
@@ -952,7 +952,7 @@ export default class WorkbenchWorkspaceGitArcController {
       .sort((left, right) => comparable(right.repoRoot).length - comparable(left.repoRoot).length)[0];
     if (containing) return containing;
     // A lone repository's mirror reports its own containment failure.
-    if (members.length === 1) return members[0]!;
+    if (members.length === 1) return members[0];
     throw new Error("A mirror directory must be inside one of this workspace's repositories.");
   }
 
@@ -1107,7 +1107,7 @@ export default class WorkbenchWorkspaceGitArcController {
       changes,
       ...(Array.isArray(value.releasedClaims) ? { releasedClaims: qualifyPaths(value.releasedClaims) } : {}),
       repoRoot: member.repoRoot,
-      rootId: member.roots[0]!.id,
+      rootId: member.roots[0].id,
       rootIds: member.roots.map(({ id }) => id),
       scopePaths: qualifyPaths(value.scopePaths),
       ...(Array.isArray(value.claimedPaths) ? { claimedPaths: qualifyPaths(value.claimedPaths) } : {}),
@@ -1990,7 +1990,7 @@ export default class WorkbenchWorkspaceGitArcController {
 
   /** The workspace root holding a proposal's first path, else the member's first root. */
   private proposalRootId(member: RepoMember, paths: readonly string[]) {
-    return unique(paths.map((candidate) => this.rootForRepoPath(member, candidate).id))[0] ?? member.roots[0]!.id;
+    return unique(paths.map((candidate) => this.rootForRepoPath(member, candidate).id))[0] ?? member.roots[0].id;
   }
 
   /** Proposal ids name their own repository; arc SHAs, which linked worktrees share, stay with the caller's root. */
@@ -2013,7 +2013,7 @@ export default class WorkbenchWorkspaceGitArcController {
 
   private async findProposalMember(members: readonly RepoMember[], request: { proposalId: string; threadId: string }) {
     // A single repository needs no probe; its own operation reports a missing proposal.
-    if (members.length === 1) return members[0]!;
+    if (members.length === 1) return members[0];
     for (const member of members) {
       try {
         await this.local.getProposal({ cwd: member.repoRoot, includeNewer: false, proposalId: request.proposalId, threadId: request.threadId });
@@ -2148,12 +2148,12 @@ export default class WorkbenchWorkspaceGitArcController {
         stashedPaths: state.stashedPaths?.map((candidate) => this.qualify(project, member, candidate)) ?? [],
       } : {}),
       // Summaries ride the aggregate proposals only, so each one is published once.
-      proposals: placed[index]!.map(({ summary: _summary, ...proposal }) => proposal),
+      proposals: placed[index].map(({ summary: _summary, ...proposal }) => proposal),
       repoRoot: member.repoRoot,
-      rootId: member.roots[0]!.id,
+      rootId: member.roots[0].id,
       rootIds: member.roots.map(({ id }) => id),
     }));
-    const first = members[0]!;
+    const first = members[0];
     const phase = members.some(({ phase }) => phase === "active")
       ? "active" as const
       : members.some(({ phase }) => phase === "stashed")
@@ -2194,11 +2194,11 @@ export default class WorkbenchWorkspaceGitArcController {
     const members = values.map(({ member, state }): WorkspaceGitArcPlanMemberState => ({
       ...state,
       repoRoot: member.repoRoot,
-      rootId: member.roots[0]!.id,
+      rootId: member.roots[0].id,
       rootIds: member.roots.map(({ id }) => id),
       scopePaths: state.scopePaths.map((candidate) => this.qualify(project, member, candidate)),
     }));
-    const first = members[0]!;
+    const first = members[0];
     return {
       checkpointCommit: first.checkpointCommit,
       intentDescription: first.intentDescription,

@@ -74,7 +74,7 @@ export const OpenCodePatchObservationSchema = z.discriminatedUnion("kind", [
 export type OpenCodePatchObservation = z.infer<typeof OpenCodePatchObservationSchema>;
 
 const quotaWindow = z.object({
-  percent: z.number().finite().min(0).max(100),
+  percent: z.number().min(0).max(100),
   resetsAt: z.number().int().nonnegative(),
   status: z.string().max(80),
 });
@@ -112,7 +112,7 @@ export const OpenCodeGoQuotaResultSchema = z.discriminatedUnion("ok", [
 export type OpenCodeGoQuotaResult = z.infer<typeof OpenCodeGoQuotaResultSchema>;
 
 const commandCodeWindow = z.object({
-  usedPercent: z.number().finite().min(0).max(100),
+  usedPercent: z.number().min(0).max(100),
   /** Epoch ms; null while the window has not opened. */
   resetsAt: z.number().int().nonnegative().nullable(),
 });
@@ -130,14 +130,14 @@ export const CommandCodeQuotaSchema = z.object({
   fiveHour: commandCodeWindow.nullable(),
   weekly: commandCodeWindow.nullable(),
   monthly: z.object({
-    usedPercent: z.number().finite().min(0).max(100),
+    usedPercent: z.number().min(0).max(100),
     /** Epoch ms of the billing period's end. */
     renewsAt: z.number().int().nonnegative().nullable(),
     /** The billing period's real length, which varies by month; null when the subscription does not say. */
     periodMins: z.number().int().positive().nullable(),
   }).nullable(),
   /** Purchased extra-credit balance in credit dollars, separate from included credits. */
-  purchasedCredits: z.number().finite().nonnegative().nullable(),
+  purchasedCredits: z.number().nonnegative().nullable(),
 });
 export type CommandCodeQuota = z.infer<typeof CommandCodeQuotaSchema>;
 
@@ -152,11 +152,11 @@ export const SyntheticQuotaSchema = z.object({
   accountFingerprint: z.string().regex(/^[0-9a-f]{16,64}$/u),
   observedAt: z.number().int().nonnegative(),
   weekly: z.object({
-    usedPercent: z.number().finite().min(0).max(100),
+    usedPercent: z.number().min(0).max(100),
     /** Epoch ms of the next refill. */
     nextRefillAt: z.number().int().nonnegative(),
     /** Share of the weekly limit each refill returns. */
-    refillPercent: z.number().finite().positive().max(100),
+    refillPercent: z.number().positive().max(100),
   }),
 });
 export type SyntheticQuota = z.infer<typeof SyntheticQuotaSchema>;
@@ -174,11 +174,11 @@ export const OpenDesignGoQuotaSchema = z.object({
   observedAt: z.number().int().nonnegative(),
   windows: z.array(z.object({
     durationMins: z.number().int().positive(),
-    usedPercent: z.number().finite().min(0).max(100),
+    usedPercent: z.number().min(0).max(100),
     /** Epoch ms. */
     resetsAt: z.number().int().nonnegative(),
   })).max(8),
-  walletUsd: z.number().finite().nonnegative().nullable(),
+  walletUsd: z.number().nonnegative().nullable(),
 });
 export type OpenDesignGoQuota = z.infer<typeof OpenDesignGoQuotaSchema>;
 

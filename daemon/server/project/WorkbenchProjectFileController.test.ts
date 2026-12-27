@@ -100,7 +100,7 @@ test("file changes during a read coalesce and publish only the final read", asyn
       read: () => {
         const pending = Promise.withResolvers<ProjectFileSnapshot>();
         reads.push(pending);
-        starts[reads.length - 1]!.resolve();
+        starts[reads.length - 1].resolve();
         return pending.promise;
       },
     },
@@ -109,11 +109,11 @@ test("file changes during a read coalesce and publish only the final read", asyn
     publications.push(handle.read().data?.content ?? "");
     published.resolve();
   });
-  await starts[0]!.promise;
+  await starts[0].promise;
   changed();
   changed();
   reads[0]!.resolve(observedFile("superseded"));
-  await starts[1]!.promise;
+  await starts[1].promise;
   assert.deepEqual(publications, []);
   reads[1]!.resolve(observedFile("latest"));
   await published.promise;

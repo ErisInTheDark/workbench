@@ -162,13 +162,13 @@ function linkSpanAt(container: HTMLElement, offset: number): LinkSpan | null {
   let at = pieces.findIndex((piece) => piece.start <= offset && offset < piece.end && piece.href !== null);
   if (at < 0) at = pieces.findIndex((piece) => piece.start < offset && offset <= piece.end && piece.href !== null);
   if (at < 0) return null;
-  const href = pieces[at]!.href!;
-  const same = (index: number) => index >= 0 && index < pieces.length && pieces[index]!.href === href;
+  const href = pieces[at].href!;
+  const same = (index: number) => index >= 0 && index < pieces.length && pieces[index].href === href;
   let first = at;
   let last = at;
-  while (same(first - 1) && pieces[first - 1]!.end === pieces[first]!.start) first -= 1;
-  while (same(last + 1) && pieces[last + 1]!.start === pieces[last]!.end) last += 1;
-  return { container, end: pieces[last]!.end, href, start: pieces[first]!.start };
+  while (same(first - 1) && pieces[first - 1].end === pieces[first].start) first -= 1;
+  while (same(last + 1) && pieces[last + 1].start === pieces[last].end) last += 1;
+  return { container, end: pieces[last].end, href, start: pieces[first].start };
 }
 
 /** Ranges without layout (detached documents) have no client rects. */
@@ -349,7 +349,7 @@ function WorkbenchLinkController(options: WorkbenchLinkControllerOptions): Workb
     const at = leaves.findIndex((leaf) => leaf.type === "marker" && leaf.role === "caret");
     const neighbour = (step: 1 | -1) => {
       for (let index = at + step; index >= 0 && index < leaves.length; index += step) {
-        const leaf = leaves[index]!;
+        const leaf = leaves[index];
         if (leaf.type === "break") return null;
         if (leaf.type === "text" && leaf.text) return leaf;
       }
@@ -465,12 +465,12 @@ function WorkbenchLinkController(options: WorkbenchLinkControllerOptions): Workb
     if (!container) return false;
     const caret = runOffsetOf(container, range.startContainer, range.startOffset);
     const match = TYPED_LINK.exec(readRunText(container).text.slice(0, caret));
-    const href = match ? toLinkDestination(match[3]!) : null;
+    const href = match ? toLinkDestination(match[3]) : null;
     if (!match || !href) return false;
 
-    const open = match.index + match[1]!.length;
+    const open = match.index + match[1].length;
     const labelStart = open + 1;
-    const labelEnd = labelStart + match[2]!.length;
+    const labelEnd = labelStart + match[2].length;
     const pieces = textPieces(container).filter((piece) => piece.start < caret && open < piece.end);
     if (pieces.some((piece) => piece.leaf.marks.some((mark) => mark.tag === "code"))) return false;
 

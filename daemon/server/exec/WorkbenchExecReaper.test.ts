@@ -28,8 +28,8 @@ test("earlier generations' roots are reaped through the sandbox and this generat
   const f = fixture([{ processId: "a", generation: "old", pid: 10, startedAt: "133" }]);
   await f.reaper.start();
   assert.equal(f.runs.length, 1);
-  assert.deepEqual(f.runs[0]!.slice(0, 4), ["C:\\workbench\\powershell\\pwsh.exe", "-NoProfile", "-NonInteractive", "-Command"]);
-  assert.match(f.runs[0]![4]!, /@\{ Id = 10; Start = '133' \}/u);
+  assert.deepEqual(f.runs[0].slice(0, 4), ["C:\\workbench\\powershell\\pwsh.exe", "-NoProfile", "-NonInteractive", "-Command"]);
+  assert.match(f.runs[0][4], /@\{ Id = 10; Start = '133' \}/u);
   assert.deepEqual(f.logs, ["leftover command reaping ok (1 of 1 stopped)"]);
   f.emit({ kind: "root", processId: "b", pid: 20, startedAt: "5" });
   f.emit({ kind: "settled", processId: "b" });

@@ -110,7 +110,7 @@ for (const invalid of ["first<caret />\nsecond<caret />", "first\nsecond"]) {
     assert.equal(h.events.length, 0);
     assert.equal(h.responses.length, 1);
     const response = h.responses[0] as { result: { contentItems: Array<{ text: string }> } };
-    const feedback = response.result.contentItems[0]!.text;
+    const feedback = response.result.contentItems[0].text;
     assert.ok(feedback.includes(invalid.split("\n")[0]!));
     assert.equal(h.journal.find(event => event.tag === "tool-response")?.text, feedback);
     assert.equal(h.journal.find(event => event.tag === "patch-applied")?.text, invalid);
@@ -130,7 +130,7 @@ test("final input and repair feedback share exact evidence; invalid completion r
   await h.wait(0);
   const response = h.responses[0] as { result: { contentItems: Array<{ text: string }> } };
   assert.equal(h.journal.find(event => event.tag === "vtt")?.text, response.result.contentItems[0]?.text);
-  assert.ok(response.result.contentItems[0]!.text.includes("broken<caret /><caret />"));
+  assert.ok(response.result.contentItems[0].text.includes("broken<caret /><caret />"));
   await h.complete();
   assert.equal(h.events.some(event => event.type === "finished"), false);
   assert.equal(h.requests.filter(request => request.method === "turn/start").length, 2);
@@ -171,7 +171,7 @@ test("new speech arriving during repair reads is delivered without replaying the
   reading.resolve("broken<caret /><caret />");
   await Promise.all([waiting, input]);
   const response = h.responses[0] as { result: { contentItems: Array<{ text: string }> } };
-  assert.ok(response.result.contentItems[0]!.text.includes("continuation"));
+  assert.ok(response.result.contentItems[0].text.includes("continuation"));
   assert.equal(h.journal.find(event => event.tag === "vtt")?.text, response.result.contentItems[0]?.text);
   assert.equal(h.events.length, 0);
   await h.controller.cancel("session");
@@ -186,7 +186,7 @@ test("invalid patch wakes an already pending transcript wait without another pac
   await h.responseReceived;
   assert.equal(h.events.length, 0);
   const response = h.responses[0] as { result: { contentItems: Array<{ text: string }> } };
-  assert.ok(response.result.contentItems[0]!.text.includes("two<caret /> markers<caret />"));
+  assert.ok(response.result.contentItems[0].text.includes("two<caret /> markers<caret />"));
   await h.controller.cancel("session");
 });
 
@@ -320,7 +320,7 @@ test("journal records the exact model payloads and coalesces only undelivered co
   await h.wait(0);
   const response = h.responses[0] as { result: { contentItems: Array<{ text: string }> } };
   assert.equal(h.journal.find(event => event.tag === "vtt")?.text, response.result.contentItems[0]?.text);
-  assert.match(response.result.contentItems[0]!.text, /\[add\/at\] dirt/);
+  assert.match(response.result.contentItems[0].text, /\[add\/at\] dirt/);
   h.setDocument("changed");
   await h.observe({ method: "item/completed", params: {
     threadId: "thread", item: { type: "fileChange", status: "completed" },
@@ -408,7 +408,7 @@ test("final speech includes the current valid draft for whole-document review", 
   await h.controller.input("session", { transcript: "all accumulated speech", final: true });
   await h.wait(0);
   const response = h.responses[0] as { result: { contentItems: Array<{ text: string }> } };
-  const text = response.result.contentItems[0]!.text;
+  const text = response.result.contentItems[0].text;
   assert.ok(text.includes("earlier **intentional** text"));
   assert.ok(text.includes("latest words<caret />"));
   assert.ok(text.includes("all accumulated speech"));

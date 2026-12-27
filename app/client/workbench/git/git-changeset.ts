@@ -29,8 +29,8 @@ export interface GitChangesetSnapshot {
 
 export interface GitChangeset {
   readonly file: GitChangesetFile | null;
-  getSnapshot(): GitChangesetSnapshot;
-  subscribe(listener: () => void): () => void;
+  getSnapshot: () => GitChangesetSnapshot;
+  subscribe: (listener: () => void) => () => void;
   loadContent(): Promise<void>;
   loadPreview(): Promise<void>;
   /** Present only where the focused file's lines can be picked. */

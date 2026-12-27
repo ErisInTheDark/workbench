@@ -6,7 +6,7 @@ import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread
 
 export default class WorkbenchTurnRecoveryController {
   private readonly tasks = new Map<Promise<void>, {
-    label: string; signal: AbortSignal; cancel(): void; startedAt: number;
+    label: string; signal: AbortSignal; cancel: () => void; startedAt: number;
   }>();
   private accepting = true;
 

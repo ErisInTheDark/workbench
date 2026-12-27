@@ -72,18 +72,19 @@ export function normalizeDaemonReloadScopes(value: unknown): DaemonReloadScope[]
     typeof scope === "string"
       && scope.length <= MAX_RELOAD_SCOPE_LENGTH
       && DAEMON_RELOAD_SCOPE_PATTERN.test(scope)
-      ? [scope as DaemonReloadScope]
+      ? [scope]
       : []
   )))).slice(0, MAX_RELOAD_SCOPES);
 }
 
 export function expandDaemonReloadScopes(value: unknown): DaemonReloadScope[] {
-  if (!Array.isArray(value) || !value.length || value.some((scope) => typeof scope !== "string" || !RELOAD_SCOPE_GROUP_PATTERN.test(scope))) {
+  const items: readonly unknown[] = Array.isArray(value) ? value : [];
+  if (!items.length || !items.every((scope): scope is string => typeof scope === "string" && RELOAD_SCOPE_GROUP_PATTERN.test(scope))) {
     throw new Error("At least one valid reload scope or namespace group is required.");
   }
-  return [...new Set(value.flatMap((selection) => {
-    const [namespace, members] = (selection as string).split(":", 2);
-    return members!.split("+").map((member) => `${namespace}:${member}` as DaemonReloadScope);
+  return [...new Set(items.flatMap((selection) => {
+    const [namespace, members] = selection.split(":", 2);
+    return members.split("+").map((member) => `${namespace}:${member}`);
   }))].slice(0, MAX_RELOAD_SCOPES);
 }
 

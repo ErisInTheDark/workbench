@@ -142,5 +142,5 @@ test("receipts from provider-keyed owners remain readable", () => {
 test("historical failures remain readable and truncated facts reject", () => {
   const failure: GitArcFailure = { action: "arcContinue", code: "acceptedProposals", claimedPaths: [], proposals: [{ proposalId: "accepted", commitSha: ref }], version: 1 };
   assert.deepEqual(parseGitArcFailureReceipt(`Workbench arc failure: ${JSON.stringify(failure)}`), failure);
-  assert.equal(parseGitArcFailureReceipt(formatGitArcFailureReceipt(failure).split("\nend failure")[0]!), null);
+  assert.equal(parseGitArcFailureReceipt(formatGitArcFailureReceipt(failure).split("\nend failure")[0]), null);
 });

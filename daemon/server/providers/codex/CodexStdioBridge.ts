@@ -2009,7 +2009,7 @@ export default class CodexStdioBridge {
       const returnedId = asString(asRecord(asRecord(hydratedMessage.result)?.thread)?.id);
       if (returnedId && !hydratedMessage.error) {
         for (let index = 0; index < pending.earlyStarted.length; index += 1) {
-          const started = pending.earlyStarted[index]!;
+          const started = pending.earlyStarted[index];
           if (asString(asRecord(asRecord(started.params)?.thread)?.id) === returnedId) {
             await this.handleUpstreamNonResponseMessage(started, true);
           }
@@ -2757,8 +2757,8 @@ export default class CodexStdioBridge {
       const turns = completeCatalog?.turns ?? [];
       const materialized = new Set(await this.readSqliteTranscriptMaterializedTurnIds(metadata.id, turns.map(turn => turn.id)));
       for (let index = turns.length - 2; index >= 0; index--) {
-        if (materialized.has(turns[index]!.id)) continue;
-        await this.readSqliteThreadContext(metadata, { mode: "previous", beforeTurnId: turns[index + 1]!.id }, signal, background);
+        if (materialized.has(turns[index].id)) continue;
+        await this.readSqliteThreadContext(metadata, { mode: "previous", beforeTurnId: turns[index + 1].id }, signal, background);
       }
       context = await reader.read(canonicalMetadata, hydration);
     }
@@ -3501,7 +3501,7 @@ export default class CodexStdioBridge {
       };
       if (context) context.usageContext = usageContext;
       return [
-        ...await this.createSqliteProviderStartedTurnObservations(threadId, turn),
+        ...this.createSqliteProviderStartedTurnObservations(threadId, turn),
         createCodexTurnUsageContextObservation({
           model: usageContext.model,
           observedAt: Math.round((turn.startedAt ?? Date.now() / 1_000) * 1_000),

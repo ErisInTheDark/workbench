@@ -23,7 +23,7 @@ export const MessageTemplateFields = {
     .describe("messageFile slot values; every prose slot needs one and every value must be used."),
 };
 
-export const MessageTemplateInputSchema = z.object(MessageTemplateFields).passthrough();
+export const MessageTemplateInputSchema = z.object(MessageTemplateFields).loose();
 
 /** Exactly one of the text or its template; args only beside a template. */
 export function refineMessageTemplateInput(

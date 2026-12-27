@@ -95,7 +95,7 @@ test("demanded recovery closes only prefetched complete-turn gaps after successf
   const threadId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000001");
   fixture.admitThread(testProjectIds.project, threadId, "codex", "native-thread", "C:/project");
   const repository = new WorkbenchTranscriptRepository(fixture.sqlite);
-  const nativeTurn = observationsFor(threadId)[1]!;
+  const nativeTurn = observationsFor(threadId)[1];
   assert.ok(nativeTurn.kind === "turn");
   const { turnId } = await fixture.identities.threads.observeTurn({
     ...nativeTurn, nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse("native-thread"),
@@ -177,7 +177,7 @@ test("recording activity retires previews before persistence, but history and de
     item: { type: "reasoning", id: "later", summary: ["moved on"], content: [] },
   };
   const activities: WorkbenchTranscriptAtomicObservation[] = [
-    observationsFor("thread")[1]!,
+    observationsFor("thread")[1],
     { ...item, lifecycle: "streaming", item: { ...item.item, id: "started" } },
     {
       kind: "questionnaire", observedAt: 4,
@@ -492,7 +492,7 @@ test("prefetch fills a byte budget across database ranges without splitting an o
     rangeReads = 0;
     const oversize = await controller.prefetch({ threadId, maxBytes: 1, protocolVersion: 5 });
     assert.equal(oversize.envelopes.length, 1);
-    assert.ok(oversize.envelopes[0]!.retainedBytes > 1);
+    assert.ok(oversize.envelopes[0].retainedBytes > 1);
     assert.equal(oversize.hasMore, true);
     assert.equal(rangeReads, 1);
   } finally {
@@ -739,7 +739,7 @@ test("durable capture gaps do not block historical imports, subscriptions or liv
       },
     };
     await failed.record([liveItem], { source: "provider" });
-    const originalTurn = observationsFor("provider-thread")[1]!;
+    const originalTurn = observationsFor("provider-thread")[1];
     assert.ok(originalTurn.kind === "turn");
     const historicalTurn = {
       ...originalTurn,
@@ -816,7 +816,7 @@ async function createListenerFixture(threadSuffix: string) {
   const threadId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(`00000000-0000-4000-8000-00000000000${threadSuffix}`);
   fixture.admitThread(testProjectIds.project, threadId, "codex", "native-thread", "C:/project");
   const repository = new WorkbenchTranscriptRepository(fixture.sqlite);
-  const nativeTurn = observationsFor(threadId)[1]!;
+  const nativeTurn = observationsFor(threadId)[1];
   assert.ok(nativeTurn.kind === "turn");
   const { turnId } = await fixture.identities.threads.observeTurn({
     ...nativeTurn, nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse("native-thread"),

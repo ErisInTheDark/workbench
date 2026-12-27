@@ -93,7 +93,7 @@ test("opening a thread selects it once its observation admits it, without readin
   await settle();
   assert.equal(edge.observations.length, 1);
   assert.equal(client.getSnapshot().currentThreadId, "", "nothing is selected before admission");
-  edge.observations[0]!.resolve([threadEntry("thread")]);
+  edge.observations[0].resolve([threadEntry("thread")]);
   assert.deepEqual(await opening, { kind: "opened" });
   assert.equal(client.getSnapshot().currentThreadId, "thread");
   assert.equal(client.getSnapshot().currentThread, null);
@@ -104,7 +104,7 @@ test("a newer selection supersedes a pending open and its late admission cannot 
   const opening = client.openThread("a", { project });
   await settle();
   const draft = client.createThread("codex", DraftIdSchema.parse("draft"), { project });
-  edge.observations[0]!.resolve([threadEntry("a")]);
+  edge.observations[0].resolve([threadEntry("a")]);
   assert.deepEqual(await opening, { kind: "superseded" });
   assert.equal(client.getSnapshot().currentThreadId, draft.id);
   assert.equal(client.getSnapshot().currentThread?.id, draft.id);
@@ -116,11 +116,11 @@ test("failed opens report their exact failure and leave the current selection al
     const draft = client.createThread("codex", DraftIdSchema.parse("draft"), { project });
     const rejected = client.openThread("missing", { project });
     await settle();
-    edge.observations[0]!.reject(new Error("transcript ownership conflict"));
+    edge.observations[0].reject(new Error("transcript ownership conflict"));
     assert.deepEqual(await rejected, { kind: "failure", message: "transcript ownership conflict" });
     const absent = client.openThread("other", { project });
     await settle();
-    edge.observations[1]!.resolve([]);
+    edge.observations[1].resolve([]);
     assert.deepEqual(await absent, { kind: "failure", message: "This thread is no longer available." });
     assert.equal(client.getSnapshot().currentThreadId, draft.id);
   })();
@@ -129,14 +129,14 @@ test("failed opens report their exact failure and leave the current selection al
 test("the selected thread publishes its observed subagents until the selection clears", withClient(async (client, edge) => {
   const opening = client.openThread("thread", { project });
   await settle();
-  edge.observations[0]!.resolve([threadEntry("thread"), subagentEntry("thread", "child")]);
+  edge.observations[0].resolve([threadEntry("thread"), subagentEntry("thread", "child")]);
   await opening;
   assert.deepEqual(client.getSnapshot().subagents.map(subagent => [subagent.parentThreadId, subagent.threadId]), [["thread", "child"]]);
   client.clearThreadSelection();
   await settle();
   assert.deepEqual(client.getSnapshot().subagents, []);
   assert.equal(client.getSnapshot().currentThreadId, "");
-  assert.deepEqual(edge.released, [edge.observations[0]!.params.subscriptionId], "clearing releases the selected observation");
+  assert.deepEqual(edge.released, [edge.observations[0].params.subscriptionId], "clearing releases the selected observation");
 }));
 
 test("drafts own their settings; a provider change keeps the draft's key and selection", withClient(async client => {

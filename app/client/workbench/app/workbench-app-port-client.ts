@@ -17,7 +17,7 @@ import type WorkbenchAppRpcClient from "./WorkbenchAppRpcClient";
 
 const ErrorResponseSchema = z.object({
   error: z.string().max(500),
-}).passthrough();
+}).loose();
 
 export type WorkbenchAppPortClientSnapshot = WorkbenchAppPortSnapshot;
 

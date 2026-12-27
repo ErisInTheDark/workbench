@@ -236,10 +236,10 @@ test("a fresh session is an ordinary native thread start in the current folder, 
   await fixture.operations.replaceSession(fixture.threadId);
   assert.equal(requests.length, 1);
   const [start] = requests;
-  assert.equal(start!.method, "thread/start");
-  assert.equal(start!.workbenchReplacementFor, fixture.threadId);
-  assert.ok(start!.workbenchCreationLocation, "the creation path buffers its early start until the binding is reserved");
-  assert.equal((start!.params as { ephemeral: boolean }).ephemeral, false);
+  assert.equal(start.method, "thread/start");
+  assert.equal(start.workbenchReplacementFor, fixture.threadId);
+  assert.ok(start.workbenchCreationLocation, "the creation path buffers its early start until the binding is reserved");
+  assert.equal((start.params as { ephemeral: boolean }).ephemeral, false);
 });
 
 test("after a fresh session replaces the old one, the thread's latest turn and its liveness still come from that turn", async () => {

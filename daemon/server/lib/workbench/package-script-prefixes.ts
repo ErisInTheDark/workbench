@@ -63,7 +63,7 @@ function executableName(value: string) {
 function skipOptions(argv: readonly string[], start: number, runner: Runner) {
   let index = start;
   while (argv[index]?.startsWith("-")) {
-    const token = argv[index]!;
+    const token = argv[index];
     const equals = token.indexOf("=");
     const key = equals < 0 ? token : token.slice(0, equals);
     if (runner.switches.includes(key) && equals < 0) index += 1;
@@ -72,7 +72,7 @@ function skipOptions(argv: readonly string[], start: number, runner: Runner) {
         if (!token.slice(equals + 1)) return null;
         index += 1;
       } else {
-        if (!argv[index + 1] || argv[index + 1]!.startsWith("-")) return null;
+        if (!argv[index + 1] || argv[index + 1].startsWith("-")) return null;
         index += 2;
       }
     } else return null;
@@ -83,7 +83,7 @@ function skipOptions(argv: readonly string[], start: number, runner: Runner) {
 export function getPackageScriptPrefix(argv: readonly string[]): string[] | null {
   if (!argv.length) return null;
   let index = 1;
-  let name = executableName(argv[0]!);
+  let name = executableName(argv[0]);
   if (name === "corepack") {
     name = executableName(argv[index++] ?? "").replace(/@.+$/u, "");
     if (!["npm", "pnpm", "yarn"].includes(name)) return null;

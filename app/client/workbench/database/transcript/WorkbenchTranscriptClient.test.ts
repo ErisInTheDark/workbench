@@ -92,7 +92,7 @@ test("transcript demand returns validated loaded turn ids", async context => {
       /Incompatible workbench\/transcript\/demand response/u,
     );
     assert.equal(errors.length, 1);
-    assert.match(errors[0]!, /loadedTurnIds\.0/u);
+    assert.match(errors[0], /loadedTurnIds\.0/u);
   } finally {
     client.dispose();
   }
@@ -158,7 +158,7 @@ test("a rejected structure fails only its subscription and suppresses dependent 
     };
     notify({ method: workbenchTranscriptNotifications.streamed.method, params: bad });
     assert.equal(reports.length, 1, "the structural payload must be rejected at the browser boundary");
-    assert.ok(reports[0]!.issues.length, "the structural payload must fail, not merely be repaired");
+    assert.ok(reports[0].issues.length, "the structural payload must fail, not merely be repaired");
     notify({ method: workbenchTranscriptNotifications.streamed.method, params: { subscriptionId: "bad", update: text } });
     notify({ method: workbenchTranscriptNotifications.streamed.method, params: { subscriptionId: "good", update: text } });
     assert.equal(failures.length, 1, "the rejected structural baseline must fail its subscription");

@@ -22,7 +22,7 @@ function readFlagValue(tokens: readonly string[], flag: string) {
   const exactFlag = `--${flag}`;
   const assignmentPrefix = `${exactFlag}=`;
   for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index]!;
+    const token = tokens[index];
     if (token === exactFlag) return tokens[index + 1] ?? null;
     if (token.startsWith(assignmentPrefix)) return token.slice(assignmentPrefix.length) || null;
   }
@@ -74,7 +74,7 @@ function resultCountParts(summary: WorkbenchThreadRecallOutputSummary) {
   const groups = GROUP_ORDER.filter((group) => summary.recordCounts[group] > 0);
   if (summary.recordCount === 0) return [CommandMatcher.Text("Recalled no records")];
   if (groups.length === 1) {
-    const group = groups[0]!;
+    const group = groups[0];
     return [CommandMatcher.Text(`Recalled ${fullGroupLabel(group, summary.recordCounts[group])}`)];
   }
   return [

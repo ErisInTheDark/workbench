@@ -62,6 +62,7 @@ test("browser edits store project-free keys, and stored positions read back as t
 test("a position named by a provider-keyed thread stores and reads back as that thread", () => {
   const local = getThreadDisplayThreadKey(WorkbenchThreadIdSchema.parse(FIRST));
   const qualified = getProjectQualifiedThreadDisplayKey("logical-alpha", local);
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   const legacy = getProjectQualifiedThreadDisplayKey("logical-alpha", `claude:${FIRST}` as typeof local);
   const stored = HomeFolders.storedEdit({ kind: "priority", folderId: SECOND, priority: "pinned", beforeKey: legacy });
   assert.equal(stored.kind === "priority" ? stored.beforeKey : null, local);

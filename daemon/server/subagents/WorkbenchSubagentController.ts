@@ -724,7 +724,7 @@ export default class WorkbenchSubagentController {
         const unsettled = [] as WorkbenchSubagentRelationship[];
         for (const record of matches) if (await this.holdsName(record)) unsettled.push(record);
         if (unsettled.length !== 1) throw new Error(unsettled.length ? `Subagent name ${name} is ambiguous.` : `Unsettled subagent ${name} was not found.`);
-        threadIds.push(unsettled[0]!.threadId);
+        threadIds.push(unsettled[0].threadId);
       }
     }
     if (new Set(threadIds).size !== threadIds.length) throw new Error("Subagent targets must resolve uniquely.");
@@ -832,7 +832,7 @@ export default class WorkbenchSubagentController {
   }
 
   private async waitOn(records: WorkbenchSubagentRelationship[], params: Record<string, unknown>, signal: AbortSignal) {
-    await this.assertManaged(records[0]!.projectId, records, "wait on");
+    await this.assertManaged(records[0].projectId, records, "wait on");
     signal.throwIfAborted();
     const waitingForParent = () => records.find(record => this.messageWaits?.isWaitingFor(record.threadId, record.parentThreadId));
     const messageWaitOutput = (record: WorkbenchSubagentRelationship) => ({ output: `${record.name} is waiting for a message from you.` });
@@ -872,7 +872,7 @@ export default class WorkbenchSubagentController {
         if (record && claims) selected.resolve({ kind: "claims", record, claims });
       });
       const unsubscribeState = this.threadState.subscribe((projectId, entry) => {
-        if (entry.entryKind !== "subagent" || projectId !== records[0]!.projectId || !recordIds.has(entry.threadId)) return;
+        if (entry.entryKind !== "subagent" || projectId !== records[0].projectId || !recordIds.has(entry.threadId)) return;
         if (!entry.forwarded && entry.lifecycle.kind === "working") return;
         const record = records.find(candidate => candidate.threadId === entry.threadId);
         if (!record) return;
@@ -1234,7 +1234,7 @@ export default class WorkbenchSubagentController {
   ): Promise<SubagentSettleReceipt> {
     const threadState = this.threadState;
     if (!threadState) throw new Error("Subagent lifecycle state is unavailable.");
-    if (!sliceRun) await this.assertManaged(owned[0]!.projectId, owned, "settle", true);
+    if (!sliceRun) await this.assertManaged(owned[0].projectId, owned, "settle", true);
     const handover = params.handover === true;
     // Children in other folders settle on their own daemons; their Git claims cannot cross folders, so handover refuses them.
     const remoteReceipt: SubagentSettleReceipt = { settled: [], blocked: [] };

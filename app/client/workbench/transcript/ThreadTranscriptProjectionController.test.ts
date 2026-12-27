@@ -217,12 +217,12 @@ test("incremental projections overlay live item lifecycle timing", async () => {
   });
   const source = thread("thread");
   source.turns[0] = {
-    ...source.turns[0]!,
-    items: [{ ...source.turns[0]!.items[0]!, id: baselineItemId }],
+    ...source.turns[0],
+    items: [{ ...source.turns[0].items[0]!, id: baselineItemId }],
     status: "inProgress",
   };
   source.turnHistory[0] = {
-    ...source.turnHistory[0]!,
+    ...source.turnHistory[0],
     itemIds: [baselineItemId],
     status: "inProgress",
   };
@@ -241,7 +241,7 @@ test("incremental projections overlay live item lifecycle timing", async () => {
   ]);
 
   const started = structuredClone(source);
-  started.turnHistory[0]!.itemTimeline = [{
+  started.turnHistory[0].itemTimeline = [{
     completedAt: null,
     firstSeenAt: 2_000,
     itemId: baselineItemId,
@@ -252,8 +252,8 @@ test("incremental projections overlay live item lifecycle timing", async () => {
   assert.equal(projection().turns[0]!.itemTimeline[0]?.startedAt, 2_000);
 
   const completed = structuredClone(started);
-  completed.turnHistory[0]!.itemTimeline![0] = {
-    ...completed.turnHistory[0]!.itemTimeline![0]!,
+  completed.turnHistory[0].itemTimeline![0] = {
+    ...completed.turnHistory[0].itemTimeline![0]!,
     completedAt: 5_000,
     lastSeenAt: 5_000,
   };
@@ -342,7 +342,7 @@ test("claude displays only message-tool prose while retaining snapshot and strea
       }
       assert.deepEqual(errors, []);
       assert.equal(snapshot.rows.threadItems.length, 3, "source rows remain intact");
-      assert.equal(raw.data.turns[0]!.items.length, 3, "raw projection remains intact");
+      assert.equal(raw.data.turns[0].items.length, 3, "raw projection remains intact");
       receiveFailure(new Error("source failed"));
       const failed = states.at(-1)!;
       assert.ok(failed.status === "failed" && failed.projection);
@@ -482,7 +482,7 @@ test("native tool previews remain per-item and immutable through unrelated updat
       files: [{ path: `${id}.ts`, kind: { type: "add" } }] });
     const previous = nativeItems();
     assert.equal(previous.filter(item => item.patchPreview?.length).length, 2);
-    view.receive({ kind: "toolPatch", threadId: "thread", turnId: "turn", itemId: ids[0]!, files: [] });
+    view.receive({ kind: "toolPatch", threadId: "thread", turnId: "turn", itemId: ids[0], files: [] });
     assert.equal(nativeItems().filter(item => item.patchPreview?.length).length, 1);
     assert.equal(previous.filter(item => item.patchPreview?.length).length, 2);
     assert.deepEqual(nativeItems().map(item => item.arguments), [{ original: true }, { original: true }]);
@@ -492,7 +492,7 @@ test("native tool previews remain per-item and immutable through unrelated updat
     settled.snapshot.turns[0] = { ...settled.snapshot.turns[0]!, state: "interrupted" };
     view.receive(settled);
     assert.equal(nativeItems().some(item => item.patchPreview?.length), false);
-    view.receive({ kind: "toolPatch", threadId: "thread", turnId: "turn", itemId: ids[1]!,
+    view.receive({ kind: "toolPatch", threadId: "thread", turnId: "turn", itemId: ids[1],
       files: [{ path: "late.ts", kind: { type: "add" } }] });
     assert.equal(nativeItems().some(item => item.patchPreview?.length), false);
     view.receive({ kind: "absent" });
@@ -532,7 +532,7 @@ test("patch previews appear before admission, grow immutably and become one cano
     assert.deepEqual(fileItems()[0]!.changes, grown.changes, "Historical structure does not withdraw the current preview");
 
     const source = thread("thread");
-    source.turns[0] = { ...source.turns[0]!, status: "inProgress" };
+    source.turns[0] = { ...source.turns[0], status: "inProgress" };
     const local = localInput("initial", "keep this input");
     view.controller.select({ thread: withLocalInputs(source, [local]) });
     assert.deepEqual(fileItems()[0]!.changes, grown.changes);
@@ -560,7 +560,7 @@ test("server withdrawal removes only the transient tail and preserves canonical 
     view.receive(patchBaseline());
     view.receive(view.patch("+canonical"));
     const source = thread("thread");
-    source.turns[0] = { ...source.turns[0]!, status: "inProgress" };
+    source.turns[0] = { ...source.turns[0], status: "inProgress" };
     const local = localInput("initial", "keep input");
     view.controller.select({ thread: withLocalInputs(source, [local]) });
     const draft = view.patch("+draft", "preview");
@@ -657,7 +657,7 @@ test(`admitted initial input stays before provider output until canonical delive
   const source = thread("thread");
   source.status = "active";
   source.turns[0] = {
-    ...source.turns[0]!,
+    ...source.turns[0],
     completedAt: null,
     durationMs: null,
     status: "inProgress",
@@ -905,26 +905,26 @@ test("an initial same-thread snapshot remains usable while its replacement windo
     controller.select({ thread: thread("one", ["first"]) });
     await flush();
     controller.select({ thread: thread("one", ["first", "second"]) });
-    pending[0]!.publish(emptySnapshot("one"));
+    pending[0].publish(emptySnapshot("one"));
     const interim = states.at(-1)!;
     assert.equal(interim.status, "loading");
     assert.ok("projection" in interim && interim.projection);
     controller.select({ thread: thread("one", ["first", "second"]) });
     assert.equal(states.at(-1)!.status, "loading");
-    pending[0]!.finish();
+    pending[0].finish();
     await flush();
     const newer: WorkbenchTranscriptSnapshot = { ...emptySnapshot("one"), thread: { ...emptySnapshot("one").thread, title: "Newer" } };
-    pending[1]!.publish(newer);
+    pending[1].publish(newer);
     assert.equal(states.at(-1)!.status, "ready");
     const accepted = states.at(-1);
-    pending[0]!.publish(emptySnapshot("one"));
+    pending[0].publish(emptySnapshot("one"));
     assert.equal(states.at(-1), accepted);
     controller.select({ thread: thread("two") });
-    pending[1]!.publish(newer);
+    pending[1].publish(newer);
     const switched = states.at(-1)!;
     assert.ok("projection" in switched && switched.projection === null);
     controller.setAvailable(false);
-    pending[1]!.publish(emptySnapshot("two"));
+    pending[1].publish(emptySnapshot("two"));
     assert.equal(states.at(-1)!.status, "unavailable");
   } finally {
     for (const request of pending) request.finish();
@@ -952,10 +952,10 @@ test("independent thread projections use distinct subscriptions and dispose only
   second.select({ thread: thread("second") });
   await opened;
   assert.notEqual(subscriptions[0]?.subscriptionId, subscriptions[1]?.subscriptionId);
-  first.dispose();
+  void first.dispose();
   await closing;
   assert.deepEqual(released, [subscriptions[0]?.subscriptionId]);
-  second.dispose();
+  void second.dispose();
 });
 
 test("disposal releases the active stream even when a replacement is already queued", async () => {
@@ -999,7 +999,7 @@ test("selection changes serialize unsubscribe before the replacement subscriptio
   assert.equal(events[0], "subscribe:one");
   assert.equal(events[1], `unsubscribe:${subscriptions[0]}`);
   assert.equal(events[2], "subscribe:two");
-  controller.dispose();
+  void controller.dispose();
 });
 
 test("a failed subscription reports immediately without poisoning replacement work", async () => {
@@ -1039,7 +1039,7 @@ test("a failed subscription reports immediately without poisoning replacement wo
     `unsubscribe:${firstSubscriptionId}`,
     "subscribe:two",
   ]);
-  controller.dispose();
+  void controller.dispose();
 });
 
 test("disposal owns an in-flight subscription failure without reporting it", async () => {
@@ -1060,7 +1060,7 @@ test("disposal owns an in-flight subscription failure without reporting it", asy
   controller.select({ thread: thread("one") });
   await flush();
   assert.ok(rejectSubscription);
-  controller.dispose();
+  void controller.dispose();
   (rejectSubscription as (error: Error) => void)(new Error("socket closed during disposal"));
   await flush();
 
@@ -1134,7 +1134,7 @@ test("reconciled projections survive reconnect until a fresh subscription replac
   assert.equal(recovered.projection.thread.title, "Fresh after reconnect");
   assert.notEqual(recovered.projection, accepted.projection);
 
-  controller.dispose();
+  void controller.dispose();
   assert.deepEqual(publications.at(-1), { status: "idle", threadId: null });
 });
 
@@ -1174,7 +1174,7 @@ test("malformed SQL data becomes a source-local failure", async () => {
     message: "SQLite transcript data could not be projected.",
     status: "failed",
   });
-  controller.dispose();
+  void controller.dispose();
 });
 
 test("a rejected stream retains accepted content and reports once until a fresh subscription", async () => {
@@ -1200,23 +1200,23 @@ test("a rejected stream retains accepted content and reports once until a fresh 
   try {
     controller.select({ thread: thread("thread", ["turn-1"]) });
     await flush();
-    subscriptions[0]!.snapshot(emptySnapshot("thread"));
+    subscriptions[0].snapshot(emptySnapshot("thread"));
     const accepted = states.at(-1);
     assert.ok(accepted?.status === "ready");
-    subscriptions[0]!.fail(new Error("bad structure"));
+    subscriptions[0].fail(new Error("bad structure"));
     const failed = states.at(-1);
     assert.ok(failed?.status === "failed");
     assert.equal(failed.projection, accepted.projection);
-    subscriptions[0]!.stream({ kind: "text", threadId: "thread", turnId: "turn-1", itemId: "missing",
+    subscriptions[0].stream({ kind: "text", threadId: "thread", turnId: "turn-1", itemId: "missing",
       field: "agentMessageText", index: null, append: true, text: "ignored" });
     assert.equal(errors.length, 1);
     const pending = thread("thread", ["turn-1", "turn-2"]);
-    pending.turns[1] = withWorkbenchTurnAdmission(pending.turns[1]!, "connecting");
+    pending.turns[1] = withWorkbenchTurnAdmission(pending.turns[1], "connecting");
     controller.select({ thread: pending });
     assert.equal(states.at(-1)?.status, "failed");
     controller.select({ thread: thread("thread", ["turn-1", "turn-2"]) });
     await flush();
-    subscriptions[1]!.snapshot(emptySnapshot("thread"));
+    subscriptions[1].snapshot(emptySnapshot("thread"));
     assert.equal(states.at(-1)?.status, "ready");
   } finally {
     await controller.dispose();
@@ -1247,7 +1247,7 @@ test("same-thread loaded-turn changes retain the previous SQL projection", async
 
   controller.select({ thread: thread("thread", ["turn-1", "turn-2"]) });
   assert.equal(publications.at(-1), priorTitle);
-  controller.dispose();
+  void controller.dispose();
 });
 
 test("the subscription follows the exact loaded turns and replaces itself when that set changes", async () => {
@@ -1299,7 +1299,7 @@ test("the subscription follows the exact loaded turns and replaces itself when t
       },
     },
   ]);
-  controller.dispose();
+  void controller.dispose();
 });
 
 for (const admission of ["connecting", "providerPending"] as const) {
@@ -1339,7 +1339,7 @@ test(`a ${admission} turn stays visible outside durable scope with incremental=$
   const pending = thread("thread", [pendingId]);
   pending.status = "active";
   pending.turns[0] = withWorkbenchTurnAdmission({
-    ...pending.turns[0]!,
+    ...pending.turns[0],
     completedAt: null,
     durationMs: null,
     items: [withWorkbenchInputState({
@@ -1355,7 +1355,7 @@ test(`a ${admission} turn stays visible outside durable scope with incremental=$
     status: "inProgress",
   }, admission);
   pending.turnHistory[0] = {
-    ...pending.turnHistory[0]!,
+    ...pending.turnHistory[0],
     completedAt: null,
     durationMs: null,
     status: "inProgress",
@@ -1365,7 +1365,7 @@ test(`a ${admission} turn stays visible outside durable scope with incremental=$
   await flush();
   // No durable turns: the daemon owns the window (latest turns), so no turn ids are named.
   assert.equal(subscriptions[0]?.turnIds, undefined);
-  listeners.get(subscriptions[0]!.subscriptionId)?.(emptySnapshot("thread"));
+  listeners.get(subscriptions[0].subscriptionId)?.(emptySnapshot("thread"));
   assert.deepEqual(readyTurnIds.at(-1), [pendingId]);
   assert.deepEqual(readyInputStates.at(-1), {
     kind: "optimistic",
@@ -1376,7 +1376,7 @@ test(`a ${admission} turn stays visible outside durable scope with incremental=$
   const admitted = thread("thread", ["provider-turn"]);
   admitted.status = "active";
   admitted.turns[0] = {
-    ...admitted.turns[0]!,
+    ...admitted.turns[0],
     completedAt: null,
     durationMs: null,
     status: "inProgress",
@@ -1385,7 +1385,7 @@ test(`a ${admission} turn stays visible outside durable scope with incremental=$
   await flush();
   await flush();
   assert.deepEqual(subscriptions.at(-1)?.turnIds, incremental ? undefined : ["provider-turn"]);
-  controller.dispose();
+  void controller.dispose();
 });
 }
 }
@@ -1420,7 +1420,7 @@ test("selection stays inert until capability and reconnect capability creates a 
   assert.equal(events.length, 2);
   assert.ok(events[1]?.startsWith("subscribe:"));
   assert.notEqual(events[0], events[1]);
-  controller.dispose();
+  void controller.dispose();
 });
 
 test("display planning failures stay source-local and a valid selection recovers", async () => {

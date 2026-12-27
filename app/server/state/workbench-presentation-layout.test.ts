@@ -54,7 +54,7 @@ function pinnedTitles(rows: WorkbenchLogicalThreadRow[], state: PresentationSnap
 
 /** Saves a home move as the app server does, and installs the write. */
 function moveHome(state: PresentationSnapshot, rows: WorkbenchLogicalThreadRow[], source: number, before: number | null) {
-  const key = (index: number) => getWorkbenchHomeThreadKey(project, rows[index]!.entry);
+  const key = (index: number) => getWorkbenchHomeThreadKey(project, rows[index].entry);
   const selections = editPresentationHomeOrder(state, rows, {
     sourceKey: key(source), section: "pinned", beforeKey: before === null ? null : key(before),
   });
@@ -74,9 +74,9 @@ function install(state: PresentationSnapshot, mutations: ReturnType<typeof creat
 test("editing a partial project preserves hidden members and stable identities", () => {
   const rows = [row(1), row(2), row(3)];
   const state = snapshot(rows);
-  const visible = [rows[2]!];
+  const visible = [rows[2]];
   const order = editPresentationProjectOrder(state, project, visible, {
-    kind: "move", section: "pinned", sourceKey: getWorkbenchThreadDisplayKey(visible[0]!.entry), beforeKey: null,
+    kind: "move", section: "pinned", sourceKey: getWorkbenchThreadDisplayKey(visible[0].entry), beforeKey: null,
   });
   assert.ok(order);
   const mutation = createPresentationLayoutMutation(state, visible, { scope: "project", logicalProjectId: project, order });
@@ -114,9 +114,9 @@ test("a thread unpinned and pinned again returns to the spot it was saved at", (
 test("a home move places a thread before another project's thread", () => {
   const rows = [row(1), row(2), row(3, other)];
   const state = snapshot(rows);
-  const sourceKey = getWorkbenchHomeThreadKey(other, rows[2]!.entry);
+  const sourceKey = getWorkbenchHomeThreadKey(other, rows[2].entry);
   const selections = editPresentationHomeOrder(state, rows, {
-    sourceKey, section: "pinned", beforeKey: getWorkbenchHomeThreadKey(project, rows[0]!.entry),
+    sourceKey, section: "pinned", beforeKey: getWorkbenchHomeThreadKey(project, rows[0].entry),
   });
   const next = install(state, selections.map(selection => createPresentationLayoutMutation(state, rows, selection)));
   const list = projectWorkbenchHomeThreadList({ projects: [project, other].map(projectId => ({

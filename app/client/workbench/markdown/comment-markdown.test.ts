@@ -34,8 +34,8 @@ test("a comment line holds only comments", () => {
 
 test("unedited comments keep their source and edited ones use the canonical form", () => {
   const [comment] = readCommentRun("<!--@lily:  odd   spacing-->", 0)!.comments;
-  assert.equal(formatComment(comment!), "<!--@lily:  odd   spacing-->");
-  assert.equal(formatComment({ ...comment!, body: "fixed" }), "<!-- [lily]: fixed -->");
+  assert.equal(formatComment(comment), "<!--@lily:  odd   spacing-->");
+  assert.equal(formatComment({ ...comment, body: "fixed" }), "<!-- [lily]: fixed -->");
 });
 
 test("a body cannot close its comment early", () => {

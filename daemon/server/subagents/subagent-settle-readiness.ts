@@ -58,7 +58,7 @@ export async function awaitSubagentSettleReadiness<Candidate extends SettleCandi
   const stopped = new Set<WorkbenchThreadId>();
   const unfinished = async (candidates: readonly Candidate[]) => {
     const entries = await Promise.all(candidates.map(child => ports.getEntry(child.projectId, child.threadId)));
-    return candidates.filter((_child, index) => !isTerminal(entries[index]!));
+    return candidates.filter((_child, index) => !isTerminal(entries[index]));
   };
   let working = [...children];
   while (true) {

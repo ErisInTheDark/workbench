@@ -15,10 +15,10 @@ export const WorkbenchDatabaseDiagnosticEventSchema = z.object({
   level: z.enum(["info", "warn"]),
   detail: z.string().transform(value =>
     value.replace(/\p{Cc}/gu, "").slice(0, 500)),
-  elapsedMs: z.number().finite().nonnegative().nullable(),
+  elapsedMs: z.number().nonnegative().nullable(),
   progress: z.object({
-    completed: z.number().finite().nonnegative(),
-    total: z.number().finite().positive(),
+    completed: z.number().nonnegative(),
+    total: z.number().positive(),
     unit: z.string().min(1).max(32),
   }).strict().nullable(),
 }).strict();

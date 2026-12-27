@@ -335,7 +335,7 @@ export default class DxlintLanguageSession {
     const { launch } = resolution;
     this.#build = launch.build;
     this.#watchReplacement(generation, launch);
-    const root = this.options.paths.roots[0]!;
+    const root = this.options.paths.roots[0];
     let connection: Connection;
     try {
       connection = (this.options.connect ?? (options => new LspConnection(options)))({

@@ -13,6 +13,7 @@ test("fresh zod schemas carry no per-instance method closures until one is used"
 });
 
 test("lazily built zod methods stay bound to their schema when detached", () => {
+  // dxlint-ignore es-unbound-method -- proves detached calls stay bound
   const { parse, safeParse } = z.string().min(2);
   assert.equal(parse("ab"), "ab");
   assert.equal(safeParse("a").success, false);

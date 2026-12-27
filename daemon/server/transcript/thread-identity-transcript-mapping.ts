@@ -113,7 +113,7 @@ export async function admitNativeTranscriptObservations(
       : fact.kind === "steer" ? steerAttemptReference(fact.entry, fact.publicItemId)
         : fact.publicItemId ?? fact.entry.itemId ?? undefined;
     const itemId = z.uuid().safeParse(itemReference).success ? WorkbenchItemIdSchema.parse(itemReference) : undefined;
-    const known = owners.items.findItemIdForSource(threadId, sources[0]!);
+    const known = owners.items.findItemIdForSource(threadId, sources[0]);
     if (known && (!itemId || itemId === known)
       && sources.every((source) => owners.items.findItemIdForSource(threadId, source) === known)) continue;
     items.push({
@@ -211,7 +211,7 @@ export function mapNativeTranscriptObservation(
       const reference = steerAttemptReference(entry, input.publicItemId);
       const id = reference
         ? itemId(entry.threadId, entry.turnId, reference)
-        : owners.items.itemIdForSource(ownerThreadId, steerSources(entry, ownerTurnId, classify)[0]!);
+        : owners.items.itemIdForSource(ownerThreadId, steerSources(entry, ownerTurnId, classify)[0]);
       return {
         ...input, publicItemId: id,
         entry: {

@@ -37,7 +37,7 @@ const userFileInputSchema = z.object({
   messageArgs: MessageTemplateFields.messageArgs,
 }).strict();
 /** The input after its template rendered into `markdown`. */
-const RenderedUserFileSchema = z.object({ markdown: z.string() }).passthrough();
+const RenderedUserFileSchema = z.object({ markdown: z.string() }).loose();
 
 function requireCallerThreadId(callerThreadId: string | null) {
   if (!callerThreadId) throw new Error("A managed Workbench thread identity is required.");

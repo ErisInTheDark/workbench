@@ -55,12 +55,12 @@ export default class ThreadEntryMotionController {
   admit(ordered: readonly string[]) {
     let newestSeen = -1;
     for (let index = ordered.length - 1; index >= 0; index -= 1) {
-      if (this.seen.has(ordered[index]!)) {
+      if (this.seen.has(ordered[index])) {
         newestSeen = index;
         break;
       }
     }
-    for (let index = 0; index < newestSeen; index += 1) this.seen.add(ordered[index]!);
+    for (let index = 0; index < newestSeen; index += 1) this.seen.add(ordered[index]);
   }
 
   shouldAnimate(identity: string) {

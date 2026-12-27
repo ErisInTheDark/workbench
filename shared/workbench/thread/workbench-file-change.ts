@@ -64,7 +64,7 @@ export function mergeWorkbenchFileChange(incoming: WorkbenchFileChangeItem, stor
     ...(workbenchRecovery ? { workbenchRecovery } : {}),
     changes: incoming.changes.map((change, index) => {
       if (!sameAttempt) return change;
-      const previous = stored.changes[index]!;
+      const previous = stored.changes[index];
       const workbenchAnalysis = change.workbenchAnalysis ?? previous.workbenchAnalysis;
       return {
         ...change,
@@ -129,14 +129,15 @@ export function readWorkbenchFileChangeFailureMarker(value: unknown): WorkbenchF
     return null;
   }
 
-  const isWorkbenchDenial = run.entries.some((value) => {
+  const entries: readonly unknown[] = run.entries;
+  const isWorkbenchDenial = entries.some((value) => {
     const entry = record(value);
     return entry?.kind === "feedback"
       && typeof entry.text === "string"
       && entry.text.startsWith(WORKBENCH_UNCLAIMED_FILE_CHANGE_REASON_PREFIX)
       && entry.text.endsWith(WORKBENCH_UNCLAIMED_FILE_CHANGE_REASON_SUFFIX);
   });
-  const warning = run.entries.find((value) => {
+  const warning = entries.find((value) => {
     const entry = record(value);
     return entry?.kind === "warning"
       && typeof entry.text === "string"

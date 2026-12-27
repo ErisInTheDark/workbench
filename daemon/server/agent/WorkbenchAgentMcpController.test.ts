@@ -1624,7 +1624,7 @@ for (const readsStructured of [false, true]) {
       wait.call.unregister();
       assert.deepEqual(renders, [[threadId, "subagent_wait", { kind: "agent", threadId: "sender" }]], "the waiting thread renders it for its tool and sender");
       assert.equal(responseText(interrupted), "rendered interruption");
-      assert.equal(responseText(recorded[1]!), "rendered interruption", "the row records what the agent read");
+      assert.equal(responseText(recorded[1]), "rendered interruption", "the row records what the agent read");
       assert.equal("structuredContent" in interrupted, false, "an interruption's kind is for its row, not the model");
       assert.deepEqual(storedStructured(recorded[1]), { kind: "interruptedBySteer", version: 1 });
     } finally {
@@ -1799,7 +1799,7 @@ test("outside-sandbox shells keep one stream alive through approval and run with
     });
     await approvalRequested.promise;
     assert.equal(pulses.length, 1, "the approval wait is kept alive");
-    await pulses[0]!();
+    await pulses[0]();
     assert.equal(await progressed.promise, 1);
 
     progressed = deferred<number>();
@@ -1807,7 +1807,7 @@ test("outside-sandbox shells keep one stream alive through approval and run with
     await running.promise;
     assert.equal(stopped, 0, "one keepalive spans approval and run");
     assert.equal(pulses.length, 1);
-    await pulses[0]!();
+    await pulses[0]();
     assert.equal(await progressed.promise, 2);
 
     release.resolve();
@@ -1815,7 +1815,7 @@ test("outside-sandbox shells keep one stream alive through approval and run with
     assert.equal(result.isError, false);
     assert.match(responseText(result), /complete/u);
     assert.equal(stopped, 1);
-    await pulses[0]!();
+    await pulses[0]();
     assert.deepEqual(progress, [1, 2]);
   } finally {
     approval.resolve();
@@ -1948,7 +1948,7 @@ test("a subagent's rg call ends at its parent's shell policy cap, matched as its
     await searching.promise;
     assert.deepEqual(matched, ["wb rg -- needle src"]);
     assert.deepEqual(caps.map(cap => cap.delayMs), [30_000]);
-    caps[0]!.fire();
+    caps[0].fire();
     const finished = await step;
     assert.ok(finished.kind === "result");
     assert.deepEqual(finished.result, { content: [{ type: "text", text: reason }], isError: true });
@@ -2000,7 +2000,7 @@ test("while compacting, Workbench tools stop after 5 s except the compaction too
     const searched = call("rg", { args: ["needle"] });
     await searching.promise;
     assert.deepEqual(caps.map(cap => cap.delayMs), [5_000]);
-    caps[0]!.fire();
+    caps[0].fire();
     const stopped = await searched;
     assert.ok(stopped.kind === "result" && stopped.result.isError);
     assert.match(responseText(stopped.result), /at most 5 s while compacting/u);
@@ -2340,7 +2340,7 @@ function timedWaitController(yieldsLongWaits: boolean) {
     const tool = (await controller.describe(scope, new AbortController().signal, { batchTurns: true })).tools.find(tool => tool.name === name);
     return Object.keys(tool?.inputSchema.properties ?? {});
   };
-  const timeOut = (index: number) => deadlines[index]!.controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+  const timeOut = (index: number) => deadlines[index].controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
   return { callTool, controller, deadlines, listedProperties, recorded, requestRegistry, scope, threadId, timeOut };
 }
 
@@ -2710,7 +2710,7 @@ test("a yielded shell answers still running, keeps its row open, and shell_wait 
       { kind: "timedOut", version: 1, command: "build" }, "the wait's row names its shell's command, even with that row out of view");
 
     const wait = client.callTool({ name: "shell_wait", arguments: { shellId: running.shellId } });
-    runs[0]!({ exitCode: 0, stdout: "built", stderr: "" });
+    runs[0]({ exitCode: 0, stdout: "built", stderr: "" });
     const collected = await wait;
     assert.match(responseText(collected), /Exit code: 0\nOutput:\nbuilt/u);
     assert.equal((collected.structuredContent as { shellId?: string }).shellId, undefined, "the wait gets the command's own result");
@@ -2756,7 +2756,7 @@ test("a steer yields a shell early and leaves its command running for shell_wait
     assert.equal(finished.length, 0);
 
     const wait = client.callTool({ name: "shell_wait", arguments: { shellId } });
-    runs[0]!({ exitCode: 0, stdout: "built", stderr: "" });
+    runs[0]({ exitCode: 0, stdout: "built", stderr: "" });
     assert.match(responseText(await wait), /Exit code: 0\nOutput:\nbuilt/u, "the steer never stopped the command");
   } finally {
     await close();
@@ -2815,7 +2815,7 @@ test("thread guards refuse shell, shell_wait and shell_stop on their own input b
 
     refusing = new Set();
     const collected = client.callTool({ name: "shell_wait", arguments: { shellId } });
-    runs[0]!({ exitCode: 0, stdout: "built", stderr: "" });
+    runs[0]({ exitCode: 0, stdout: "built", stderr: "" });
     assert.match(responseText(await collected), /Exit code: 0\nOutput:\nbuilt/u, "refused waits left the shell running and collectable");
   } finally {
     await close();
@@ -2863,7 +2863,7 @@ test("providers that yield long waits keep shells without a default deadline", a
   try {
     const call = client.callTool({ name: "shell", arguments: { command: "sleep 60" } });
     while (!runs.length) await new Promise<void>(resolve => { setImmediate(resolve); });
-    runs[0]!({ exitCode: 0, stdout: "", stderr: "" });
+    runs[0]({ exitCode: 0, stdout: "", stderr: "" });
     await call;
     assert.deepEqual(runTimeouts, [undefined]);
   } finally {
@@ -2882,7 +2882,7 @@ test("a shell without yield_ms takes no steer until it has run 15 s, then a stee
     const { exitCode, shellId } = (await call).structuredContent as { exitCode: number | null; shellId: string };
     assert.equal(exitCode, null, "the command runs on");
     const wait = client.callTool({ name: "shell_wait", arguments: { shellId, timeoutMs: 600_000 } });
-    runs[0]!({ exitCode: 0, stdout: "passed", stderr: "" });
+    runs[0]({ exitCode: 0, stdout: "passed", stderr: "" });
     assert.match(responseText(await wait), /passed/u);
   } finally {
     await close();
@@ -2907,7 +2907,7 @@ test("a user-server mcp_call yields like a shell, shell_wait collects its result
     assert.equal(finished.some(entry => entry.tool === "mcp_call"), false, "the call's row stays running");
 
     const wait = client.callTool({ name: "shell_wait", arguments: { shellId: callId, timeoutMs: 600_000 } });
-    commands[0]!.respond(new Response("navigated\n"));
+    commands[0].respond(new Response("navigated\n"));
     assert.match(responseText(await wait), /navigated/u);
     assert.deepEqual(storedStructured(finished.find(entry => entry.tool === "mcp_call")?.result), { shellId: callId });
     assert.equal((storedStructured(finished.find(entry => entry.tool === "shell_wait")?.result) as { call?: string }).call, "browser/navigate",
@@ -2915,8 +2915,8 @@ test("a user-server mcp_call yields like a shell, shell_wait collects its result
 
     const bare = client.callTool({ name: "mcp_call", arguments: { server: "browser", tool: "navigate" } });
     while (commands.length < 2) await new Promise<void>(resolve => { setImmediate(resolve); });
-    assert.equal(commands[1]!.request.body?.timeoutMs, 5_000);
-    commands[1]!.respond(new Response("navigated\n"));
+    assert.equal(commands[1].request.body?.timeoutMs, 5_000);
+    commands[1].respond(new Response("navigated\n"));
     assert.match(responseText(await bare), /navigated/u);
 
     const workbench = await client.callTool({ name: "mcp_call", arguments: { server: "wb", tool: "rg", arguments: { args: ["x"] }, yield_ms: 1_000 } });

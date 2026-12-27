@@ -78,7 +78,7 @@ function transcriptPrefetch(threadId: string, count: number): WorkbenchTranscrip
       item_position: index,
       public_id: `item-${index}`,
       thread_id: threadId,
-      turn_id: turns[0]!.id,
+      turn_id: turns[0].id,
       type: "assistantMessage",
       updated_at: index,
     });
@@ -90,7 +90,7 @@ function transcriptPrefetch(threadId: string, count: number): WorkbenchTranscrip
       state: "completed",
       text: `message ${index}`,
     });
-    const snapshot = { ...catalog, loadedTurnIds: [turns[0]!.id], rows };
+    const snapshot = { ...catalog, loadedTurnIds: [turns[0].id], rows };
     const value = {
       cursor: { itemId: `item-${index}`, itemPosition: index, turnIndex: 0 },
       itemId: `item-${index}`,
@@ -338,21 +338,21 @@ test("a new listing waits for every reachable daemon's rows, publishing once, or
   };
   const titles = (value: WorkspaceObservation) => value.kind === "projectThreads" ? value.data.members.map(member => member.title).sort() : [];
 
-  answer(daemons[0]!, "fast");
+  answer(daemons[0], "fast");
   const waited = await open();
   assert.equal(waited.value.phase, "pending", "a partial listing is not shown");
   assert.deepEqual(titles(waited.value), []);
-  answer(daemons[1]!, "slow");
+  answer(daemons[1], "slow");
   assert.equal(waited.f.deltas.length, 1, "both daemons' rows arrive in one publish");
   assert.deepEqual(titles(waited.f.updates.at(-1)!), ["fast", "slow"]);
 
-  answers.delete(daemons[1]!);
+  answers.delete(daemons[1]);
   timers.length = 0;
   const timedOut = await open();
   assert.equal(timedOut.f.deltas.length, 0);
   for (const run of timers) run();
   assert.deepEqual(titles(timedOut.f.updates.at(-1)!), ["fast"], "the wait is bounded");
-  answer(daemons[1]!, "slow");
+  answer(daemons[1], "slow");
   assert.deepEqual(titles(timedOut.f.updates.at(-1)!), ["fast", "slow"]);
 });
 
@@ -516,7 +516,7 @@ test("bounded transcript delivery streams only browser-relevant changes and rele
   const fullSnapshot = composeWorkbenchTranscriptWindow(prefetched.catalog, prefetched.envelopes, {
     hasPreviousItems: false,
   });
-  const liveSnapshot = composeWorkbenchTranscriptWindow(prefetched.catalog, [available.envelopes[5]!], {
+  const liveSnapshot = composeWorkbenchTranscriptWindow(prefetched.catalog, [available.envelopes[5]], {
     hasPreviousItems: true,
   });
   let daemonReads = 0;
@@ -595,7 +595,7 @@ test("bounded transcript delivery streams only browser-relevant changes and rele
       },
       removedItemIds: [],
       reset: false,
-      snapshot: composeWorkbenchTranscriptWindow(prefetched.catalog, [available.envelopes[0]!], {
+      snapshot: composeWorkbenchTranscriptWindow(prefetched.catalog, [available.envelopes[0]], {
         hasPreviousItems: false,
       }),
     },
@@ -690,7 +690,7 @@ test("history demanded around an item or inside a gap is read straight from the 
   assert.ok(available.catalog);
   const page = (from: number, to: number, remaining: { hasMore: boolean; hasNewer?: boolean }) =>
     ({ ...available, envelopes: available.envelopes.slice(from, to), ...remaining });
-  const cursor = (index: number) => available.envelopes[index]!.cursor;
+  const cursor = (index: number) => available.envelopes[index].cursor;
   let reservoirReads = 0;
   const directReads: WorkbenchTranscriptPrefetchRequest[] = [];
   const source = {
@@ -754,7 +754,7 @@ test("history demanded around an item or inside a gap is read straight from the 
   await f.owner.transcript({ kind: "demand", params: { subscriptionId, itemCredit: 1, target: { itemId: "item-4" } } });
   assert.equal(directReads.length, 1, "an item already delivered needs no read");
 
-  const between = browser.projection!.display.gaps![1]!.id;
+  const between = browser.projection!.display.gaps![1].id;
   await f.owner.transcript({ kind: "demand", params: { subscriptionId, itemCredit: 1, target: { gapId: between, place: 0 } } });
   assert.deepEqual([directReads.at(-1)?.after, directReads.at(-1)?.before, directReads.at(-1)?.walk], [cursor(5), cursor(10), "newer"]);
   assert.deepEqual(display(), { items: "3 4 5 6 7 8 9 10 11", gapsBefore: ["item-3"] });
@@ -825,7 +825,7 @@ test("item delivery starts from the live baseline and keeps live changes that ra
       layout: {},
       removedItemIds: [],
       reset: false,
-      snapshot: composeWorkbenchTranscriptWindow(catalog, [available.envelopes[5]!], { hasPreviousItems: true }),
+      snapshot: composeWorkbenchTranscriptWindow(catalog, [available.envelopes[5]], { hasPreviousItems: true }),
     },
   } });
   // The browser drops stream updates until its own baseline, so a list that beats the first page must wait for it.
@@ -1163,7 +1163,7 @@ test("a burst of daemon summary deltas projects the batch once per turn, not onc
   const value = f.updates.at(-1);
   assert.ok(value?.kind === "threadSummaries" && value.phase === "current");
   assert.equal(Object.keys(value.data).length, threadIds.length);
-  answered.delete(threadIds[0]!);
+  answered.delete(threadIds[0]);
   notify();
   assert.equal(queued.length, 1, "a later delta schedules its own projection");
 });

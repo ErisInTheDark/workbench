@@ -128,7 +128,7 @@ interface LocatedInstructionSourceSpan extends InstructionSourceSpan {
 }
 
 function findLastMatchingIndex<T>(values: readonly T[], predicate: (value: T) => boolean) {
-  for (let index = values.length - 1; index >= 0; index -= 1) if (predicate(values[index] as T)) return index;
+  for (let index = values.length - 1; index >= 0; index -= 1) if (predicate(values[index])) return index;
   return -1;
 }
 
@@ -586,7 +586,7 @@ function readModeTag(tag: string): WorkflowMode | null {
   const icon = ModeIconSchema.safeParse(match[2]);
   const after = ModeAfterSchema.safeParse(match[7]);
   return {
-    name: match[1]!,
+    name: match[1],
     icon: icon.success ? icon.data : null,
     color: match[3] ?? null,
     proofs: words(match[4]),
@@ -653,7 +653,7 @@ export function collectWorkbenchInstructionProofOfWork(value: string): ProofOfWo
     PROOF_OPEN_TAG.lastIndex = 0;
     const opened = PROOF_OPEN_TAG.exec(trimmed);
     if (opened && !open) {
-      open = { id: opened[1]!, hidden: Boolean(opened[2]), items: [] };
+      open = { id: opened[1], hidden: Boolean(opened[2]), items: [] };
       continue;
     }
     PROOF_CLOSE_TAG.lastIndex = 0;
@@ -663,7 +663,7 @@ export function collectWorkbenchInstructionProofOfWork(value: string): ProofOfWo
       continue;
     }
     const item = open ? PROOF_ITEM.exec(line) : null;
-    if (open && item?.[3] === open.id) open.items.push({ id: item[2]!, label: item[1]! });
+    if (open && item?.[3] === open.id) open.items.push({ id: item[2], label: item[1] });
   }
   return checklists;
 }
@@ -883,8 +883,8 @@ export function filterWorkbenchInstructionContent(value: string | null | undefin
       return;
     }
     const lineTagOnly = tags.length === 1
-      && !line.slice(0, tags[0]!.start).trim()
-      && !line.slice(tags[0]!.end).trim();
+      && !line.slice(0, tags[0].start).trim()
+      && !line.slice(tags[0].end).trim();
     let cursor = 0;
     for (const tag of tags) {
       if (included()) emit(line.slice(cursor, tag.start));

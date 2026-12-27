@@ -320,13 +320,13 @@ export default class WorkbenchProjectCatalogController {
         const previous = current.project.icon;
         if (previous?.rootId === icon?.rootId && previous?.path === icon?.path) {
           // Only freshness changed; the published catalogue is identical.
-          const records = this.catalog.records!.map(item => item === current ? { ...current, checkedAt } : item);
+          const records = this.catalog.records.map(item => item === current ? { ...current, checkedAt } : item);
           this.catalog = { ...this.catalog, records };
           return;
         }
         const { icon: _previous, ...metadata } = current.project;
         const project = { ...metadata, ...(icon ? { icon } : {}) };
-        const records = this.catalog.records!.map(item => item === current ? { ...current, project, checkedAt } : item);
+        const records = this.catalog.records.map(item => item === current ? { ...current, project, checkedAt } : item);
         const data = records.map(item => item.project);
         const payload = { ...this.catalog.payload, data };
         this.catalog = { ...this.catalog, records, data, payload, serialized: JSON.stringify(payload) };
@@ -426,13 +426,13 @@ export default class WorkbenchProjectCatalogController {
     this.hardStale = true;
     this.catalogExpiresAt = 0;
     this.publishFacts();
-    this.refreshInBackground();
+    void this.refreshInBackground();
   }
 
   subscribe(listener: () => void) {
     this.assertActive();
     this.listeners.add(listener);
-    if (this.shouldRefresh()) this.refreshInBackground();
+    if (this.shouldRefresh()) void this.refreshInBackground();
     this.scheduleRefresh();
     return () => {
       this.listeners.delete(listener);
@@ -732,7 +732,7 @@ export default class WorkbenchProjectCatalogController {
     this.hardStale = true;
     this.refreshFailure = null;
     this.publishFacts();
-    if (this.listeners.size) this.refreshInBackground();
+    if (this.listeners.size) void this.refreshInBackground();
   };
 
   private async readCatalogForResolution() {
@@ -752,7 +752,7 @@ export default class WorkbenchProjectCatalogController {
       if (!this.hardStale && this.catalogExpiresAt > this.now()) {
         return { cacheState: "hit", catalog: this.catalog };
       }
-      if (this.shouldRefresh()) this.refreshInBackground();
+      if (this.shouldRefresh()) void this.refreshInBackground();
       return { cacheState: "stale", catalog: this.catalog };
     }
     const coalesced = this.refreshInFlight;

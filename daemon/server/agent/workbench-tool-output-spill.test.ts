@@ -35,7 +35,7 @@ test("an oversized result keeps both ends and names a file holding the raw text"
 test("a spill reports exactly what the model received and where the whole text went", async () => {
   const { result, spill } = await spillToolResult(textResult(big), { save: savedAt([]) });
   assert.deepEqual(spill, { savedPath: "C:/files/output.txt", deliveredChars: textOf(result).length });
-  assert.ok(spill!.deliveredChars < big.length / 10);
+  assert.ok(spill.deliveredChars < big.length / 10);
 });
 
 test("a saved file missing the middle of a huge command's output says so instead of claiming to be full", async () => {

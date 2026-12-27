@@ -6,20 +6,20 @@
 import { z } from "workbench-shared/schema";
 import { ProviderKeySchema } from "../provider/provider-key.ts";
 
-const tokens = z.number().finite().nonnegative();
+const tokens = z.number().nonnegative();
 const cacheTotals = z.object({
   inputTokens: tokens,
   cachedInputTokens: tokens,
-  cacheHitPercent: z.number().finite().min(0).max(100).nullable(),
+  cacheHitPercent: z.number().min(0).max(100).nullable(),
 }).strict();
 
 export const StatsCacheEfficiencySchema = z.object({
   totals: cacheTotals,
-  buckets: z.array(cacheTotals.extend({ startedAt: z.number().finite().nonnegative() }).strict()).max(90),
+  buckets: z.array(cacheTotals.extend({ startedAt: z.number().nonnegative() }).strict()).max(90),
   worstThreads: z.array(cacheTotals.extend({
     cacheWriteInputTokens: tokens.optional(),
     inputTokens: tokens.positive(),
-    cacheHitPercent: z.number().finite().min(0).max(100),
+    cacheHitPercent: z.number().min(0).max(100),
     /** The daemon owning the thread, once merged across machines. */
     daemonId: z.string().min(1).nullish(),
     /** The provider the thread started on, which identifies it alongside its id. */

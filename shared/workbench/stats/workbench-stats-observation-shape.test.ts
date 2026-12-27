@@ -36,7 +36,7 @@ for (const [hop, shape] of hops) {
     const delta = diffObservationValue(before, after, shape);
     assert.ok(delta);
     assert.deepEqual(applyObservationDelta({ wire: before, view: before }, delta, shape).view, after);
-    const sample = JSON.stringify(after.data.rateLimits[0]!.samples.at(-1));
+    const sample = JSON.stringify(after.data.rateLimits[0].samples.at(-1));
     assert.ok(JSON.stringify(delta).length < sample.length * 4, "the delta carries the new sample, not the whole history");
   });
 

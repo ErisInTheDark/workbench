@@ -38,7 +38,7 @@ function filesystemRoot(candidate: string) {
 }
 
 function rootId(root: string) {
-  return /^[a-z]:/iu.test(root) ? root[0]!.toLowerCase() : "machine";
+  return /^[a-z]:/iu.test(root) ? root[0].toLowerCase() : "machine";
 }
 
 async function machineRoots(requestPaths: readonly string[], base: string) {

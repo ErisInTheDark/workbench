@@ -292,7 +292,7 @@ export default class VisWorld {
     const parentIndex = current.parent ? this.threads.findIndex(thread => thread.row.threadId === current.parent) : -1;
     const parentInput = current.parent ? this.input.threads?.find(thread => thread.id === current.parent) : undefined;
     if (parentIndex >= 0 && parentInput) this.threads[parentIndex] = this.visThread(parentInput);
-    this.reconcile(current.parent ? parentIndex >= 0 ? [this.threads[parentIndex]!.key] : [] : [this.threads[index]!.key]);
+    this.reconcile(current.parent ? parentIndex >= 0 ? [this.threads[parentIndex]!.key] : [] : [this.threads[index].key]);
   }
 
   /** A thread's subagents' rows, for mounting its agent tabs. */
@@ -456,7 +456,7 @@ export default class VisWorld {
     const parentInput = this.input.threads?.find(thread => thread.id === parent);
     if (parentIndex >= 0 && parentInput) {
       this.threads[parentIndex] = this.visThread(parentInput);
-      this.reconcile([this.threads[parentIndex]!.key]);
+      this.reconcile([this.threads[parentIndex].key]);
     }
     return true;
   }
@@ -1087,7 +1087,7 @@ export default class VisWorld {
       projects: ids.map(id => {
         const members = this.folders.filter(folder => folder.logicalProjectId === id);
         return {
-          id, matchKey: members[0]!.identityKey, label: members[0]!.option.name,
+          id, matchKey: members[0].identityKey, label: members[0].option.name,
           locations: members.map(folder => ({
             target: { daemonId: folder.daemon.id, projectId: folder.projectId }, daemonId: folder.daemon.id,
             hostname: folder.daemon.hostname, name: folder.option.name, rootPath: folder.input.path,

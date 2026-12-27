@@ -14,7 +14,7 @@ function authFilePath(environment: NodeJS.ProcessEnv) {
 }
 
 const AuthFileSchema = z.record(z.string(), z.unknown());
-const ApiAuthSchema = z.object({ type: z.literal("api"), key: z.string().min(1) }).passthrough();
+const ApiAuthSchema = z.object({ type: z.literal("api"), key: z.string().min(1) }).loose();
 
 export async function readOpenCodeApiKey(environment: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   let raw = environment.OPENCODE_AUTH_CONTENT;

@@ -39,7 +39,7 @@ export const ThreadComponentStyleSchema = z.object({
 export type ThreadComponentStyle = z.infer<typeof ThreadComponentStyleSchema>;
 
 const valueSchema: z.ZodType<ThreadComponentValue> = z.lazy(() => z.union([
-  z.null(), z.boolean(), z.number().finite(), z.string(), z.array(valueSchema), z.record(z.string(), valueSchema),
+  z.null(), z.boolean(), z.number(), z.string(), z.array(valueSchema), z.record(z.string(), valueSchema),
 ]));
 const nodeSchema = z.object({ $workbench: z.literal("element"), type: z.string().min(1), props: z.record(z.string(), valueSchema) }).strict();
 export const ThreadComponentPreviewSchema = z.object({

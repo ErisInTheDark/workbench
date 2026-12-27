@@ -26,7 +26,7 @@ class Socket extends EventTarget {
   } }> = [];
   private readonly listeners = new Set<() => void>();
   open() { this.readyState = WebSocket.OPEN; this.dispatchEvent(new Event("open")); }
-  send(payload: string) { this.sent.push(JSON.parse(payload)); for (const listener of [...this.listeners]) listener(); }
+  send(payload: string) { this.sent.push(JSON.parse(payload) as { id: number; method: string; params: { subscriptionId?: string; generation?: number; query?: object } }); for (const listener of [...this.listeners]) listener(); }
   close() { this.readyState = WebSocket.CLOSED; this.dispatchEvent(new Event("close")); }
   notify(value: object) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) })); }
   request(method: string, after = 0) {

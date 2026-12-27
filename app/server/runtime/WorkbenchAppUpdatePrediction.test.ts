@@ -23,10 +23,10 @@ test("a superseded prediction finishing late never replaces the newer change set
   const { calls, prediction } = controlled();
   prediction.accept(update(["app/server/a.ts"]));
   prediction.accept(update(["app/server/b.ts"]));
-  assert.equal(calls[0]!.signal.aborted, true);
-  calls[1]!.resolve([scope("client:b")]);
+  assert.equal(calls[0].signal.aborted, true);
+  calls[1].resolve([scope("client:b")]);
   await new Promise(resolve => setImmediate(resolve));
-  calls[0]!.resolve([scope("client:a")]);
+  calls[0].resolve([scope("client:a")]);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(prediction.read()?.map(item => item.scope), ["client:b"]);
 });
@@ -34,7 +34,7 @@ test("a superseded prediction finishing late never replaces the newer change set
 test("rechecking the same change set reuses the prediction, and an unknown change set clears it", async () => {
   const { calls, prediction } = controlled();
   prediction.accept(update(["app/server/a.ts"]));
-  calls[0]!.resolve([scope("client:a")]);
+  calls[0].resolve([scope("client:a")]);
   await new Promise(resolve => setImmediate(resolve));
   prediction.accept({ ...update(["app/server/a.ts"]), checkedAt: 2 });
   assert.equal(calls.length, 1);

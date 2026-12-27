@@ -247,7 +247,7 @@ test("damaged typed status preserves valid siblings without parsing text", (cont
   assert.match(html, /Some status facts are unavailable/u);
   assert.doesNotMatch(html, /text-should-not-win\.ts|invalid count/u);
   assert.equal(warnings.length, 1);
-  assert.doesNotMatch(warnings[0]!, /invalid count|kept\.ts/u);
+  assert.doesNotMatch(warnings[0], /invalid count|kept\.ts/u);
 });
 
 test("typed Git failure wins over misleading output text and provider status", () => {

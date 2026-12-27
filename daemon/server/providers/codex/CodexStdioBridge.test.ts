@@ -499,7 +499,7 @@ test("bridge admits public identity before structural publication and records th
   const bodyEntered = deferred<void>();
   const native = { harness: "codex", nativeLocation: "C:/repo", nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse("thread") };
   let readPage = false;
-  const pageTurn = { ...bridgeThread().turns[0]!, id: "historical-page-turn" };
+  const pageTurn = { ...bridgeThread().turns[0], id: "historical-page-turn" };
   const bridge = new CodexStdioBridge({
     appServer: { send(request: JsonRpcRequest) {
       if (!readPage || request.method !== "thread/turns/list") throw new Error("Identity admission must not request provider history");
@@ -1236,7 +1236,7 @@ test("thread pages map first and continuation reads into Codex-owned hydration",
       steerEntries: [],
       thread: {
         ...bridgeThread(),
-        turns: [bridgeThread().turns[0]!],
+        turns: [bridgeThread().turns[0]],
         workbenchTurnHistory: [
           { completedAt: 1, durationMs: 1, itemCount: 0, loadState: "unloaded", startedAt: 1, status: "completed", turnId: "older" },
           { completedAt: null, durationMs: null, itemCount: 0, loadState: "loaded", startedAt: 1, status: "inProgress", turnId: "turn" },
@@ -1317,7 +1317,7 @@ test("provider refresh durably repairs a newer turn omitted by an inactive provi
   const upstreamRequests: JsonRpcRequest[] = [];
   let holdRecording = false;
   const predecessor = {
-    ...bridgeThread().turns[0]!,
+    ...bridgeThread().turns[0],
     completedAt: 2,
     durationMs: 1_000,
     id: "predecessor",
@@ -1348,7 +1348,7 @@ test("provider refresh durably repairs a newer turn omitted by an inactive provi
     mcpAppUi: null,
   };
   const latest = {
-    ...bridgeThread([reasoningItem, mcpItem]).turns[0]!,
+    ...bridgeThread([reasoningItem, mcpItem]).turns[0],
     id: "latest",
     startedAt: 3,
   };
@@ -1454,7 +1454,7 @@ test("provider refresh durably repairs a newer turn omitted by an inactive provi
     assert.equal(storedLatest?.status, "interrupted");
     assert.deepEqual(storedLatest?.items.map(({ id }) => id), originalItemIds);
     for (const [itemId, nativeSourceId] of originalItemIds.map((itemId, index) => (
-      [itemId, [reasoningItem.id, mcpItem.id][index]!] as const
+      [itemId, [reasoningItem.id, mcpItem.id][index]] as const
     ))) {
       const identity = await sql.ports.identities.items.resolve({
         itemId: fixtureIdentitySchemas.WorkbenchItemIdSchema.parse(itemId),
@@ -1498,7 +1498,7 @@ test("background thread pages await SQL repair without losing later live facts",
     type: "agentMessage",
   };
   const staleTurn = {
-    ...bridgeThread([userItem]).turns[0]!,
+    ...bridgeThread([userItem]).turns[0],
     items: [userItem],
   };
   const providerTurn = {
@@ -1628,7 +1628,7 @@ test("provider catalog identities and the materialized page record as one SQL fa
     questions: null,
     type: "agentMessage",
   };
-  const latest = bridgeThread([pageItem]).turns[0]!;
+  const latest = bridgeThread([pageItem]).turns[0];
   const older = {
     ...latest,
     completedAt: 1,
@@ -1741,7 +1741,7 @@ test("non-empty terminal provider turns record as complete replacement scopes", 
       params: {
         threadId: "thread",
         turn: {
-          ...bridgeThread([item]).turns[0]!,
+          ...bridgeThread([item]).turns[0],
           completedAt: 3,
           durationMs: 2_000,
           status: "completed",
@@ -2416,7 +2416,7 @@ test("opening a metadata-only Codex thread recovers latest and older content int
         type: "agentMessage", id: `${id}-message`, text: `${id} content`, phase: "commentary",
         memoryCitation: null, moderation: null, delivery: null, questions: null,
       }]);
-      const turn = { ...thread.turns[0]!, id, status: "completed", startedAt: id === "old" ? 1 : 2, completedAt: 3 };
+      const turn = { ...thread.turns[0], id, status: "completed", startedAt: id === "old" ? 1 : 2, completedAt: 3 };
       if (request.method === "thread/turns/list" && params.itemsView === "full") fullReads.push(id);
       const result = request.method === "thread/read" ? { thread: { ...thread, turns: [] } }
         : { data: [params.itemsView === "full" ? turn : { ...turn, items: [], itemsView: "notLoaded" }],
@@ -2490,7 +2490,7 @@ test("demanded Codex reconciliation repairs same-status SQLite bodies without de
     assert.deepEqual(second.turnIds, first.turnIds);
     assert.equal(second.turnIds.length, 1);
     const { projection } = sql.project();
-    assert.deepEqual(projection.turns[0]!.items.filter(item => item.type === "agentMessage").map(item => item.text), ["saved", "recovered"]);
+    assert.deepEqual(projection.turns[0].items.filter(item => item.type === "agentMessage").map(item => item.text), ["saved", "recovered"]);
     assert.equal(requests.filter(request => request.method === "thread/turns/list"
       && (request.params as { itemsView: string }).itemsView === "full").length, 2);
     assert.ok(contexts.some(context => context.recovery?.gapIds.includes("prefetched")));
@@ -2577,7 +2577,7 @@ test("SQL context pages settle provider bodies and then read without legacy stor
     readMetadata: async () => ({ entry: null, harness: "codex" }),
   }));
   const item: ThreadItem = { id: "reply", type: "agentMessage", text: "complete retained reply", phase: "commentary", memoryCitation: null, moderation: null, delivery: null, questions: null };
-  const fullTurn = { ...bridgeThread([item]).turns[0]!, status: "completed" as const };
+  const fullTurn = { ...bridgeThread([item]).turns[0], status: "completed" as const };
   let providerTurns = [fullTurn];
   let bridge!: InstanceType<typeof CodexStdioBridge>;
   bridge = new CodexStdioBridge({
@@ -3180,7 +3180,7 @@ test("repeated provider misses report one SQLite capture failure with a bounded 
     await bridge.waitForIdle();
     const failures = records.map(plain).filter(line => /^ CODEX capture \S+ failed\n/u.test(line));
     assert.equal(failures.length, 1);
-    const cause = failures[0]!;
+    const cause = failures[0];
     assert.ok(cause.includes("constraint failed"));
     assert.ok(cause.length < 1_250);
     assert.ok(!cause.includes("credential") && !cause.includes("storage.sqlite"));
@@ -3257,7 +3257,7 @@ test("live transcript recording and reload use only SQL and preserve image asset
     questions: null,
     type: "agentMessage",
   };
-  const liveTurn = bridgeThread().turns[0]!;
+  const liveTurn = bridgeThread().turns[0];
 
   try {
     bridge = createBridge();
@@ -3723,7 +3723,7 @@ test("fresh first turn prepares its stored profile across reload and failed admi
             ? { error: { code: -32000, message: "first admission failed" }, id: message.id ?? null }
             : {
               id: message.id ?? null,
-              result: { turn: { ...bridgeThread().turns[0]!, id: "fresh-turn" } },
+              result: { turn: { ...bridgeThread().turns[0], id: "fresh-turn" } },
             });
           return;
         }
@@ -3897,7 +3897,7 @@ test("managed unloaded turn start resolves when MCP preparation requests a provi
   const upstreamRequests: JsonRpcRequest[] = [];
   const unloadedThread = { ...bridgeThread(), status: { type: "notLoaded" as const }, turns: [] };
   const resumedThread = { ...bridgeThread(), status: { type: "idle" as const }, turns: [] };
-  const startedTurn = { ...bridgeThread().turns[0]!, id: "managed-turn" };
+  const startedTurn = { ...bridgeThread().turns[0], id: "managed-turn" };
   let resumed = false;
   let bridge!: InstanceType<typeof CodexStdioBridge>;
   const appServer = {
@@ -4171,7 +4171,7 @@ test("managed admission steers a provider-confirmed active turn without changing
   const upstreamRequests: JsonRpcRequest[] = [];
   let prepared = false;
   let bridge!: InstanceType<typeof CodexStdioBridge>;
-  const activeTurn = { ...bridgeThread().turns[0]!, items: [], itemsView: "notLoaded" as const };
+  const activeTurn = { ...bridgeThread().turns[0], items: [], itemsView: "notLoaded" as const };
   const staleActiveTurn = { ...activeTurn, id: "stale-turn" };
   const activeThread = { ...bridgeThread(), turns: [] };
   const appServer = {
@@ -4290,7 +4290,7 @@ test("agent output for an active subagent turn carries the profile model in its 
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-active-subagent-output-");
   const upstreamRequests: JsonRpcRequest[] = [];
   let bridge!: InstanceType<typeof CodexStdioBridge>;
-  const activeTurn = { ...bridgeThread().turns[0]!, items: [], itemsView: "notLoaded" as const };
+  const activeTurn = { ...bridgeThread().turns[0], items: [], itemsView: "notLoaded" as const };
   const appServer = {
     send(message: JsonRpcRequest) {
       upstreamRequests.push(message);
@@ -4334,7 +4334,7 @@ test("agent output for an active subagent turn carries the profile model in its 
 test("managed continuation starts the unchanged input when its active turn ends before steer", async () => {
   const temporary = await WorkbenchTemporaryDirectory.create("workbench-bridge-managed-steer-race-");
   const upstreamRequests: JsonRpcRequest[] = [];
-  const activeTurn = { ...bridgeThread().turns[0]!, items: [], itemsView: "notLoaded" as const };
+  const activeTurn = { ...bridgeThread().turns[0], items: [], itemsView: "notLoaded" as const };
   const activeThread = { ...bridgeThread(), turns: [] };
   const idleThread = { ...bridgeThread(), status: { type: "idle" as const }, turns: [] };
   const startedTurn = { ...activeTurn, id: "continued-turn" };
@@ -4449,7 +4449,7 @@ test("managed admission rejects active metadata without a newest in-progress tur
         : message.method === "thread/turns/list"
           ? {
               data: [{
-                ...bridgeThread().turns[0]!,
+                ...bridgeThread().turns[0],
                 items: [],
                 itemsView: "notLoaded",
                 status: "completed",
@@ -4506,7 +4506,7 @@ test("managed admission attempts a prepared turn start from provider system erro
   let prepared = false;
   let bridge!: InstanceType<typeof CodexStdioBridge>;
   const failedTurn = {
-    ...bridgeThread().turns[0]!,
+    ...bridgeThread().turns[0],
     completedAt: 2,
     error: {
       additionalDetails: null,
@@ -4522,7 +4522,7 @@ test("managed admission attempts a prepared turn start from provider system erro
     turns: [failedTurn],
   };
   const startedTurn = {
-    ...bridgeThread().turns[0]!,
+    ...bridgeThread().turns[0],
     id: "recovery-turn",
   };
   const appServer = {
@@ -4613,7 +4613,7 @@ test("managed inactive admissions serialize complete resume and start lifecycles
           : message.method === "thread/resume"
             ? { initialTurnsPage: { backwardsCursor: null, data: [], nextCursor: null }, thread: idleThread }
             : message.method === "turn/start"
-              ? { turn: { ...bridgeThread().turns[0]!, id: `${threadId}-turn` } }
+              ? { turn: { ...bridgeThread().turns[0], id: `${threadId}-turn` } }
               : null;
       queueMicrotask(() => {
         void bridge.handleUpstreamMessage(result
@@ -4772,7 +4772,7 @@ test("exact transcript windows await ordered provider recording and Thread Recal
       upstreamRequests.push(message);
       queueMicrotask(() => {
         if (message.method === "thread/turns/list") {
-          const latest = { ...bridgeThread().turns[0]!, startedAt: 2 };
+          const latest = { ...bridgeThread().turns[0], startedAt: 2 };
           const earlier = { ...latest, id: "earlier", startedAt: 1, completedAt: 1, status: "completed" as const };
           const params = message.params as { itemsView?: string; cursor?: string; limit?: number };
           void bridge.handleUpstreamMessage({
@@ -4985,7 +4985,7 @@ test("durable transcript and recall materialisation propagate SQLite failure and
   });
   try {
     const metadata = { ...bridgeThread(), turns: [] } as Thread;
-    const turn = bridgeThread().turns[0]!;
+    const turn = bridgeThread().turns[0];
     const requests = [
       { id: 1, method: "workbench/transcript/materialize", params: { threadId: metadata.id, turnIds: [turn.id] } },
       { id: 2, method: "workbench/thread-recall/materialize", params: { threadId: metadata.id, turnId: turn.id } },
@@ -5117,7 +5117,7 @@ test("overlapping managed starts defer early notifications until each captured r
     params: { cwd: "C:/overlap" },
     workbenchCreationLocation: { id: fixtureIdentityValues.ProjectId.project, rootPath: "C:/repo",
       launchId: launchIds[id - 1] },
-  } as JsonRpcRequest);
+  });
   try {
     const first = start(1);
     const second = start(2);
@@ -5128,16 +5128,16 @@ test("overlapping managed starts defer early notifications until each captured r
     await bridge.handleUpstreamMessage({ method: "thread/started", params: { thread: firstThread } });
     await bridge.handleUpstreamMessage({ method: "thread/started", params: { thread: secondThread } });
     assert.deepEqual(observed, []);
-    await bridge.handleUpstreamMessage({ id: requests[1]!.id, result: { thread: secondThread } });
+    await bridge.handleUpstreamMessage({ id: requests[1].id, result: { thread: secondThread } });
     await second;
     assert.equal(observed.length, 1);
-    assert.equal(launches.read(launchIds[1]!)?.state.phase, "created");
-    assert.equal(launches.read(launchIds[0]!)?.state.phase, "creating");
-    await bridge.handleUpstreamMessage({ id: requests[0]!.id, result: { thread: firstThread } });
+    assert.equal(launches.read(launchIds[1])?.state.phase, "created");
+    assert.equal(launches.read(launchIds[0])?.state.phase, "creating");
+    await bridge.handleUpstreamMessage({ id: requests[0].id, result: { thread: firstThread } });
     await first;
     assert.equal(observed.length, 2);
     assert.notEqual(observed[0], observed[1]);
-    assert.equal(launches.read(launchIds[0]!)?.state.phase, "created");
+    assert.equal(launches.read(launchIds[0])?.state.phase, "created");
   } finally {
     await bridge.dispose();
   }

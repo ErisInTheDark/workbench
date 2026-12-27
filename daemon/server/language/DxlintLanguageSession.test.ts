@@ -94,8 +94,8 @@ test("draft edits reach the server as incremental changes, and code actions reso
   await until(() => session.fact("a.ts").diagnostics[0]?.message === "version 3");
   const changes = (await state()).changes;
   assert.deepEqual(changes.map(change => change.textDocument.version), [2, 3]);
-  assert.deepEqual(changes[0]!.contentChanges, [{ text: "foo baz" }]);
-  assert.deepEqual(changes[1]!.contentChanges, [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }, text: "qux" }]);
+  assert.deepEqual(changes[0].contentChanges, [{ text: "foo baz" }]);
+  assert.deepEqual(changes[1].contentChanges, [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }, text: "qux" }]);
 
   const actions = await session.request("a.ts", { feature: "codeActions", range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, only: null });
   if (actions.feature !== "codeActions") throw new Error("wrong feature");
@@ -114,7 +114,7 @@ test("a replaced build restarts the session when the server says it is outdated"
   await until(() => session.fact("a.ts").version === 1);
 
   await fs.writeFile(build, "two, longer");
-  await connections[0]!.request("test/outdated", null);
+  await connections[0].request("test/outdated", null);
   await until(() => connections.length === 2 && session.fact("a.ts").version === 1 && session.status.phase === "running");
-  assert.equal(connections[0]!.closed, true);
+  assert.equal(connections[0].closed, true);
 });

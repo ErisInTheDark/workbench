@@ -52,7 +52,7 @@ export function parseSearchQuery(query: string): SearchClause[] {
   const clauses: SearchClause[] = [];
   for (const match of query.matchAll(/(-?)"([^"]*)"?|(-?)(\S+)/gu)) {
     const phrase = match[2] !== undefined;
-    const raw = (phrase ? match[2] : match[4])!.trim();
+    const raw = (phrase ? match[2] : match[4]).trim();
     const excluded = (phrase ? match[1] : match[3]) === "-";
     if (!raw || (!phrase && raw === "-")) continue;
     clauses.push({ excluded, kind: phrase ? "phrase" : "word", value: foldSearchText(raw), tokens: nameTokens(raw) });
@@ -84,7 +84,7 @@ function matchToken(word: string, name: SearchName, corrections: ReadonlySet<str
   const { tokens } = name;
   let best = 0;
   for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index]!;
+    const token = tokens[index];
     if (token === word) return 1;
     if (token.startsWith(word)) best = Math.max(best, 0.75 + 0.2 * (word.length / token.length));
     else if (word.length > token.length && word.startsWith(token)) {
@@ -120,7 +120,7 @@ export function matchSearchName(clause: SearchClause, names: readonly SearchName
   let best = 0;
   for (const name of names) {
     let quality = clause.kind === "word" && clause.tokens.length === 1
-      ? matchToken(clause.tokens[0]!, name, corrections)
+      ? matchToken(clause.tokens[0], name, corrections)
       : matchRun(clause.tokens, name);
     if (!quality && clause.kind === "word" && clause.tokens.length > 1) {
       quality = 0.85 * Math.min(...clause.tokens.map(token => matchToken(token, name, corrections)));
@@ -138,16 +138,16 @@ function boundedEditDistance(left: string, right: string, limit: number) {
     let minimum = row;
     for (let column = 1; column <= right.length; column += 1) {
       current[column] = Math.min(
-        current[column - 1]! + 1,
-        previous[column]! + 1,
-        previous[column - 1]! + Number(left[row - 1] !== right[column - 1]),
+        current[column - 1] + 1,
+        previous[column] + 1,
+        previous[column - 1] + Number(left[row - 1] !== right[column - 1]),
       );
-      minimum = Math.min(minimum, current[column]!);
+      minimum = Math.min(minimum, current[column]);
     }
     if (minimum > limit) return limit + 1;
     previous = current;
   }
-  return previous[right.length]!;
+  return previous[right.length];
 }
 
 /** Corrections only exist for words long enough that one or two edits still identify them. */
@@ -187,7 +187,7 @@ export function rankSearchCandidate(
   let quality = 0;
   let allInName = 1;
   for (const [index, clause] of positives.entries()) {
-    const { body, name } = evidence[index]!;
+    const { body, name } = evidence[index];
     const clauseQuality = Math.min(1, Math.max(name, BODY_WEIGHT * body) + BOTH_FIELDS_BONUS * Math.min(name, body));
     allInName = Math.min(allInName, name);
     if (clauseQuality <= 0) {

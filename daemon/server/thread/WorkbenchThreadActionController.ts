@@ -43,17 +43,14 @@ import type WorkbenchThreadTodoController from "./WorkbenchThreadTodoController"
 import type WorkbenchThreadAddressedFeedbackController from "./WorkbenchThreadAddressedFeedbackController";
 import type WorkbenchTaskSliceController from "./WorkbenchTaskSliceController";
 import type WorkbenchThreadAutoCompactController from "../turn/WorkbenchThreadAutoCompactController";
-import type { QueuedMessageDelivery } from "../turn/WorkbenchThreadAutoCompactController";
 import type WorkbenchThreadCompactionController from "../turn/WorkbenchThreadCompactionController";
 import { heldSteerInput, type CompactionQueueHandoff, type QueuedThreadMessage } from "../turn/WorkbenchThreadCompactionController";
 import type WorkbenchQuestionnaireSteerController from "../interactions/WorkbenchQuestionnaireSteerController";
-import { assertWorkbenchSkillActivations } from "workbench-shared/workbench/thread/thread-skill-mentions";
 import {
   createWorkbenchAgentMessageText, readWorkbenchAgentMessageInput, type WorkbenchAgentMessage,
 } from "workbench-shared/workbench/thread/thread-agent-message";
 import { heldSteerEntryKey, heldSteerOwner, isQuestionnaireAnswerHold } from "workbench-shared/workbench/thread/thread-held-steer-owners";
 import { findPromotedChild } from "workbench-shared/workbench/subagent/subagent-promotion";
-import withSlowPhaseLog from "../lib/slow-phase-log";
 import type WorkbenchThreadAdmissionController from "./WorkbenchThreadAdmissionController";
 import type WorkbenchThreadInbox from "./WorkbenchThreadInbox";
 import { userCompactionFromWire } from "./WorkbenchThreadInbox";

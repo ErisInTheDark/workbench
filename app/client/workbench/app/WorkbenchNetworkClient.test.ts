@@ -72,7 +72,7 @@ test("pushed network facts and import notices share the app connection; close re
   socket.event({ kind: "presentation-import", status: { phase: "partial", scanned: 2, imported: 1, failed: 1 } });
   assert.deepEqual(failures, [1]);
   snapshot.busy = true;
-  publish();
+  void publish();
   assert.equal(client.snapshot().snapshot?.busy, true);
   const action = client.action({ action: "daemon-discovery-refresh" });
   const request = await socket.request("app/network/action");
@@ -84,7 +84,7 @@ test("pushed network facts and import notices share the app connection; close re
   assert.equal(socket.readyState, WebSocket.OPEN);
   const last = client.snapshot();
   snapshot.busy = false;
-  publish();
+  void publish();
   assert.equal(client.snapshot(), last);
 });
 
@@ -111,9 +111,9 @@ test("HTTPS proof follows service identity, does not retry on progress, and fenc
   });
   assert.equal(checks, 0);
   Object.assign(snapshot.runtime.privateAccess, { phase: "ready", url: "https://desktop.wb.inthedark.boo" });
-  publish();
+  void publish();
   assert.equal((await settledVerification(client)).phase, "failed");
-  publish(); publish();
+  void publish(); void publish();
   assert.equal(checks, 1);
   await client.action({ action: "trust-host" });
   assert.equal((await settledVerification(client)).phase, "verified");
@@ -121,7 +121,7 @@ test("HTTPS proof follows service identity, does not retry on progress, and fenc
   delayed = old.promise;
   const checking = client.verify();
   Object.assign(snapshot.runtime.privateAccess, { hostname: "current.wb.inthedark.boo", url: "https://current.wb.inthedark.boo" });
-  publish();
+  void publish();
   assert.equal(delayedSignal?.aborted, true);
   const current = await settledVerification(client);
   assert.ok(current.phase === "verified");
@@ -168,7 +168,7 @@ test("HTTPS proof uses the trust probe so a browsed-host certificate exception c
   assert.equal(client.snapshot().verification.phase, "verified");
   rootTrusted = false;
   snapshot.runtime.privateAccess.trustProbeHostname = null;
-  publish();
+  void publish();
   await client.verify();
   assert.equal(client.snapshot().verification.phase, "verified");
 });
@@ -195,31 +195,31 @@ test("enabling a higher mode follows pushed readiness but waits for browser HTTP
       kind: "handoff", token: "d479a147-899e-4332-8855-7b219e652aab", origin: location.origin, returning: false,
     });
     snapshot.configuration.mode = selected;
-    f.publish();
+    void f.publish();
     return Response.json({ kind: "settings-saved", origin: location.origin });
   });
   await f.client.changeSettings({ mode: selected, localPort: 4200, tailnetPort: 8080 });
-  assert.equal(new URL(navigations[0]!).origin, "http://100.80.0.2:8080");
+  assert.equal(new URL(navigations[0]).origin, "http://100.80.0.2:8080");
   location.href = navigations[0]!;
   location.origin = new URL(location.href).origin;
   selected = "tailnet-service";
   await f.client.changeSettings({ mode: selected, localPort: 4200, tailnetPort: 8080 });
   assert.equal((await settledVerification(f.client)).phase, "failed");
   assert.equal(navigations.length, 1);
-  f.publish();
+  void f.publish();
   assert.equal(checks, 1);
   trusted = true;
   await f.client.verify();
-  assert.equal(new URL(navigations[1]!).origin, "https://desktop.wb.inthedark.boo");
+  assert.equal(new URL(navigations[1]).origin, "https://desktop.wb.inthedark.boo");
   snapshot.configuration.mode = "localhost";
   snapshot.runtime.hostServe = { phase: "starting", message: null, url: null };
-  f.publish();
+  void f.publish();
   selected = "tailnet-ip";
   await f.client.changeSettings({ mode: selected, localPort: 4200, tailnetPort: 8080 });
   assert.equal(navigations.length, 2);
   snapshot.runtime.hostServe = { phase: "ready", message: null, url: "http://100.80.0.3:8080" };
-  f.publish();
-  assert.equal(new URL(navigations[2]!).origin, "http://100.80.0.3:8080");
+  void f.publish();
+  assert.equal(new URL(navigations[2]).origin, "http://100.80.0.3:8080");
 });
 
 test("another-device eligibility follows committed app grants rather than another app or the local host", async context => {
@@ -232,10 +232,10 @@ test("another-device eligibility follows committed app grants rather than anothe
   const group = snapshot.configuration.group;
   assert.equal(client.canAccessFromAnotherDevice(), false);
   group.grants = [{ deviceNodeId: "host", appNodeId: "app" }, { deviceNodeId: "phone", appNodeId: "other-app" }];
-  publish();
+  void publish();
   assert.equal(client.canAccessFromAnotherDevice(), false);
   group.grants.push({ deviceNodeId: "phone", appNodeId: "app" });
-  publish();
+  void publish();
   assert.equal(client.canAccessFromAnotherDevice(), true);
 });
 

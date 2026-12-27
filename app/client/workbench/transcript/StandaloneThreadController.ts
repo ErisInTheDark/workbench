@@ -155,7 +155,7 @@ export default class StandaloneThreadController {
     if (this.#state.thread && next.id !== this.#state.thread.id) throw new Error("Transcript page changed its canonical thread identity.");
     if (cursor !== null) {
       const boundary = next.turnHistory.findIndex(turn => turn.turnId === cursor);
-      const expected = boundary > 0 ? next.turnHistory[boundary - 1]!.turnId : null;
+      const expected = boundary > 0 ? next.turnHistory[boundary - 1].turnId : null;
       if (boundary < 0 || next.turns.length !== (expected ? 1 : 0) || next.turns.some(turn => turn.id !== expected)) {
         throw new Error("Transcript page did not return its exact canonical predecessor.");
       }

@@ -55,7 +55,7 @@ interface KeyParts { section: SidebarPlacementSection | null; facts: string }
 const GONE = JSON.stringify(null);
 
 function rowKey(row: WorkbenchLogicalThreadRow) {
-  return getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry) as string;
+  return getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry);
 }
 
 function rowFor(listing: WorkbenchThreadListing, key: string) {
@@ -221,7 +221,7 @@ function layoutMove(listing: WorkbenchThreadListing, input: {
 }
 
 function qualify(logicalProjectId: string, key: string) {
-  return getProjectQualifiedThreadDisplayKey(logicalProjectId, ThreadDisplayKeySchema.parse(key)) as string;
+  return getProjectQualifiedThreadDisplayKey(logicalProjectId, ThreadDisplayKeySchema.parse(key));
 }
 
 export function resolveSidebarIntent(input: SidebarIntentInput, listing: WorkbenchThreadListing): SidebarIntent | null {

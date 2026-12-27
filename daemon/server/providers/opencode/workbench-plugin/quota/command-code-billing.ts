@@ -128,8 +128,8 @@ export function readCommandCodeSubscription(body: unknown): CommandCodeSubscript
 }
 
 const windowSchema = z.object({
-  used: z.number().finite(),
-  cap: z.number().finite().optional(),
+  used: z.number(),
+  cap: z.number().optional(),
   resetAt: epochSchema.optional(),
 });
 const creditsSchema = z.object({
@@ -140,13 +140,13 @@ const creditsSchema = z.object({
     weekly: windowSchema.optional(),
   }).optional(),
   credits: z.object({
-    monthlyCredits: z.number().finite().optional(),
-    purchasedCredits: z.number().finite().optional(),
+    monthlyCredits: z.number().optional(),
+    purchasedCredits: z.number().optional(),
   }).optional(),
 });
 const summarySchema = z.object({
   success: z.boolean().optional(),
-  totalMonthlyCredits: z.number().finite().optional(),
+  totalMonthlyCredits: z.number().optional(),
 });
 
 type Window = NonNullable<CommandCodeQuota["fiveHour"]>;

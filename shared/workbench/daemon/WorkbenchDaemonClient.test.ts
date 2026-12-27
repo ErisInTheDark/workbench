@@ -17,7 +17,7 @@ test("auto-compact replies validate daemon thresholds without leaking rejected v
   });
   await assert.rejects(client.threadAutoCompact.read());
   assert.equal(diagnostics.length, 1);
-  assert.ok(!diagnostics[0]!.includes("private-value"));
+  assert.ok(!diagnostics[0].includes("private-value"));
 });
 
 test("command approval responses reject malformed permissions without leaking their values", async context => {
@@ -41,7 +41,7 @@ test("discovery settings reject malformed daemon rows without leaking paths", as
   });
   await assert.rejects(client.projectDiscoverySettings.read());
   assert.equal(diagnostics.length, 1);
-  assert.ok(!diagnostics[0]!.includes("private"));
+  assert.ok(!diagnostics[0].includes("private"));
 });
 
 test("location catalogue rejects malformed identity metadata without logging project paths", async context => {
@@ -52,7 +52,7 @@ test("location catalogue rejects malformed identity metadata without logging pro
   });
   await assert.rejects(client.projects.locations());
   assert.equal(diagnostics.length, 1);
-  assert.ok(!diagnostics[0]!.includes("private-path"));
+  assert.ok(!diagnostics[0].includes("private-path"));
 });
 
 test("voice events reject malformed remote data without logging document contents", async context => {

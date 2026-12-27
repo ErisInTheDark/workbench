@@ -24,7 +24,7 @@ test("failed lifecycle steps log phase and nested cause without changing the thr
     await assert.rejects(transition.step("harness:fixture: resume", () => { throw failure; }), error => error === failure);
     assert.equal(logs.length, 1);
     for (const detail of ["harness:fixture", "resume", "service failed", "spawn denied"]) {
-      assert.ok(logs[0]!.includes(detail));
+      assert.ok(logs[0].includes(detail));
     }
   } finally { transition.finish(); }
 });

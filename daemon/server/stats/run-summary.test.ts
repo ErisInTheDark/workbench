@@ -28,7 +28,7 @@ const loopTurn = (fact: Omit<TestTurn, "segments"> = {}) => turn({ segments: LOO
 function looped(...turns: RunTurn[]): RunThread {
   const seen = new Set(turns.flatMap(({ segments }) => segments.map(({ mode }) => mode?.toLowerCase())));
   const workless = (modes: readonly string[]): RunTurn => ({
-    ...turns[0]!, costUsd: 0, userInputs: 0, segments: modes.map((mode) => ({ mode, workMs: 0, editedPaths: [] })),
+    ...turns[0], costUsd: 0, userInputs: 0, segments: modes.map((mode) => ({ mode, workMs: 0, editedPaths: [] })),
   });
   return { turns: [workless(LOOP.slice(0, -1).filter((mode) => !seen.has(mode.toLowerCase()))), ...turns, workless(["Review"])] };
 }

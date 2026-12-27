@@ -25,7 +25,7 @@ const AuthStatusSchema = z.object({
   loggedIn: z.boolean(),
   email: z.string().nullable().optional(),
   orgName: z.string().nullable().optional(),
-}).passthrough();
+}).loose();
 
 // CSI and OSC sequences; ConPTY and Claude's renderer both emit them around plain text.
 // dxlint-ignore es-no-control-regex -- parses terminal escape sequences

@@ -68,7 +68,7 @@ function touchedLines(source: SourceText) {
 function rewriteLines(source: SourceText, rewrite: (line: string, index: number, lines: readonly string[]) => string): SourceText {
   const { from, lines, to } = touchedLines(source);
   const nextLines = lines.map(rewrite);
-  const firstShift = nextLines[0]!.length - lines[0]!.length;
+  const firstShift = nextLines[0].length - lines[0].length;
   const totalShift = nextLines.join("\n").length - lines.join("\n").length;
   const text = `${source.text.slice(0, from)}${nextLines.join("\n")}${source.text.slice(to)}`;
   return {
@@ -169,7 +169,7 @@ function toggleList(source: SourceText, ordered: boolean, style: MarkdownStyle) 
 
 function toggleCodeFence(source: SourceText): SourceText {
   const { from, lines, to } = touchedLines(source);
-  const fenced = lines.length >= 2 && FENCE.test(lines[0]!) && FENCE.test(lines.at(-1)!);
+  const fenced = lines.length >= 2 && FENCE.test(lines[0]) && FENCE.test(lines.at(-1)!);
   if (fenced) {
     const inner = lines.slice(1, -1).join("\n");
     const text = `${source.text.slice(0, from)}${inner}${source.text.slice(to)}`;
@@ -204,7 +204,7 @@ function toggleLink(source: SourceText): SourceText {
   const after = text.slice(end);
   const link = SOURCE_LINK.exec(selected);
   if (link) {
-    return { end: start + link[1]!.length, start, text: `${before}${link[1]}${after}` };
+    return { end: start + link[1].length, start, text: `${before}${link[1]}${after}` };
   }
   if (SOURCE_URL.test(selected)) {
     return { end: start + 1, start: start + 1, text: `${before}[](${selected})${after}` };
@@ -319,7 +319,7 @@ export function continueSourceBlock(source: SourceText): SourceText | null {
   }
 
   const next = ordered
-    ? `${ordered[1]}${Number(ordered[2]) + 1}${ordered[3]}${marker.slice(ordered[1]!.length + ordered[2]!.length + 1)}`
+    ? `${ordered[1]}${Number(ordered[2]) + 1}${ordered[3]}${marker.slice(ordered[1].length + ordered[2].length + 1)}`
     : marker;
   const text = `${source.text.slice(0, source.start)}\n${next}${source.text.slice(source.end)}`;
   const caret = source.start + 1 + next.length;
@@ -379,7 +379,7 @@ export function forkSourceSuggestion(source: SourceText): (SourceText & { bounds
     return { bounds: { end: caret, start: caret }, end: caret, start: caret, text };
   }
 
-  const start = touched[0]!.start;
+  const start = touched[0].start;
   const end = touched.at(-1)!.end;
   const old = source.text.slice(start, end);
   const newSide = start + `<del>\n\n${old}\n\n</del>\n<ins>\n\n`.length;

@@ -29,12 +29,12 @@ function splitTrailingFailures(run: ActivityRunBlock, kind: WorkbenchSpecialized
   const last = run.segments.at(-1);
   if (last?.kind !== "commands") return null;
   let at = last.items.length;
-  while (at > 0 && isFailedAttempt(last.items[at - 1]!, kind)) at -= 1;
+  while (at > 0 && isFailedAttempt(last.items[at - 1], kind)) at -= 1;
   if (at === last.items.length) return null;
   const failures = last.items.slice(at);
   const segments = at ? [...run.segments.slice(0, -1), { ...last, items: last.items.slice(0, at) }] : run.segments.slice(0, -1);
   const head: ActivityRunBlock | null = segments.length
-    ? { items: run.items.slice(0, run.items.indexOf(failures[0]!)), kind: "activityRun", segments }
+    ? { items: run.items.slice(0, run.items.indexOf(failures[0])), kind: "activityRun", segments }
     : null;
   return { failures, head };
 }

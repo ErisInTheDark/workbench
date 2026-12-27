@@ -39,12 +39,12 @@ const SPACES = ["a z", "a&nbsp;z", "a&nbsp;&nbsp;z", "&nbsp;a", "a&nbsp;", "a <s
 
 /** Runs of one mark meeting every pair of before, inner and after boundary texts. */
 function inlineRuns(mark: string) {
-  return latinSquareRows(BEFORE, INNER, AFTER).map(([before, text, after]) => `${before}${MARKS[mark]!(text)}${after}`);
+  return latinSquareRows(BEFORE, INNER, AFTER).map(([before, text, after]) => `${before}${MARKS[mark](text)}${after}`);
 }
 
 /** One mark wrapping another around each inner spacing; outer boundaries are the single-mark runs' concern. */
 function nestedRuns(outer: string, inner: string) {
-  return INNER.map(text => MARKS[outer]!(MARKS[inner]!(text)));
+  return INNER.map(text => MARKS[outer](MARKS[inner](text)));
 }
 
 function softBrokenLines() {
@@ -79,7 +79,7 @@ for (const [blockName, block] of Object.entries(BLOCKS)) {
 // Mark nesting is block-independent, so it is crossed exhaustively in paragraphs only.
 for (const outer of Object.keys(MARKS)) {
   test(`every other mark pasted inside ${outer} in a paragraph saves its words`, () => sweepPasted(
-    Object.keys(MARKS).filter(name => name !== outer).flatMap(inner => nestedRuns(outer, inner)), BLOCKS.paragraph!,
+    Object.keys(MARKS).filter(name => name !== outer).flatMap(inner => nestedRuns(outer, inner)), BLOCKS.paragraph,
   ));
 }
 

@@ -275,7 +275,7 @@ function parseAdopt(tokens: readonly string[]): GitArcCommandIntent | null {
   let releaseToSubagent: string | null = null;
   let cursor = 0;
   for (; cursor < tokens.length && tokens[cursor] !== "--"; cursor += 1) {
-    const flag = tokens[cursor]!;
+    const flag = tokens[cursor];
     if (ADOPT_STASH_FLAGS.has(flag)) continue;
     const value = tokens[cursor + 1];
     if (!value) return null;
@@ -416,7 +416,7 @@ export function parseGitCheckpointCompareOutput(output: string) {
     if (!match) return [];
     let path: string;
     try {
-      path = readGitArcValue(match[4]!);
+      path = readGitArcValue(match[4]);
     } catch {
       return [];
     }
@@ -459,7 +459,7 @@ export function parseGitCheckpointCommitCommand(command: string): GitCheckpointC
     const flag = tokens[cursor];
     if (flag === "--amend") {
       if (mode !== "commit") return null;
-      if (tokens[cursor + 1] && !tokens[cursor + 1]!.startsWith("-")) {
+      if (tokens[cursor + 1] && !tokens[cursor + 1].startsWith("-")) {
         replacementProposalId = tokens[cursor + 1]!;
         mode = null;
         cursor += 1;

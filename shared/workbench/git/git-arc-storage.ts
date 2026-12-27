@@ -187,7 +187,7 @@ export function threadStorageRef(threadId: string, kind: GitArcThreadRefKind) {
 /** The owner a thread-keyed arc ref names, or null for any other ref. */
 export function parseGitArcThreadRef(ref: string) {
   const match = /^refs\/worktree\/workbench\/threads\/([^/]+)\/(.+)$/u.exec(ref);
-  return match ? { threadId: match[1]!, rest: match[2]! } : null;
+  return match ? { threadId: match[1], rest: match[2] } : null;
 }
 
 /** How many backups before the latest a restore ref names: `process-documents` is 0, `process-documents~2` is 2; null for any other ref. */

@@ -400,7 +400,7 @@ test("the git startup cache retains compact summaries and layer outlines while l
     `);
     // Acceptance remains a live Git fact: the unchanged persisted subset is not rewritten.
     repository.commit({ projectId: testProjectIds.project, records: [record("updated", "observed title")] });
-    const loaded = repository.readRecords({ selection: "threads", threadIds: [threadId!] })[0]!;
+    const loaded = repository.readRecords({ selection: "threads", threadIds: [threadId!] })[0];
     assert.equal(loaded.title, "updated");
     assert.deepEqual(loaded.gitArc?.proposals, [{
       proposalId: "proposal",
@@ -476,7 +476,7 @@ test("only a promotion turns a subagent's stored state top-level, for local and 
     const child = (threadId: string, parent: Record<string, string>): WorkbenchThreadStateRecord => ({
       entryKind: "subagent", provider: "codex", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(threadId),
       title: threadId, activityAt: 1, lifecycle, createdAt: 1, updatedAt: 1, cwd: "C:/project", directSubagentIndex: 0,
-      name: threadId, parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(parent.threadId!), forwarded: true,
+      name: threadId, parentThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(parent.threadId), forwarded: true,
       profileId: "default", profileName: "Default", projectId: testProjectIds.project, ...internal,
       ...(parent.daemonId ? { parentDaemonId: fixtureIdentitySchemas.DaemonIdSchema.parse(parent.daemonId), parentHostname: "tower" } : {}),
     });
@@ -535,7 +535,7 @@ test("affected-record writes preserve unchanged caches and roll back an entire f
       WHEN OLD.thread_id = '${secondId}' BEGIN SELECT RAISE(ABORT, 'neighbour rewritten'); END
     `);
     repository.commit({ projectId: fixtureIdentityValues.ProjectId["project"], records: [{ ...first, title: "updated" }] });
-    const loaded = repository.readRecords({ selection: "threads", threadIds: [firstId!] })[0]!;
+    const loaded = repository.readRecords({ selection: "threads", threadIds: [firstId!] })[0];
     assert.equal(loaded.title, "updated");
     assert.deepEqual(loaded.gitArcPlan, first.gitArcPlan);
     assert.deepEqual(loaded.titleHistory, first.titleHistory);

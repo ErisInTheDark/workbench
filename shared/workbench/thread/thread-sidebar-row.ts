@@ -106,7 +106,7 @@ const leanRows = new WeakMap<object, WorkbenchThreadSidebarRow>();
 /** Idempotent and identity-preserving: an already-lean row is returned as-is, so keyed diffs short-circuit. */
 export function projectSidebarRow(entry: RowSource): WorkbenchThreadSidebarRow {
   if (entry.entryKind === "draft") return entry;
-  if (isLean(entry)) return entry as WorkbenchThreadSidebarRow;
+  if (isLean(entry)) return entry;
   let row = leanRows.get(entry);
   if (!row) leanRows.set(entry, row = leanRow(entry));
   return row;
@@ -117,6 +117,7 @@ function leanRow(entry: Exclude<RowSource, { entryKind: "draft" }>): WorkbenchTh
     previousTitles: _titles, gitArc, gitArcPlan, gitCommitHistory: _commits, profile: _profile,
     pendingQuestionnaire, compacting: _compacting, ...rest
   } = entry as Exclude<WorkbenchThreadSidebarEntry, { entryKind: "draft" }> & { compacting?: boolean };
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   return {
     ...rest,
     activityAt: coarseActivity(rest.activityAt),

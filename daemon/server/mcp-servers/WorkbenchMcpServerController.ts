@@ -185,7 +185,7 @@ function catalogStatus(catalog: Catalog) {
   return catalog.status === "error" ? `It is not answering yet: ${catalog.detail}` : "It asks for a sign-in.";
 }
 
-const OAuthDiscoveryStateSchema = z.object({ authorizationServerUrl: z.string() }).passthrough();
+const OAuthDiscoveryStateSchema = z.object({ authorizationServerUrl: z.string() }).loose();
 
 /** The discovery a started sign-in recorded; the SDK produced it, so only its anchor is checked. */
 function readDiscoveryState(text: string | null): OAuthDiscoveryState | null {

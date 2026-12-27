@@ -13,7 +13,7 @@ import {
   searchExcerpt,
 } from "./workbench-search-ranking";
 
-const word = (query: string) => parseSearchQuery(query)[0]!;
+const word = (query: string) => parseSearchQuery(query)[0];
 const name = (text: string, initials = false) => [createSearchName(text, { initials })];
 
 test("queries keep words, exact phrases and exclusions distinct, folding case and accents", () => {
@@ -43,7 +43,7 @@ test("whole words beat joined words, then prefixes, initials and inner fragments
 test("multi-part words and phrases need their parts in order, and weights scale name evidence", () => {
   assert.equal(matchSearchName(word("SearchDialog"), name("open the search dialog")), 1);
   assert.ok(matchSearchName(word("SearchDialog"), name("dialog for search")) < 1);
-  assert.equal(matchSearchName(parseSearchQuery('"dialog search"')[0]!, name("search dialog")), 0);
+  assert.equal(matchSearchName(parseSearchQuery('"dialog search"')[0], name("search dialog")), 0);
   assert.equal(matchSearchName(word("search"), [createSearchName("src/search", { weight: 0.7 })]), 0.7);
 });
 

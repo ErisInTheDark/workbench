@@ -782,7 +782,7 @@ test("v1 path duplicates converge transactionally without losing saved owners or
     const identity = "local://C:/repo/.git";
     const daemons = [first, second] as const;
     for (const [index, daemonId] of daemons.entries()) {
-      const logicalId = oldIds[index]!;
+      const logicalId = oldIds[index];
       database.prepare("INSERT INTO presentation_daemons VALUES (?, ?, ?)").run(daemonId, `host-${index}`, 1);
       database.prepare("INSERT INTO presentation_projects VALUES (?, ?, ?)").run(
         logicalId, `${daemonId}:${identity}`, "C:/repo");

@@ -87,7 +87,7 @@ async function resolveRepoRoot(cwd: string) {
 function parsePerson(value: string, label: string) {
   const match = /^\s*([^<>]*?)\s*<([^<>]+)>\s*$/u.exec(value);
   if (!match?.[1]) throw new Error(`${label} must look like "Name <email>": ${value}`);
-  return { email: match[2]!.trim(), name: match[1] };
+  return { email: match[2].trim(), name: match[1] };
 }
 
 async function resolveRegisteredWorktree(controlRepoRoot: string, targetWorktree: string) {
@@ -251,7 +251,7 @@ export default class WorkbenchThreadGit {
       throw new Error("Nothing to amend: supply selected files, a message, identity changes or co-authors.");
     }
 
-    return { coAuthors, identity, identityTargets, message: request.message, target: target! };
+    return { coAuthors, identity, identityTargets, message: request.message, target: target };
   }
 
   private async amendInScope(request: WorkbenchThreadGitAmendRequest, approvedHead?: string): Promise<WorkbenchThreadGitCommitResult> {

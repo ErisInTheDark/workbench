@@ -30,7 +30,7 @@ test("objects strip, refuse or keep unknown keys in shape order, and keep only p
   const inputs = [{ a: 1, b: "x", extra: true }, { b: "x" }, { b: "x", a: undefined }, { b: 1 }, null, [], { extra: 1, b: "y", c: null }];
   agrees(z.object(shape), inputs);
   agrees(z.object(shape).strict(), inputs);
-  agrees(z.object(shape).passthrough(), inputs);
+  agrees(z.object(shape).loose(), inputs);
   agrees(z.object(shape).catchall(z.boolean()), inputs);
   agrees(z.object(shape).extend({ d: z.literal("d").default("d") }).pick({ b: true, d: true }), inputs);
   agrees(z.object(shape).partial().omit({ c: true }), [...inputs, {}]);
@@ -59,8 +59,13 @@ test("string and number checks run in call order with zod's bounds", () => {
   agrees(z.number().int().positive(), [1, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "1"]);
   agrees(z.number().nonnegative().max(10).multipleOf(2), [0, 4, 5, 12, -2]);
   agrees(z.uuid(), ["123e4567-e89b-42d3-a456-426614174000", "nope"]);
-  agrees(z.string().url(), ["https://example.com", "nope"]);
+  agrees(z.url(), ["https://example.com", "nope"]);
   agrees(z.iso.datetime(), ["2026-11-17T10:00:00.000Z", "yesterday"]);
+  // dxlint-ignore-start es-no-deprecated -- the string forms still ship on schema nodes
+  for (const format of [z.string().uuid(), z.string().url(), z.string().email(), z.string().datetime()]) {
+    assert.equal(format.safeParse("nope").success, false);
+  }
+  // dxlint-ignore-end
 });
 
 test("unions pick the first match and discriminated unions route by their discriminator", () => {
@@ -93,6 +98,7 @@ test("refinements, transforms and preprocessing decide like zod and fail with zo
 });
 
 test("parse methods work detached and throw zod's error", () => {
+  // dxlint-ignore es-unbound-method -- proves detached calls stay bound
   const { parse, safeParse } = z.string().min(2);
   assert.equal(parse("ab"), "ab");
   assert.equal(safeParse("a").success, false);

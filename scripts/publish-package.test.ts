@@ -20,7 +20,7 @@ test("blank release versions increment the committed patch", async context => {
   await writeManifest(temporary.path, "1.2.3");
 
   assert.equal(await preparePackageVersion({ root: temporary.path }), "1.2.4");
-  const manifest = JSON.parse(await fs.readFile(path.join(temporary.path, "package", "package.json"), "utf8"));
+  const manifest = JSON.parse(await fs.readFile(path.join(temporary.path, "package", "package.json"), "utf8")) as unknown;
   assert.deepEqual(manifest, { name: "@inthedark/wb", version: "1.2.4", private: false });
 });
 
@@ -31,7 +31,7 @@ test("explicit release versions replace the committed version exactly", async co
 
   assert.equal(await preparePackageVersion({ root: temporary.path, requestedVersion: "2.0.0" }), "2.0.0");
   const filename = path.join(temporary.path, "package", "package.json");
-  const manifest = JSON.parse(await fs.readFile(filename, "utf8"));
+  const manifest = JSON.parse(await fs.readFile(filename, "utf8")) as unknown;
   assert.deepEqual(manifest, { name: "@inthedark/wb", version: "2.0.0", private: false });
 });
 

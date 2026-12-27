@@ -383,7 +383,7 @@ export default class ThreadToolFileStore {
       const candidates = (name === null ? [SPILL_FILE] : [`${name}.txt`, `${name}.json`]).map(file => path.join(row.directory, file));
       const sizes = await Promise.all(candidates.map(async file => await stat(file).then(info => info.size, () => null)));
       const found = Math.max(0, sizes.findIndex(size => size !== null));
-      return { id: row.id, name, file: candidates[found]!, directory: row.directory, bytes: sizes[found] ?? 0, createdAt: row.created_at };
+      return { id: row.id, name, file: candidates[found], directory: row.directory, bytes: sizes[found] ?? 0, createdAt: row.created_at };
     }));
     return entries.sort((left, right) => left.createdAt - right.createdAt);
   }

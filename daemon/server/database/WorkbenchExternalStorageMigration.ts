@@ -40,7 +40,7 @@ const gapMarkerSchema = z.object({
   version: z.literal(1),
   entries: z.array(z.object({
     id: z.string().min(1), threadId: ThreadReferenceSchema, turnId: TurnReferenceSchema.nullable(),
-    openedAt: z.number().finite(), errorText: z.string(),
+    openedAt: z.number(), errorText: z.string(),
     recoverability: z.enum(["provider", "unrecoverable"]),
   })),
 });
@@ -197,7 +197,7 @@ export default class WorkbenchExternalStorageMigration {
         if (!entry.isFile() || !match) throw new Error("Invalid transcript image import file.");
         images.push({
           threadId: binding.threadId, compatibilityAddress: address,
-          expectedDigest: match[1]!, mimeType: mimeTypes[match[2] as keyof typeof mimeTypes],
+          expectedDigest: match[1], mimeType: mimeTypes[match[2] as keyof typeof mimeTypes],
           filePath: path.join(directory, entry.name),
         });
       }
@@ -220,7 +220,7 @@ export default class WorkbenchExternalStorageMigration {
       for (const entry of entries) {
         const match = /^([a-f0-9]{64})\.diff$/u.exec(entry.name);
         if (!entry.isFile() || !match) throw new Error("Invalid legacy diff import file.");
-        artifacts.push({ threadId: binding.threadId, artifactId: match[1]!, filePath: path.join(directory, entry.name) });
+        artifacts.push({ threadId: binding.threadId, artifactId: match[1], filePath: path.join(directory, entry.name) });
       }
     }
     return artifacts;

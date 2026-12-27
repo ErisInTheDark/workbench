@@ -108,5 +108,5 @@ export function isBlockCommentLine(line: string) {
 
 export function sameComments(left: readonly MarkdownComment[], right: readonly MarkdownComment[]) {
   return left.length === right.length
-    && left.every((comment, index) => comment.author === right[index]!.author && comment.body === right[index]!.body);
+    && left.every((comment, index) => comment.author === right[index].author && comment.body === right[index].body);
 }

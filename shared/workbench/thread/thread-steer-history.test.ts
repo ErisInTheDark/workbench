@@ -31,7 +31,7 @@ test("held steers show with their status; sent and dismissed ones never do", () 
   for (const status of ["pending", "failed", "interrupted"] as const) {
     const [item] = createUndeliveredSteerItems([], [{ ...entry("steer", 0, status), itemId: "held" }]).items;
     assert.equal(item?.id, "held");
-    assert.deepEqual(getWorkbenchInputState(item!), { kind: "steer", status });
+    assert.deepEqual(getWorkbenchInputState(item), { kind: "steer", status });
   }
   assert.deepEqual(shownClients([], [entry("sent", 0, "sent"), entry("dismissed", 1, "dismissed"), entry("failed", 2, "failed")]), ["failed"]);
 });

@@ -12,11 +12,11 @@ export type ReloadEntryImportResolver = (entries: readonly string[]) => Iterable
 
 export function discoverReloadGraphSources<TContext, TObjects extends object, TNotification>(
   graph: ReloadableNodeGraph<TContext, TObjects, TNotification>,
-  rootModule: NodeModule,
+  rootModule: NodeJS.Module,
   options: {
     repoRoot: string;
-    modules: readonly NodeModule[];
-    processModule?: NodeModule;
+    modules: readonly NodeJS.Module[];
+    processModule?: NodeJS.Module;
     resolveEntryImports?: ReloadEntryImportResolver;
   },
 ) {
@@ -34,16 +34,16 @@ export function discoverReloadGraphSources<TContext, TObjects extends object, TN
     node.children.forEach(visitNode);
   };
   graph.roots.forEach(visitNode);
-  const defining = new Map<string, NodeModule>();
+  const defining = new Map<string, NodeJS.Module>();
   for (const loaded of options.modules) {
     const exported = loaded.exports as { default?: object } | object;
     const candidate = exported && typeof exported === "object" && "default" in exported ? exported.default : exported;
     for (const [scope, node] of nodes) if (candidate === node) defining.set(scope, loaded);
   }
-  const walk = (root: NodeModule, stops: ReadonlySet<string>) => {
-    const visited = new Set<NodeModule>();
+  const walk = (root: NodeJS.Module, stops: ReadonlySet<string>) => {
+    const visited = new Set<NodeJS.Module>();
     const paths = new Set<string>();
-    const visit = (current: NodeModule, isRoot: boolean) => {
+    const visit = (current: NodeJS.Module, isRoot: boolean) => {
       if (visited.has(current) || (!isRoot && stops.has(current.filename))) return;
       visited.add(current);
       const source = workspacePath(current.filename);

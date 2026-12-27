@@ -321,7 +321,7 @@ async function prepareAcceptedClaimTransition({
       ...(lifecycle.intentDescription ? { intentDescription: lifecycle.intentDescription } : {}),
       ...(lifecycle.intentName ? { intentName: lifecycle.intentName } : {}),
       kind: "arc",
-      priorProposalId: proposalIds.at(-1)!,
+      priorProposalId: proposalIds.at(-1),
       registryLifecycle: true,
       scopePaths: claimedPaths,
       version: 3,
@@ -1508,7 +1508,7 @@ export default class GitArcProposalController {
         landed.push(...await this.publishCommitBatch(repository, threadId, pending));
         return null;
       } catch (error) {
-        return { failed: { error, proposalId: pending.landings[0]!.proposal.metadata.proposalId }, landed };
+        return { failed: { error, proposalId: pending.landings[0].proposal.metadata.proposalId }, landed };
       }
     };
     for (const entry of entries) {

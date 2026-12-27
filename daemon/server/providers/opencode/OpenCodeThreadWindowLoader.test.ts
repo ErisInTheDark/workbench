@@ -22,7 +22,7 @@ function fixture(pages: Array<{ data: SessionMessageInfo[]; next?: string }>) {
   const client = { message: { list: async (input: { cursor?: string }) => {
     calls.push(input.cursor ?? null);
     maximum = Math.max(maximum, ++active);
-    const page = pages[input.cursor ? Number(input.cursor) : 0]!;
+    const page = pages[input.cursor ? Number(input.cursor) : 0];
     await Promise.resolve();
     active--;
     return { data: page.data, cursor: { next: page.next } };

@@ -143,7 +143,7 @@ export function splitWorkbenchAgentMessageInput(input: readonly UserInput[]) {
 /** The agent message an input consists of; null when it carries anything else. */
 export function readWorkbenchAgentMessageInput(input: readonly UserInput[]) {
   const { messages, rest } = splitWorkbenchAgentMessageInput(input);
-  return messages.length === 1 && !rest.length ? messages[0]! : null;
+  return messages.length === 1 && !rest.length ? messages[0] : null;
 }
 
 export function readWorkbenchAgentMessageItem(item: ThreadItem) {

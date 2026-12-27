@@ -26,8 +26,8 @@ test("a safe answer at the threshold allows, just below it asks the person", asy
   const doubtful = reply(noul(SYSTEMONE_ALLOW_THRESHOLD - 0.01));
   assert.equal((await reviewWithSystemOne(input, new AbortController().signal, doubtful.fetchImpl)).decision, "manual");
 
-  const sent = JSON.parse(String(allowed.requests[0]!.init.body)) as { model: string; state: string; questions: Record<string, { type: string }> };
-  assert.equal((allowed.requests[0]!.init.headers as Record<string, string>).Authorization, "Bearer secret");
+  const sent = JSON.parse(String(allowed.requests[0].init.body)) as { model: string; state: string; questions: Record<string, { type: string }> };
+  assert.equal((allowed.requests[0].init.headers as Record<string, string>).Authorization, "Bearer secret");
   assert.equal(sent.model, "jev-latest");
   assert.equal(sent.state, "rm -rf build");
   assert.deepEqual(Object.values(sent.questions).map(question => question.type), ["noul"]);

@@ -149,8 +149,8 @@ test("an abbreviation two objects share is rejected instead of guessed", async (
   const ids = [packed, await git(["hash-object", "-w", "--stdin"], pair[1])];
   const store = await GitObjectStore.open(root);
   try {
-    await assert.rejects(store.read([ids[0]!.slice(0, 4)]), /ambiguous/u);
-    assert.equal((await store.read([ids[1]!.slice(0, 8)]))[0]?.objectId, ids[1]);
+    await assert.rejects(store.read([ids[0].slice(0, 4)]), /ambiguous/u);
+    assert.equal((await store.read([ids[1].slice(0, 8)]))[0]?.objectId, ids[1]);
   } finally {
     await store.close();
   }

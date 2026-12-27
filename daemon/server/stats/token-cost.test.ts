@@ -51,7 +51,7 @@ test("DeepSeek Flash costs one price pooled over every plan listing it, at peak 
   const plans = Object.values(SUBSCRIPTION_PLANS.namespace).flatMap(({ models }) => models["deepseek-v4.1-flash"] ?? []);
   for (const [hour, peak] of [[7, true], [12, false]] as const) {
     const at = { ...usage, provider: "opencode" as const, occurredAt: Date.UTC(2026, 10, 10, hour) };
-    const api = estimateApiTokenCost({ ...at, model: routes[0]! })!;
+    const api = estimateApiTokenCost({ ...at, model: routes[0] })!;
     for (const model of routes) {
       close(estimateTokenCost({ ...at, model }, "subscription")?.totalUsd, api.totalUsd * poolScale(plans, peak));
     }
@@ -63,7 +63,7 @@ test("a declared variant shares its model's API price but costs what its own pla
   const flash = estimateApiTokenCost({ ...at, model: "opendesign-go/deepseek-v4.1-flash" })!;
   const eco = estimateApiTokenCost({ ...at, model: "opendesign-go/deepseek-v4.1-flash-eco" })!;
   assert.equal(eco.totalUsd, flash.totalUsd);
-  const variant = SUBSCRIPTION_PLANS.namespace["opendesign-go"]!.models["deepseek-v4.1-flash"]!.variants!["deepseek-v4.1-flash-eco"]!;
+  const variant = SUBSCRIPTION_PLANS.namespace["opendesign-go"].models["deepseek-v4.1-flash"].variants!["deepseek-v4.1-flash-eco"];
   close(estimateTokenCost({ ...at, model: "opendesign-go/deepseek-v4.1-flash-eco" }, "subscription")?.totalUsd,
     eco.totalUsd * variant.planUsd / variant.apiUsd);
   // The model itself still pools with every plan listing it.

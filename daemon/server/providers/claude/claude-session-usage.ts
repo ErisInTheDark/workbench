@@ -127,14 +127,14 @@ export function claudeTurnUsage(
   if (!started.length) return [];
   for (const call of calls) {
     let index = 0;
-    while (index + 1 < started.length && started[index + 1]!.startedAt <= call.occurredAt) index += 1;
-    const owner = perTurn[index]!;
+    while (index + 1 < started.length && started[index + 1].startedAt <= call.occurredAt) index += 1;
+    const owner = perTurn[index];
     owner.usage = addBreakdowns(owner.usage, call.usage);
     owner.models.set(call.model, (owner.models.get(call.model) ?? 0) + call.usage.inputTokens);
   }
   let cumulative = EMPTY;
   return started.map((turn, index) => {
-    const { usage, models } = perTurn[index]!;
+    const { usage, models } = perTurn[index];
     cumulative = addBreakdowns(cumulative, usage);
     // The main model carries the conversation context; helper models only add side calls.
     const model = [...models].sort(([, left], [, right]) => right - left)[0]?.[0] ?? null;

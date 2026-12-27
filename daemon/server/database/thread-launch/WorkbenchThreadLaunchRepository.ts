@@ -83,7 +83,7 @@ export default class WorkbenchThreadLaunchRepository {
       UPDATE workbench_thread_launches
       SET phase = 'accepted', turn_id = ?, reason = NULL, updated_at = ?
       WHERE id = ? AND phase = 'unknown'
-    `).run(turns[0]!.turn_id, Date.now(), row.id);
+    `).run(turns[0].turn_id, Date.now(), row.id);
     return this.row(row.id)!;
   }
 

@@ -23,9 +23,9 @@ async function caretAtEnd(panel: MountedFilePanel) {
 
 test("a selection dragged up from a block's end keeps that end as it reaches the block above", () => withPanel("first line\n\nsecond line\n", async panel => {
   const [first, second] = Array.from(panel.editor.children);
-  const end = second!.lastChild!.lastChild as Text;
+  const end = second.lastChild!.lastChild as Text;
   await panel.caretIn(end, end.length);
-  window.getSelection()!.setBaseAndExtent(end, end.length, first!.firstChild!.firstChild!, 3);
+  window.getSelection()!.setBaseAndExtent(end, end.length, first.firstChild!.firstChild!, 3);
   await new Promise<void>(resolve => { setImmediate(resolve); });
   const selection = window.getSelection()!;
   assert.equal(selection.anchorNode?.textContent, "second line");
@@ -36,14 +36,14 @@ test("typing and moving the caret leave runs already in canonical form untouched
   const [first, second] = Array.from(panel.editor.children);
   const keeps = (block: Element, nodes: readonly ChildNode[]) =>
     block.childNodes.length === nodes.length && nodes.every((node, index) => block.childNodes[index] === node);
-  const secondRun = Array.from(second!.childNodes);
+  const secondRun = Array.from(second.childNodes);
   await panel.caret("fir|st");
   await panel.type("x");
-  assert.ok(keeps(second!, secondRun), "an edit rewrites only its own block");
+  assert.ok(keeps(second, secondRun), "an edit rewrites only its own block");
 
-  const firstRun = Array.from(first!.childNodes);
+  const firstRun = Array.from(first.childNodes);
   await panel.caret("seco|nd");
-  assert.ok(keeps(first!, firstRun), "leaving a canonical block rewrites nothing");
+  assert.ok(keeps(first, firstRun), "leaving a canonical block rewrites nothing");
   assert.equal(await panel.save(), "firxst **bold** para\n\nsecond para\n");
 }));
 

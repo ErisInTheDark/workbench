@@ -219,12 +219,12 @@ function WorkbenchBlockStructureController(
     const row = text.match(TYPED_TABLE_ROW);
     if (row) {
       event.preventDefault();
-      const headers = row[1]!.split("|").map((cell) => cell.trim());
+      const headers = row[1].split("|").map((cell) => cell.trim());
       runStructuralMutation(() => {
         const table = createTable(document, headers.length, 1);
         inheritSuggestionMembership(block, table);
         rowCells(tableRows(table)[0]!).forEach((cell, index) => {
-          if (headers[index]) cell.replaceChildren(headers[index]!);
+          if (headers[index]) cell.replaceChildren(headers[index]);
         });
         block.replaceWith(table);
         moveToCell(rowCells(tableRows(table)[1]!)[0]);
@@ -280,7 +280,7 @@ function WorkbenchBlockStructureController(
           });
           if (!paragraphs.length) paragraphs.push(emptyParagraph());
           pre.replaceWith(...paragraphs);
-          first ??= paragraphs[0]!;
+          first ??= paragraphs[0];
         }
         if (first) placeCaret(first, 0);
         return;
@@ -297,8 +297,8 @@ function WorkbenchBlockStructureController(
         return;
       }
       const code = textBlocks.map(readParagraphText).join("\n").replace(/^\n+|\n+$/gu, "");
-      inheritSuggestionMembership(textBlocks[0]!, pre);
-      textBlocks[0]!.replaceWith(pre);
+      inheritSuggestionMembership(textBlocks[0], pre);
+      textBlocks[0].replaceWith(pre);
       for (const block of textBlocks.slice(1)) block.remove();
       writeCodeBlockText(pre, code, code.length);
     });

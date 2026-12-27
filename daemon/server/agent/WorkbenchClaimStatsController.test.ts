@@ -11,8 +11,8 @@ import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 
 const roots = ["primary", "secondary"].map((id) => ({ id, name: id, root: path.resolve(id), rootPath: path.resolve(id) }));
 const resolution: AgentEndpointProjectResolution = {
-  cwd: roots[1]!.root, root: roots[1]!,
-  project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("owned"), kind: "workspace", root: roots[0]!.root, rootPath: roots[0]!.root, roots },
+  cwd: roots[1].root, root: roots[1],
+  project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("owned"), kind: "workspace", root: roots[0].root, rootPath: roots[0].root, roots },
 };
 const signal = () => new AbortController().signal;
 

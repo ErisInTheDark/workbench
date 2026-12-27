@@ -163,7 +163,7 @@ function isEmptyMember(node: Node) {
 
 function locate(map: TextMap, offset: number, preferEnd: boolean) {
   for (let index = map.nodes.length - 1; index >= 0; index -= 1) {
-    const entry = map.nodes[index]!;
+    const entry = map.nodes[index];
     if (entry.start < offset || (entry.start === offset && !preferEnd)) {
       return { node: entry.node, offset: Math.min(offset - entry.start, entry.node.length) };
     }
@@ -301,7 +301,7 @@ function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOpt
     let last = children.indexOf(touched.at(-1)!);
     for (const group of collectGroups()) {
       if (!ids.has(group.id)) continue;
-      first = Math.min(first, children.indexOf(group.nodes[0]!));
+      first = Math.min(first, children.indexOf(group.nodes[0]));
       last = Math.max(last, children.indexOf(group.nodes.at(-1)!));
     }
 
@@ -700,7 +700,7 @@ function WorkbenchSuggestionController(options: WorkbenchSuggestionControllerOpt
         caretTarget = kept.find((node) => node instanceof HTMLElement) ?? kept[0]?.nextSibling ?? null;
       } else {
         const replacement = group.old ? Array.from(options.renderMarkdown(group.old).childNodes) : [];
-        group.nodes[0]!.before(...replacement);
+        group.nodes[0].before(...replacement);
         for (const node of group.nodes) node.remove();
         caretTarget = replacement.find((node) => node instanceof HTMLElement) ?? null;
       }

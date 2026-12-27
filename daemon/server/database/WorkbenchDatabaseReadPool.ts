@@ -201,9 +201,9 @@ export default class WorkbenchDatabaseReadPool {
       const index = this.#queue.findIndex(({ readClass }) => !isBackgroundDatabaseReadClass(readClass) || free.length > 1);
       if (index < 0) return;
       const [entry] = this.#queue.splice(index, 1);
-      entry!.detach();
-      free[0]!.running = entry!;
-      free[0]!.reader.postMessage(entry!.request);
+      entry.detach();
+      free[0].running = entry;
+      free[0].reader.postMessage(entry.request);
     }
   }
 

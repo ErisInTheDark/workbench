@@ -57,7 +57,7 @@ async function harness(context: TestContext, options: {
       const spec = args.at(-1)!;
       installs.push(spec);
       await options.npm?.(spec, signal);
-      const prefix = args[args.indexOf("--prefix") + 1]!;
+      const prefix = args[args.indexOf("--prefix") + 1];
       const name = spec.slice(0, spec.lastIndexOf("@"));
       const executable = path.join(prefix, "node_modules", name, "bin", "tool");
       await mkdir(path.dirname(executable), { recursive: true });

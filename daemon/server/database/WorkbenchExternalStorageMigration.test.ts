@@ -47,7 +47,7 @@ test("image conversion validates bytes atomically and preserves deduplicated nat
     await assert.rejects(migration.run(), /transcripts/);
     assert.deepEqual(database.prepare("SELECT * FROM transcript_asset_content").all(), []);
     assert.deepEqual(database.prepare("SELECT * FROM workbench_external_storage_imports").all(), []);
-    await writeFile(path.join(root, "transcripts/codex/threads", addresses[1]!, "assets", `${digest}.png`), bytes);
+    await writeFile(path.join(root, "transcripts/codex/threads", addresses[1], "assets", `${digest}.png`), bytes);
     await migration.run();
     assert.equal(new WorkbenchLegacyDiffArtifactStore(database).read({ threadId: "first", artifactId }), diff);
     assert.equal(new WorkbenchLegacyDiffArtifactStore(database).read({ threadId: "second", artifactId }), null);
@@ -55,9 +55,9 @@ test("image conversion validates bytes atomically and preserves deduplicated nat
     for (const threadId of addresses) {
       assert.deepEqual(Buffer.from(new WorkbenchTranscriptAssetStore(database).read({ threadId, assetName: `${digest}.png` })!.bytes), bytes);
     }
-    await writeFile(path.join(root, "transcripts/codex/threads", addresses[0]!, "assets", `${digest}.png`), "old rollback input");
+    await writeFile(path.join(root, "transcripts/codex/threads", addresses[0], "assets", `${digest}.png`), "old rollback input");
     await migration.run();
-    assert.deepEqual(Buffer.from(new WorkbenchTranscriptAssetStore(database).read({ threadId: addresses[0]!, assetName: `${digest}.png` })!.bytes), bytes);
+    assert.deepEqual(Buffer.from(new WorkbenchTranscriptAssetStore(database).read({ threadId: addresses[0], assetName: `${digest}.png` })!.bytes), bytes);
   } finally {
     database.close();
     await temporary.dispose();

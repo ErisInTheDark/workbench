@@ -19,7 +19,7 @@ function windowsSandbox(level: CodexWindowsSandboxLevel) {
 
 function sandboxed(run: WorkbenchShellRun): CodexExecRequest {
   assert.equal(run.kind, "sandboxed");
-  return run.request as CodexExecRequest;
+  return run.request;
 }
 
 function admitted(overrides: Partial<WorkbenchAdmittedExecution> = {}): WorkbenchAdmittedExecution {

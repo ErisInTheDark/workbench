@@ -113,5 +113,5 @@ export function keptQuestionnaireMessage(request: WorkbenchUserInputRequest, res
 export function questionnaireTodo(request: WorkbenchUserInputRequest, response: WorkbenchUserInputResponse) {
   const answered = new Map(answersOf(request, response).map(({ question, answer }) => [question, answer]));
   const context = request.questions.map(({ question }) => [question, answered.get(question)].filter(Boolean).join(" ")).join("\n");
-  return `${request.title.split("\n")[0]!.trim() || "Questionnaire"} — ${context}`.slice(0, WORKBENCH_THREAD_TODO_MAX_LENGTH);
+  return `${request.title.split("\n")[0].trim() || "Questionnaire"} — ${context}`.slice(0, WORKBENCH_THREAD_TODO_MAX_LENGTH);
 }

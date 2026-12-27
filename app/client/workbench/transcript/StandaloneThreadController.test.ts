@@ -49,6 +49,7 @@ function fixture() {
     nextCursor, questionnaireEntries: [], steerEntries: [], browseResultEntries: [],
   });
   const request = async <T>(method: string, params: object): Promise<T> => {
+    // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
     const input = { method, params } as (typeof requests)[number];
     requests.push(input);
     if (method === "thread/page/read") return await readPage(input.params.cursor ?? null) as T;

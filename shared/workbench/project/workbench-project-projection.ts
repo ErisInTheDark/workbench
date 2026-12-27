@@ -283,7 +283,7 @@ export function projectWorkbenchThreadMembership(
     snoozed: snoozed.snoozedItems.map(item),
     working: snoozed.workingEntries.map(entry => entry.threadKey),
     settled: list.settledItems.map(item),
-  }, new Map(logical.map(row => [getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry) as string, row.entry])));
+  }, new Map(logical.map(row => [getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry), row.entry])));
   const placement = { ...tucked, homeFolders: projectHomeFolders(logical, presentation) };
   return {
     ...(settledLimit === undefined

@@ -525,7 +525,7 @@ export function normalizeThreadItems(items: ThreadItem[], options: NormalizeThre
 
       changed = true;
       const mergedItem = options.mergeDuplicateItems
-        ? options.mergeDuplicateItems(dedupedItems[existingIndex]!, item)
+        ? options.mergeDuplicateItems(dedupedItems[existingIndex], item)
         : item;
       if (dedupedItems[existingIndex]?.id === item.id) {
         dedupedItems[existingIndex] = mergedItem;
@@ -556,10 +556,10 @@ export function normalizeThreadItems(items: ThreadItem[], options: NormalizeThre
 
     changed = true;
     dedupedItems[existingIndex] = options.mergeDuplicateItems
-      ? options.mergeDuplicateItems(dedupedItems[existingIndex]!, item)
+      ? options.mergeDuplicateItems(dedupedItems[existingIndex], item)
       : item.type === "contextCompaction"
-        ? mergeThreadItem(item, dedupedItems[existingIndex]!)
-        : dedupedItems[existingIndex]!;
+        ? mergeThreadItem(item, dedupedItems[existingIndex])
+        : dedupedItems[existingIndex];
   }
 
   const normalizedItems: ThreadItem[] = [];

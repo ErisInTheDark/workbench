@@ -20,7 +20,7 @@ test("held places keep rows where they showed until released, with new rows afte
 
   const kept = EventSubscriptionPlacement.place(changed, held);
   assert.deepEqual({ listening: ids(kept.listening), paused: ids(kept.paused) }, { listening: ["a", "b", "e"], paused: ["c"] });
-  assert.equal(kept.listening[0]!.paused, true, "a held row still shows its new state");
+  assert.equal(kept.listening[0].paused, true, "a held row still shows its new state");
 
   const released = EventSubscriptionPlacement.place(changed, null);
   assert.deepEqual({ listening: ids(released.listening), paused: ids(released.paused) }, { listening: ["b", "c", "e"], paused: ["a"] });

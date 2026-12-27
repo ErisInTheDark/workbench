@@ -161,7 +161,7 @@ const pathsSchema = z.array(z.string().min(1));
 const acceptedVisibilitySchema = z.object({
   dismissed: pathsSchema.default([]),
   viewed: pathsSchema.default([]),
-}).passthrough();
+}).loose();
 const retainedArcSchema = z.object({
   activeClaimedPaths: pathsSchema.optional(),
   checkpointCommit: z.string().min(1),
@@ -171,7 +171,7 @@ const retainedArcSchema = z.object({
   phase: z.enum(["active", "resolved"]).default("active"),
   proposalIds: pathsSchema.default([]),
   reloadScopes: pathsSchema.optional(),
-}).passthrough();
+}).loose();
 const registryEntrySchema = z.object({
   acceptedVisibility: acceptedVisibilitySchema.nullable().optional(),
   activeClaimedPaths: pathsSchema.optional(),
@@ -189,11 +189,11 @@ const registryEntrySchema = z.object({
   stackTip: z.string().min(1).nullable().optional(),
   threadId: z.string().min(1),
   updatedAt: z.string().default(""),
-}).passthrough();
+}).loose();
 const registryStateSchema = z.object({
   entries: z.array(z.unknown()).default([]),
   version: z.literal(GIT_ARC_REGISTRY_VERSION),
-}).passthrough();
+}).loose();
 const INVALID_ENTRY_DEFAULTS: z.input<typeof registryEntrySchema> = {
   checkpointCommit: "__invalid__",
   claimedPaths: [],

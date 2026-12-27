@@ -95,10 +95,10 @@ test("a push feed confirms on the server's acceptance and stores each batch in o
   });
   await settle();
   assert.equal(server.streams[0]?.request.cursor, "stored");
-  server.streams[0]!.listener.active({ cursor: "c0", truncated: true });
+  server.streams[0].listener.active({ cursor: "c0", truncated: true });
   await instance.ready;
-  server.streams[0]!.listener.event(occurrence("e1", "c1"));
-  server.streams[0]!.listener.heartbeat("c2");
+  server.streams[0].listener.event(occurrence("e1", "c1"));
+  server.streams[0].listener.heartbeat("c2");
   await settle();
   assert.deepEqual(stored.map(batch => [batch.occurrences.map(event => event.eventId), batch.cursor, batch.truncated]), [
     [[], "c0", true], [["e1"], "c1", false], [[], "c2", false],
@@ -112,13 +112,13 @@ test("a silent stream is dead: it reopens from the last stored cursor after the 
   const clock = fakeClock();
   const { instance, failures } = feed(server, clock);
   await settle();
-  server.streams[0]!.listener.active({ cursor: "c0", truncated: false });
-  server.streams[0]!.listener.event(occurrence("e1", "c1"));
+  server.streams[0].listener.active({ cursor: "c0", truncated: false });
+  server.streams[0].listener.event(occurrence("e1", "c1"));
   await settle();
   await clock.advance(MCP_EVENT_FEED_TIMING.silenceMs - 1);
-  assert.equal(server.streams[0]!.signal.aborted, false, "a heartbeat interval of quiet is not death");
+  assert.equal(server.streams[0].signal.aborted, false, "a heartbeat interval of quiet is not death");
   await clock.advance(1);
-  assert.equal(server.streams[0]!.signal.aborted, true);
+  assert.equal(server.streams[0].signal.aborted, true);
   assert.match(String(failures[0]), /silent/u);
   assert.equal(server.streams.length, 1, "no reconnect before the backoff");
   await clock.advance(MCP_EVENT_FEED_TIMING.backoffBaseMs);
@@ -131,12 +131,12 @@ test("a stream whose server granted a heartbeat interval is dead only after thre
   const clock = fakeClock();
   const { instance, failures } = feed(server, clock);
   await settle();
-  server.streams[0]!.listener.active({ cursor: "c0", truncated: false, heartbeatMs: 90_000 });
+  server.streams[0].listener.active({ cursor: "c0", truncated: false, heartbeatMs: 90_000 });
   await settle();
   await clock.advance(3 * 90_000 - 1);
-  assert.equal(server.streams[0]!.signal.aborted, false, "a slow granted heartbeat is not death at the default window");
+  assert.equal(server.streams[0].signal.aborted, false, "a slow granted heartbeat is not death at the default window");
   await clock.advance(1);
-  assert.equal(server.streams[0]!.signal.aborted, true);
+  assert.equal(server.streams[0].signal.aborted, true);
   assert.match(String(failures[0]), /silent/u);
   await instance.stop();
 });
@@ -146,10 +146,10 @@ test("a stream from an in-process source, which sends no heartbeats, is never tr
   const clock = fakeClock();
   const { instance, failures } = feed(server, clock, { events: async () => ({ ...server.port, heartbeats: false }) });
   await settle();
-  server.streams[0]!.listener.active({ cursor: "c0", truncated: false });
+  server.streams[0].listener.active({ cursor: "c0", truncated: false });
   await settle();
   await clock.advance(10 * MCP_EVENT_FEED_TIMING.silenceMs);
-  assert.equal(server.streams[0]!.signal.aborted, false);
+  assert.equal(server.streams[0].signal.aborted, false);
   assert.deepEqual(failures, []);
   await instance.stop();
 });
@@ -173,14 +173,14 @@ test("a refused first attempt rejects the subscription and stops; a feed accepte
   const clock = fakeClock();
   const fresh = feed(server, clock);
   await settle();
-  server.streams[0]!.fail(new Error("Invalid params"));
+  server.streams[0].fail(new Error("Invalid params"));
   await assert.rejects(fresh.instance.ready, /Invalid params/u);
   await clock.advance(MCP_EVENT_FEED_TIMING.backoffMaxMs);
   assert.equal(server.streams.length, 1, "a refused subscription never retries");
 
   const resumed = feed(server, clock, { accepted: true });
   await settle();
-  server.streams[1]!.fail(new Error("not running yet"));
+  server.streams[1].fail(new Error("not running yet"));
   await settle();
   await clock.advance(MCP_EVENT_FEED_TIMING.backoffBaseMs);
   assert.equal(server.streams.length, 3);
@@ -193,9 +193,9 @@ test("a subscription the server terminates stops the feed and reports why", asyn
   const clock = fakeClock();
   const { instance, terminations } = feed(server, clock);
   await settle();
-  server.streams[0]!.listener.active({ cursor: null, truncated: false });
+  server.streams[0].listener.active({ cursor: null, truncated: false });
   await instance.ready;
-  server.streams[0]!.fail(new McpEventSubscriptionTerminatedError("revoked"));
+  server.streams[0].fail(new McpEventSubscriptionTerminatedError("revoked"));
   await settle();
   assert.deepEqual(terminations.map(error => error.message), ["revoked"]);
   await clock.advance(MCP_EVENT_FEED_TIMING.backoffMaxMs);

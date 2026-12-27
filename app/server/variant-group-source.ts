@@ -20,7 +20,7 @@ function classTokens(value: string): ClassToken[] {
   let quote = "";
   let escaped = false;
   for (let index = 0; index < value.length; index++) {
-    const char = value[index]!;
+    const char = value[index];
     if (start < 0 && !/\s/u.test(char)) start = index;
     if (escaped) {
       escaped = false;
@@ -56,7 +56,7 @@ function groupOpening(token: string) {
   let quote = "";
   let escaped = false;
   for (let index = 0; index < token.length - 1; index++) {
-    const char = token[index]!;
+    const char = token[index];
     if (escaped) {
       escaped = false;
       continue;
@@ -90,7 +90,7 @@ function normalizeBracketBody(body: string) {
   let quote = "";
   let escaped = false;
   for (let index = 0; index < trimmed.length; index++) {
-    const char = trimmed[index]!;
+    const char = trimmed[index];
     if (escaped) {
       escaped = false;
     } else if (char === "\\") {
@@ -101,7 +101,7 @@ function normalizeBracketBody(body: string) {
       quote = char;
     } else if (/\s/u.test(char)) {
       let end = index;
-      while (end + 1 < trimmed.length && /\s/u.test(trimmed[end + 1]!)) end++;
+      while (end + 1 < trimmed.length && /\s/u.test(trimmed[end + 1])) end++;
       if (result.at(-1) !== "," && trimmed[end + 1] !== ",") result += "_";
       index = end;
       continue;
@@ -131,7 +131,7 @@ function normalizeBracketWhitespace(token: string) {
   let quote = "";
   let escaped = false;
   for (let index = 0; index < token.length; index++) {
-    const char = token[index]!;
+    const char = token[index];
     if (escaped) {
       escaped = false;
       continue;

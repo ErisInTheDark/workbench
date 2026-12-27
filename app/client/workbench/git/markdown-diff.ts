@@ -37,7 +37,7 @@ export function buildMarkdownDiff(after: string, model: WorkingTreeDiffModel) {
   const rewritten = new Map<number, string>();
   const rows = model.rows;
   for (let index = 0; index < rows.length; index++) {
-    const row = rows[index]!;
+    const row = rows[index];
     if (row.type === "addition" && row.newLineNumber) {
       const pair = row.pairId ? byId.get(row.pairId) : undefined;
       const text = lines[row.newLineNumber - 1] ?? row.text;

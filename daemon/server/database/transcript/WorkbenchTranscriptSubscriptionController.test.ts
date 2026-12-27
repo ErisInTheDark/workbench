@@ -82,10 +82,10 @@ test("subscriptions refresh only changed latest windows and replacement suppress
   });
   await Promise.resolve();
   assert.deepEqual(reads, ["one", "two"]);
-  pending[0]!.resolve(null);
+  pending[0].resolve(null);
   await firstSubscribe;
   assert.deepEqual(published, []);
-  pending[1]!.resolve(null);
+  pending[1].resolve(null);
   await replacementSubscribe;
   assert.deepEqual(published, [null]);
 
@@ -94,7 +94,7 @@ test("subscriptions refresh only changed latest windows and replacement suppress
   controller.settle(["two"]);
   await Promise.resolve();
   assert.deepEqual(reads, ["one", "two", "two"]);
-  pending[2]!.resolve(null);
+  pending[2].resolve(null);
   await Promise.resolve();
   await Promise.resolve();
   assert.deepEqual(published, [null, null]);
@@ -120,7 +120,7 @@ test("subscription settlement is latest-only and a failed background refresh ret
     () => {
       const next = deferred<WorkbenchTranscriptSnapshot | null>();
       reads.push(next);
-      readStarts[reads.length - 1]!.resolve();
+      readStarts[reads.length - 1].resolve();
       return next.promise;
     },
     (error) => failures.push(error),
@@ -133,35 +133,35 @@ test("subscription settlement is latest-only and a failed background refresh ret
       published.push(snapshot?.thread.id ?? null);
     },
   });
-  await readStarts[0]!.promise;
-  reads[0]!.resolve(null);
+  await readStarts[0].promise;
+  reads[0].resolve(null);
   await subscription;
 
   assert.equal(controller.settle(["thread"]), undefined);
-  await readStarts[1]!.promise;
+  await readStarts[1].promise;
   assert.equal(reads.length, 2);
   controller.settle(["thread"]);
   controller.settle(["thread"]);
-  reads[1]!.resolve(null);
-  await readStarts[2]!.promise;
+  reads[1].resolve(null);
+  await readStarts[2].promise;
   assert.equal(reads.length, 3);
-  reads[2]!.resolve(null);
+  reads[2].resolve(null);
   await Promise.resolve();
   await Promise.resolve();
   assert.deepEqual(published, [null, null, null]);
 
   controller.settle(["thread"]);
-  await readStarts[3]!.promise;
-  reads[3]!.reject(new Error("projection failed"));
+  await readStarts[3].promise;
+  reads[3].reject(new Error("projection failed"));
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(failures.length, 1);
   assert.match(String(failures[0]), /projection failed/u);
 
   controller.settle(["thread"]);
-  await readStarts[4]!.promise;
+  await readStarts[4].promise;
   assert.equal(reads.length, 5);
-  reads[4]!.resolve(null);
+  reads[4].resolve(null);
   await Promise.resolve();
   await Promise.resolve();
   assert.deepEqual(published, [null, null, null, null]);
@@ -207,8 +207,8 @@ test("streams that ask for moments get the whole list after their baseline, then
   while (held.length < 1) await Promise.resolve();
   const replacement = subscribe("asking", "thread", true);
   while (held.length < 2) await Promise.resolve();
-  held[0]!.resolve([moment(1)]);
-  held[1]!.resolve([moment(1), moment(2)]);
+  held[0].resolve([moment(1)]);
+  held[1].resolve([moment(1), moment(2)]);
   await Promise.all([replaced, replacement]);
   assert.deepEqual(received.get("asking")!.filter(kind => kind !== "absent"), ["list 1,2"]);
   controller.dispose();

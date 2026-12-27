@@ -128,7 +128,7 @@ const WORKER_URL = new URL("./git-process-worker.ts", import.meta.url);
 /** The subcommand `args` run, past global options such as `-c key=value` and `--git-dir=…`. */
 export function gitSubcommand(args: readonly string[]) {
   for (let index = 0; index < args.length; index++) {
-    const arg = args[index]!;
+    const arg = args[index];
     if (arg === "-c" || arg === "-C") index++;
     else if (!arg.startsWith("-")) return arg;
   }

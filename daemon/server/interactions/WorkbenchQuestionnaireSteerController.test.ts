@@ -30,7 +30,7 @@ function setup(options: {
         if (observation.kind !== "steer") continue;
         if (observation.entry.status === "pending") publicItemIds.push(observation.publicItemId);
         const index = steers.findIndex(entry => entry.entryKey === observation.entry.entryKey);
-        const next = { ...observation.entry, itemId: `item:${observation.entry.entryKey}` } as WorkbenchSteerHistoryEntry;
+        const next = { ...observation.entry, itemId: `item:${observation.entry.entryKey}` };
         if (index === -1) steers.push(next);
         else steers[index] = next;
       }

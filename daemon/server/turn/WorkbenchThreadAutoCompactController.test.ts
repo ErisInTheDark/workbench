@@ -311,7 +311,7 @@ test("observed status replaces its deadline and fences a cancelled callback", as
   const f = fixture();
   f.now(10 * 60_000);
   assert.equal(await f.owner.observe({ harness: "codex", threadId: "thread" }), null);
-  const cancelled = f.scheduled[0]!;
+  const cancelled = f.scheduled[0];
   assert.equal(cancelled.delayMs, 20 * 60_000);
 
   f.settings({ idleMinutes: 40 });

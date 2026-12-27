@@ -95,11 +95,11 @@ function ThreadCoordinationCreate({ activeStartedAtMs, item }: {
 }
 
 function renderRun(run: ThreadSubagentCoordinationMessageRun, itemTimeline: Timeline) {
-  if (run.kind === "incoming") return <ThreadIncomingAgentMessageRuns itemTimeline={itemTimeline} items={run.items} key={run.items[0]!.id} />;
+  if (run.kind === "incoming") return <ThreadIncomingAgentMessageRuns itemTimeline={itemTimeline} items={run.items} key={run.items[0].id} />;
   if (run.kind === "create") {
     return <ThreadCoordinationCreate activeStartedAtMs={getActiveItemStartedAtMs(run.items[0], itemTimeline)} item={run.items[0]} key={run.items[0].id} />;
   }
-  return <ThreadCoordinationOutgoing items={run.items} key={run.items[0]!.id} target={run.target} />;
+  return <ThreadCoordinationOutgoing items={run.items} key={run.items[0].id} target={run.target} />;
 }
 
 const MESSAGE_LABELS = stepLabels("Messaging", "Messaged", "Failed messaging");

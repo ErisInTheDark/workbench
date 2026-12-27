@@ -11,8 +11,8 @@ const position = z.number().int().nonnegative();
 const hypothesis = z.object({
   text: z.string(),
   tokens: z.array(z.string()),
-  timestamps: z.array(z.number().finite().nonnegative()),
-  score: z.number().finite(),
+  timestamps: z.array(z.number().nonnegative()),
+  score: z.number(),
 });
 const alternative = z.object({
   start: position,
@@ -20,7 +20,7 @@ const alternative = z.object({
   options: z.array(z.object({
     text: z.string(),
     // Support within the retained beam, not calibrated recognition probability.
-    confidence: z.number().finite().min(0).max(1),
+    confidence: z.number().min(0).max(1),
   })).min(2).max(3),
 }).refine(span => span.start <= span.end);
 

@@ -115,7 +115,7 @@ test("stopping the call stops the peer's command, which no other thread can stop
   const call = new AbortController();
   const result = routed.execute(call.signal);
   await running;
-  runs.stop({ ...remoteCaller, threadId: WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-0000000000cc") }, runIds[0]!);
+  runs.stop({ ...remoteCaller, threadId: WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-0000000000cc") }, runIds[0]);
   assert.equal(peerSignal!.aborted, false);
   const stopped = new Promise<void>(resolve => peerSignal!.addEventListener("abort", () => resolve(), { once: true }));
   call.abort(new Error("caller stopped"));

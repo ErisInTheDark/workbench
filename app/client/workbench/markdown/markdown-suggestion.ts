@@ -15,8 +15,8 @@ const FENCE_PATTERN = /^ {0,3}(`{3,}|~{3,})/u;
 function trimBlankEdgeLines(lines: readonly string[]) {
   let start = 0;
   let end = lines.length;
-  while (start < end && !lines[start]!.trim()) start += 1;
-  while (end > start && !lines[end - 1]!.trim()) end -= 1;
+  while (start < end && !lines[start].trim()) start += 1;
+  while (end > start && !lines[end - 1].trim()) end -= 1;
   return lines.slice(start, end).join("\n");
 }
 
@@ -24,10 +24,10 @@ function trimBlankEdgeLines(lines: readonly string[]) {
 function collectTagBody(lines: readonly string[], startIndex: number, tag: "del" | "ins", partial: boolean) {
   let fence: string | null = null;
   for (let index = startIndex; index < lines.length; index += 1) {
-    const line = lines[index]!;
+    const line = lines[index];
     const fenceMatch = line.match(FENCE_PATTERN);
     if (fence) {
-      if (fenceMatch && fenceMatch[1]![0] === fence[0] && fenceMatch[1]!.length >= fence.length) fence = null;
+      if (fenceMatch && fenceMatch[1][0] === fence[0] && fenceMatch[1].length >= fence.length) fence = null;
       continue;
     }
     if (fenceMatch) {

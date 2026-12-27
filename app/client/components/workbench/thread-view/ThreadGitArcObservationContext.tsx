@@ -25,11 +25,11 @@ type ThreadGitArcAcceptance = NonNullable<WorkbenchGitArcLifecycleState["accepta
 interface ThreadGitArcObservationSource {
   acceptance: ThreadGitArcAcceptance | null;
   claimChanges: ThreadGitArcClaimObservation | null;
-  holdClaimChanges(): () => void;
-  observeClaimChanges(): () => void;
-  observeProposal(proposalId: string, variant?: ThreadGitArcProposalVariant): () => void;
+  holdClaimChanges: () => () => void;
+  observeClaimChanges: () => () => void;
+  observeProposal: (proposalId: string, variant?: ThreadGitArcProposalVariant) => () => void;
   proposals: Readonly<Record<string, ThreadGitArcProposalObservation>>;
-  refreshClaimChanges(): void;
+  refreshClaimChanges: () => void;
   summaries: ReadonlyMap<string, WorkbenchGitArcProposalSummary>;
 }
 

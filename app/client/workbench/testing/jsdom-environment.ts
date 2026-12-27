@@ -60,7 +60,7 @@ export function installJsdomEnvironment() {
     Object.defineProperty(target, name, {
       configurable: true,
       writable: true,
-      value: typeof value === "function" && /^[a-z]/u.test(name) ? value.bind(window) : value,
+      value: typeof value === "function" && /^[a-z]/u.test(name) ? value.bind(window) as unknown : value,
     });
   }
   // SaveGuardInspector's SAVE_GUARD_VERIFY_FLAG: every editor test cross-checks block inspection with the whole document.

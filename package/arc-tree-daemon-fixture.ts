@@ -49,7 +49,7 @@ export async function startArcTreeDaemon(t: test.TestContext, { root, data, held
     response.setHeader("Content-Type", ARC_HELD_FRAME_TYPE);
     response.end(Buffer.concat(encodeArcHeldFrame({ ...fields, repositories: [repository()], files })));
   };
-  const server = http.createServer(async (request, response) => {
+  const handle = async (request: http.IncomingMessage, response: http.ServerResponse) => {
     const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString()) as ArcTreeDaemonRequest;
     requests.push(body);
     if (body.action === "arcViews") {
@@ -68,7 +68,8 @@ export async function startArcTreeDaemon(t: test.TestContext, { root, data, held
     }
     response.setHeader("Content-Type", "application/json");
     response.end(JSON.stringify({ repositories: [repository()], ...stamps }));
-  });
+  };
+  const server = http.createServer((request, response) => void handle(request, response));
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   await publishDaemonEndpoint(path.join(data, "daemon/runtime.json"), {

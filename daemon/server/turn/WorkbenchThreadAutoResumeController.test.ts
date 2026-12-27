@@ -226,7 +226,7 @@ test("many waiting threads resume spaced apart, and one failing on the limit re-
   await run.advance(10.5 * MINUTE + 1_000);
   assert.equal(run.resumed.length, 1);
   const later = run.now() + 120 * MINUTE;
-  run.fail(run.resumed[0]!, { resumeAt: later });
+  run.fail(run.resumed[0], { resumeAt: later });
   await run.advance(MINUTE);
   assert.equal(run.resumed.length, 1);
   const waiting = ["a", "b", "c"].filter(id => id !== run.resumed[0]);
@@ -488,7 +488,7 @@ test("a usage-limit reset is recorded even when auto resume is off, gives up, or
   await moved.controller.start();
   await moved.advance(10.5 * MINUTE + 1_000);
   const later = moved.now() + 120 * MINUTE;
-  moved.fail(moved.resumed[0]!, { resumeAt: later });
+  moved.fail(moved.resumed[0], { resumeAt: later });
   await moved.advance(MINUTE);
   const peer = ["a", "b"].find(id => id !== moved.resumed[0])!;
   assert.equal(moved.usageLimits.get(peer), later);
@@ -516,7 +516,7 @@ test("a usage limit with no stated reset records no window, even when it re-gate
   const peers = harness({ threads: { a: failed(START + 10 * MINUTE), b: failed(START + 10 * MINUTE) } });
   await peers.controller.start();
   await peers.advance(10.5 * MINUTE + 1_000);
-  peers.fail(peers.resumed[0]!, { resumeAt: null });
+  peers.fail(peers.resumed[0], { resumeAt: null });
   await peers.advance(MINUTE);
   assert.equal(peers.usageLimits.size, 0);
 });

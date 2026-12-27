@@ -183,7 +183,7 @@ export default class GitArcRetentionController {
         if (statePath.startsWith(timelinePrefix)) {
           if (type === "commit") timeline.add(id);
         } else if (statePath.startsWith(outcomesPrefix)) {
-          if (type === "blob") outcomes.set(LAST_SEGMENT.exec(statePath)![1]!, id);
+          if (type === "blob") outcomes.set(LAST_SEGMENT.exec(statePath)![1], id);
         } else {
           for (const token of commitTokens(statePath)) named.add(token);
           if (type === "commit") named.add(id);
@@ -264,7 +264,7 @@ export default class GitArcRetentionController {
       const aliases = (await listStateTree(repository, tree, ["rewrites"])).filter(({ type }) => type === "blob");
       const targets = await readBlobTexts(repository, aliases.map(({ id }) => id));
       const dropped = aliases.flatMap(({ statePath }, index) => (
-        prunedCommits.has(targets[index]?.trim() ?? "") ? [LAST_SEGMENT.exec(statePath)![1]!] : []
+        prunedCommits.has(targets[index]?.trim() ?? "") ? [LAST_SEGMENT.exec(statePath)![1]] : []
       ));
       if (dropped.length) await transaction.setAliases(new Map(dropped.map(from => [from, null])));
       await repository.updateRefs([]);

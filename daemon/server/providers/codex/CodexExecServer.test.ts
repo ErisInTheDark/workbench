@@ -38,7 +38,7 @@ function fixture(autoInitialize: boolean | NodeJS.Platform = true, relayBroker?:
     while (!calls.filter(matches)[index]) {
       await new Promise<void>(resolve => waiting.push(resolve));
     }
-    return calls.filter(matches)[index]!;
+    return calls.filter(matches)[index];
   }
   const next = (method: string, index = 0) => nextWhere(call => call.method === method, index);
   function event(method: string, processId: string, data: object = {}) {
@@ -201,7 +201,7 @@ test("Windows pwsh commands report their root process first; other commands run 
   const marked = (await f.next("process/start")).params as unknown as { argv: string[] };
   const plain = (await f.next("process/start", 1)).params as unknown as { argv: string[] };
   assert.deepEqual(marked.argv.slice(0, 3), ["pwsh", "-NoProfile", "-Command"]);
-  assert.match(marked.argv[3]!, /^\[Console\]::Error\.WriteLine\('<!--wb-exec-root '.*; Get-Date$/u);
+  assert.match(marked.argv[3], /^\[Console\]::Error\.WriteLine\('<!--wb-exec-root '.*; Get-Date$/u);
   assert.deepEqual(plain.argv, ["node", "-e", "1"]);
 });
 

@@ -72,7 +72,7 @@ test("a pause lands on the earliest conflicting source, with the state as it sto
   assert.deepEqual(outcome.conflicts, ["b"]);
   assert.deepEqual(ids(outcome.before), { a: "a1", b: "b1" });
   assert.deepEqual(ids(outcome.merged), { a: "a1", b: "<b1|b2>", c: "c1" }, "c's later change is not part of the paused moment");
-  assert.match(outcome.triples.b!, /^b\0b0:b1:b2$/u);
+  assert.match(outcome.triples.b, /^b\0b0:b1:b2$/u);
 });
 
 test("deferring keeps the current side's overlaps and the step goes on; deferring whole skips the file's later changes", async () => {

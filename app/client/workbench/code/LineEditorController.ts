@@ -126,7 +126,7 @@ export default function LineEditorController(options: LineEditorOptions) {
     let high = starts.length - 1;
     while (low < high) {
       const middle = (low + high + 1) >> 1;
-      if (starts[middle]! <= offset) low = middle;
+      if (starts[middle] <= offset) low = middle;
       else high = middle - 1;
     }
     return low;
@@ -146,7 +146,7 @@ export default function LineEditorController(options: LineEditorOptions) {
 
   /** The highlights inside one line, moved to the line's own offsets. */
   function lineHighlights(all: readonly LineEditorHighlight[], line: number) {
-    const start = starts[line]!;
+    const start = starts[line];
     const end = start + lineText(line).length;
     return all.filter(range => range.end > start && range.start < end)
       .map(range => ({ start: range.start - start, end: range.end - start, className: range.className }));
@@ -207,7 +207,7 @@ export default function LineEditorController(options: LineEditorOptions) {
     prefix.selectNodeContents(row);
     prefix.setEnd(node, offset);
     const index = Number(line);
-    return starts[index]! + Math.min(prefix.toString().length, lineText(index).length);
+    return starts[index] + Math.min(prefix.toString().length, lineText(index).length);
   }
 
   /** Where a read-only row sits in the text: the start of the next line, or the end of the one before. */
@@ -215,14 +215,14 @@ export default function LineEditorController(options: LineEditorOptions) {
     const nextStart = () => {
       for (let next: Element | null = row; next; next = next.nextElementSibling) {
         const line = next.getAttribute(LINE_ATTRIBUTE);
-        if (line !== null) return starts[Number(line)]!;
+        if (line !== null) return starts[Number(line)];
       }
       return null;
     };
     const previousEnd = () => {
       for (let previous = row.previousElementSibling; previous; previous = previous.previousElementSibling) {
         const line = previous.getAttribute(LINE_ATTRIBUTE);
-        if (line !== null) return starts[Number(line)]! + lineText(Number(line)).length;
+        if (line !== null) return starts[Number(line)] + lineText(Number(line)).length;
       }
       return null;
     };
@@ -233,7 +233,7 @@ export default function LineEditorController(options: LineEditorOptions) {
     const line = lineOf(Math.max(0, Math.min(text.length, offset)));
     const element = lineElements[line];
     if (!element) return [root, 0];
-    let left = offset - starts[line]!;
+    let left = offset - starts[line];
     const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     let last: Text | null = null;
     for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
@@ -345,7 +345,7 @@ export default function LineEditorController(options: LineEditorOptions) {
     const type = event.inputType;
     if (type === "insertParagraph" || type === "insertLineBreak") {
       const line = lineText(lineOf(selection.start));
-      const indent = /^[\t ]*/u.exec(line.slice(0, selection.start - starts[lineOf(selection.start)]!))?.[0] ?? "";
+      const indent = /^[\t ]*/u.exec(line.slice(0, selection.start - starts[lineOf(selection.start)]))?.[0] ?? "";
       apply({ inputType: type, from: selection.start, to: selection.end, inserted: `\n${indent}` });
     } else if (type.startsWith("insert")) {
       const range = type === "insertText" ? null : target;
@@ -373,7 +373,7 @@ export default function LineEditorController(options: LineEditorOptions) {
     prefix.selectNodeContents(row);
     prefix.setEnd(node, selection!.focusOffset);
     const value = (row.textContent ?? "").replace(/\n/gu, "");
-    const start = starts[line]!;
+    const start = starts[line];
     const caret = start + prefix.toString().length;
     // The composed row's DOM no longer matches its signature, so it is never reused.
     drawn = drawn.filter(entry => entry.element !== row);
@@ -401,7 +401,7 @@ export default function LineEditorController(options: LineEditorOptions) {
     let start = selection.start;
     let end = selection.end;
     for (let line = last; line >= first; line--) {
-      const at = starts[line]!;
+      const at = starts[line];
       if (!event.shiftKey) {
         next = `${next.slice(0, at)}${indent}${next.slice(at)}`;
         if (at <= start && line === first) start += indent.length;

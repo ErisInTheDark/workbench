@@ -18,8 +18,8 @@ test("focused observation comes due before ambient observation from the same fet
 test("failures stretch the ttl monotonically up to a cap", () => {
   for (const focus of ["ambient", "focused"] as const) {
     const ttls = [0, 1, 2, 3, 10, 40].map(failures => upstreamFetchTtl(focus, failures));
-    for (let index = 1; index < ttls.length; index++) assert.ok(ttls[index]! >= ttls[index - 1]!);
-    assert.ok(ttls[1]! > ttls[0]!);
+    for (let index = 1; index < ttls.length; index++) assert.ok(ttls[index] >= ttls[index - 1]);
+    assert.ok(ttls[1] > ttls[0]);
     assert.equal(ttls.at(-1), ttls.at(-2));
     assert.ok(Number.isFinite(ttls.at(-1)));
   }

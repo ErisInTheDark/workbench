@@ -327,7 +327,7 @@ export default class WorkbenchApprovalController {
     const offered = new Set(question?.options.map(option => option.label) ?? []);
     const selected = (input.response.answers[WORKBENCH_APPROVAL_DECISION_QUESTION_ID]?.answers ?? []).filter(answer => offered.has(answer));
     if (selected.length !== 1) throw new Error("Choose exactly one offered approval option.");
-    const choice = selected[0]!;
+    const choice = selected[0];
     const remembered = entry.remember?.candidates.find(candidate => candidate.label === choice) ?? null;
     const decision: WorkbenchApprovalDecision | null = remembered || choice === WORKBENCH_APPROVAL_ALLOW_ONCE_LABEL
       ? { kind: "allowOnce" }

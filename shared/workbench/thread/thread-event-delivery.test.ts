@@ -42,8 +42,8 @@ test("hostile free text and payloads stay inside the part they were given as", (
   };
   const read = WorkbenchEventDelivery.read(WorkbenchEventDelivery.format(delivery));
   assert.deepEqual(read, delivery);
-  assert.equal(read!.batches.length, 1);
-  assert.equal(read!.notes.length, 1);
+  assert.equal(read.batches.length, 1);
+  assert.equal(read.notes.length, 1);
 });
 
 test("text the codec did not write reads as nothing", () => {

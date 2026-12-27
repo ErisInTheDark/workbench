@@ -15,7 +15,7 @@ export function threadPayloadToProjection(thread: ThreadPayload, projectId = "")
   const turns = thread.turns.map((turn, turnIndex) => ({
     ...turn,
     itemTimeline: timelines.get(turn.id) ?? [],
-    items: turn.items as WorkbenchProjectedTranscriptItem[],
+    items: turn.items,
     turnIndex,
   }));
   let itemIndex = 0;

@@ -47,8 +47,8 @@ export default class WorkbenchPresentationRoutes {
     try {
       const match = attachmentPath.exec(url.pathname);
       if (match) {
-        const draftId = decodeURIComponent(match[1]!);
-        const attachmentId = decodeURIComponent(match[2]!);
+        const draftId = decodeURIComponent(match[1]);
+        const attachmentId = decodeURIComponent(match[2]);
         if (!draftId || !attachmentId || draftId.length > 256 || attachmentId.length > 256) {
           throw new Error("Attachment identity is invalid.");
         }

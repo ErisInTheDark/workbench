@@ -63,12 +63,12 @@ test("recording choice is admitted once per session and omitted when disabled", 
   const h = harness();
   await h.begin();
   assert.equal("recordAudio" in h.starts[0]!, false);
-  h.client.settings.setRecordAudio(true);
+  void h.client.settings.setRecordAudio(true);
   assert.equal(h.cancelled, 0);
   await h.client.cancel();
   await h.begin();
   assert.equal(h.starts[1]?.recordAudio, true);
-  h.client.settings.setRecordAudio(false);
+  void h.client.settings.setRecordAudio(false);
   assert.equal(h.starts[1]?.recordAudio, true);
   await h.client.cancel();
   await h.begin();
@@ -136,7 +136,7 @@ test("a retired microphone failure cannot cancel its replacement session", async
   await h.begin();
   await h.client.cancel();
   await h.begin();
-  h.captures[0]!.onError(new Error("old microphone ended"));
+  h.captures[0].onError(new Error("old microphone ended"));
   assert.equal(h.client.getSnapshot().state, "listening");
   assert.equal(h.cancelled, 1);
   await h.client.cancel();
@@ -146,7 +146,7 @@ test("a retired microphone failure cannot cancel its replacement session", async
 test("audio that exceeds the realtime queue budget fails instead of being silently dropped", async () => {
   const h = harness();
   await h.begin();
-  for (let index = 0; index < 11; index++) h.captures[0]!.onFrame(new Int16Array(1600));
+  for (let index = 0; index < 11; index++) h.captures[0].onFrame(new Int16Array(1600));
   assert.equal(h.client.getSnapshot().state, "failed");
   assert.equal(h.cancelled, 1);
   assert.equal(h.finishes, 0);

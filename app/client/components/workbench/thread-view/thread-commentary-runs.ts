@@ -21,7 +21,7 @@ export function buildThreadCommentaryRuns(texts: readonly string[]): ThreadComme
     const markdown = pending.join("\n\n");
     pending = [];
     if (lastProseItemIndex === itemIndex) return markdown;
-    runs[lastProseItemIndex]!.endCopyMarkdown = markdown;
+    runs[lastProseItemIndex].endCopyMarkdown = markdown;
     return null;
   };
   texts.forEach((text, itemIndex) => {
@@ -30,7 +30,7 @@ export function buildThreadCommentaryRuns(texts: readonly string[]): ThreadComme
         pending.push(section.markdown);
         lastProseItemIndex = itemIndex;
       } else {
-        runs[itemIndex]!.breakCopyMarkdown.push(closeRun(itemIndex));
+        runs[itemIndex].breakCopyMarkdown.push(closeRun(itemIndex));
       }
     }
   });

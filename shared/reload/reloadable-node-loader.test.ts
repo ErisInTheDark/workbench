@@ -12,9 +12,9 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createReloadableNodeModuleLoader, type ReloadModuleSharing } from "./reloadable-node-loader.ts";
 
-function reachableModules(root: NodeModule) {
-  const reached = new Set<NodeModule>();
-  const visit = (current: NodeModule) => {
+function reachableModules(root: NodeJS.Module) {
+  const reached = new Set<NodeJS.Module>();
+  const visit = (current: NodeJS.Module) => {
     if (reached.has(current)) return;
     reached.add(current);
     current.children.forEach(visit);
@@ -31,7 +31,7 @@ function moduleGraph(context: TestContext, files: Record<string, string>) {
     mkdirSync(path.dirname(path.join(directory, name)), { recursive: true });
     writeFileSync(path.join(directory, name), source);
   }
-  const host = createRequire(path.join(directory, "entry.cjs"))("./host.cjs") as { require: NodeRequire; module: NodeModule };
+  const host = createRequire(path.join(directory, "entry.cjs"))("./host.cjs") as { require: NodeJS.Require; module: NodeJS.Module };
   context.after(() => {
     for (const id of Object.keys(host.require.cache)) if (id.startsWith(directory)) delete host.require.cache[id];
   });

@@ -37,7 +37,7 @@ const GERUND = /^[A-Za-z]+ing$/u;
 function ongoingVerb(text: string) {
   for (const word of text.trim().split(/\s+/u, 2)) {
     const bare = word.replace(/:$/u, "");
-    if (GERUND.test(bare)) return `${bare[0]!.toUpperCase()}${bare.slice(1)}`;
+    if (GERUND.test(bare)) return `${bare[0].toUpperCase()}${bare.slice(1)}`;
     if (bare === word) break;
   }
   return null;

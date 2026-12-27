@@ -60,9 +60,9 @@ test("DeepSeek Flash costs DeepSeek's list price on every billing route, halved 
     ...usage, inputTokens: 2_000_000, cachedInputTokens: 1_000_000, model, provider: "opencode",
     occurredAt: Date.UTC(2026, 10, 10, hour),
   })?.totalUsd ?? null));
-  for (const window of [peak!, offPeak!]) assert.equal(new Set(window).size, 1, `${window}`);
-  assert.equal(peak![0], 1.506);
-  assert.equal(offPeak![0], 0.753);
+  for (const window of [peak, offPeak]) assert.equal(new Set(window).size, 1, `${window}`);
+  assert.equal(peak[0], 1.506);
+  assert.equal(offPeak[0], 0.753);
 });
 
 test("OpenCode Go applies DeepSeek peak rates only inside weekday peak hours", () => {

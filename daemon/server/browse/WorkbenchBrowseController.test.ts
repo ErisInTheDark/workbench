@@ -173,7 +173,7 @@ test("automatic screenshots retain the pre-action origin without injecting agent
   await handler.waitForIdle();
   assert.equal(recorded.length, 1);
   assert.equal(recorded[0]?.origin, original);
-  assert.match(recorded[0]!.event.assetUrl!, /^\/api\/transcript-assets\//);
+  assert.match(recorded[0].event.assetUrl!, /^\/api\/transcript-assets\//);
   assert.deepEqual(assets.map(bytes => Buffer.from(bytes)), [Buffer.from("a")]);
 });
 

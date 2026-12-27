@@ -114,7 +114,7 @@ test("rejects invalid subprocess responses without exposing payload content", as
   assert.ok(warnings.length > 0);
   assert.ok(warnings.every(message => !message.includes("PRIVATE")));
   assert.equal(failures.length, 1);
-  assert.ok(!failures[0]!.includes("PRIVATE"));
+  assert.ok(!failures[0].includes("PRIVATE"));
 });
 
 test("stderr diagnostics are logged without turning a successful operation into a failure", async context => {
@@ -181,7 +181,7 @@ for (const event of ["persist-member", "persist-network"] as const) test(`${even
     await assert.rejects(owner.request({ action: "pair-code" }), /persistence declined/);
     assert.equal(persisted, false);
     assert.equal(warnings.length, 1);
-    assert.ok(!warnings[0]!.includes("PRIVATE"));
+    assert.ok(!warnings[0].includes("PRIVATE"));
     rejectPersistence = false;
     assert.deepEqual(await owner.request({ action: "pair-code" }), { kind: "ok" });
     assert.equal(persisted, true);

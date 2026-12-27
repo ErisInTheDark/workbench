@@ -88,7 +88,7 @@ export function ThreadWebDetailLine({ label, value }: { label: string; value: Re
 
 /** `text/html` as `html`. */
 export function shortContentType(contentType: string) {
-  return contentType.split(";")[0]!.split("/").pop()?.replace(/^x-/u, "") ?? contentType;
+  return contentType.split(";")[0].split("/").pop()?.replace(/^x-/u, "") ?? contentType;
 }
 
 export function ThreadWebFetchDetails({ fetched }: { fetched: WebFetchResult }) {

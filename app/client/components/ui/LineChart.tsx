@@ -141,7 +141,7 @@ export default function LineChart ({
         </svg>
       </div>
       <div className="grid min-h-14 grid-cols-2 content-start gap-x-4 gap-y-1 text-[0.7rem] tabular-nums text-fg/muted">
-        <span>{buckets.length ? new Date(buckets[0]!).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : ""}</span>
+        <span>{buckets.length ? new Date(buckets[0]).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : ""}</span>
         <span aria-live="polite" className="col-span-2 row-start-2 grid grid-cols-2 gap-x-3 gap-y-1">
           <span className="font-medium text-text">{selectedDate}</span>
           {availableSeries.map(({ label, values, icon, colour, colourClassName }) => (

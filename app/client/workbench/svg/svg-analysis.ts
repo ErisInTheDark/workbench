@@ -55,8 +55,8 @@ function mergeGroups(segments: readonly SvgRootSegment[]) {
     changed = false;
     outer: for (let i = 0; i < groups.length; i += 1) {
       for (let j = i + 1; j < groups.length; j += 1) {
-        if (!close(groups[i]!.points, groups[j]!.points)) continue;
-        groups[i] = { indices: [...groups[i]!.indices, ...groups[j]!.indices], points: [...groups[i]!.points, ...groups[j]!.points] };
+        if (!close(groups[i].points, groups[j].points)) continue;
+        groups[i] = { indices: [...groups[i].indices, ...groups[j].indices], points: [...groups[i].points, ...groups[j].points] };
         groups.splice(j, 1);
         changed = true;
         break outer;

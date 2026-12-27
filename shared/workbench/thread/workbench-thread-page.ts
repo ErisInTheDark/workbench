@@ -33,5 +33,5 @@ export function readWorkbenchThreadPageNextCursor(thread: { turns: readonly { id
     .filter((index): index is number => index !== undefined);
   if (!loadedIndexes.length) return null;
   const earliestLoadedIndex = Math.min(...loadedIndexes);
-  return earliestLoadedIndex > 0 ? history[earliestLoadedIndex]!.turnId : null;
+  return earliestLoadedIndex > 0 ? history[earliestLoadedIndex].turnId : null;
 }

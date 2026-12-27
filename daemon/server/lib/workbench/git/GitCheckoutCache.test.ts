@@ -12,14 +12,14 @@ function repository(trees: Record<string, Record<string, string>>) {
   const reads: string[][] = [];
   const fake: GitCheckoutRepository = {
     root: "/repo",
-    listTreePaths: async tree => Object.keys(trees[tree!]!),
+    listTreePaths: async tree => Object.keys(trees[tree!]),
     readTreeEntries: async (tree, paths) => new Map(paths.map(file => {
-      const id = trees[tree]![file];
+      const id = trees[tree][file];
       return [file, id ? { id, mode: "100644" } : null];
     })),
     readCheckoutBytes: async (tree, paths) => {
       reads.push([...paths]);
-      return new Map(paths.flatMap(file => trees[tree]![file] ? [[file, Buffer.from(trees[tree]![file]!.repeat(4))]] : []));
+      return new Map(paths.flatMap(file => trees[tree][file] ? [[file, Buffer.from(trees[tree][file]!.repeat(4))]] : []));
     },
   };
   return { fake, reads };

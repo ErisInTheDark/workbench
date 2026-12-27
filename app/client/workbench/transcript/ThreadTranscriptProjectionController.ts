@@ -202,7 +202,7 @@ export default class ThreadTranscriptProjectionController {
       const subscriptionId = this.#activeSubscriptionId;
       this.#activeSubscriptionId = null;
       if (subscriptionId && this.#available) await this.#transcripts.unsubscribe({ subscriptionId });
-    }).catch(error => {
+    }).catch((error: unknown) => {
       if (this.#available) this.#onError(new Error("Unable to release the SQLite transcript subscription.", { cause: error }));
     });
     return this.#lifecycle;
@@ -390,7 +390,7 @@ export default class ThreadTranscriptProjectionController {
     for (const entry of initials) {
       const index = turns.findIndex(turn => turn.id === entry.turnId);
       if (index >= 0) {
-        const turn = turns[index]!;
+        const turn = turns[index];
         const items = entry.items.filter(item => !turn.items.some(existing => existing.id === item.id));
         turns[index] = {
           ...turn, items: [...items, ...turn.items],
@@ -409,13 +409,13 @@ export default class ThreadTranscriptProjectionController {
     }
     for (const { turnId, item } of previews) {
       const index = turns.findIndex(turn => turn.id === turnId);
-      if (index < 0 || turns[index]!.status !== "inProgress") continue;
-      const turn = turns[index]!;
+      if (index < 0 || turns[index].status !== "inProgress") continue;
+      const turn = turns[index];
       turns[index] = { ...turn, items: [...turn.items, item] };
     }
     for (const entry of steers) {
       const index = turns.findIndex(turn => turn.id === entry.turnId);
-      const turn = turns[index]!;
+      const turn = turns[index];
       const items = entry.items.filter(item => !turn.items.some(existing => existing.id === item.id));
       turns[index] = {
         ...turn, items: [...turn.items, ...items],

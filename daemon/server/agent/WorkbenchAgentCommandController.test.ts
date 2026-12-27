@@ -297,7 +297,7 @@ test("transcript CLI dispatch keeps Workbench target ids from any folder and ref
     assert.equal(await dispatch("C:/workbench"), 200);
     assert.equal(await dispatch("C:/other", "--all-projects"), 400);
     assert.equal(bodies.length, 2);
-    assert.ok("threads" in bodies[0]!);
+    assert.ok("threads" in bodies[0]);
     assert.deepEqual(bodies[0].threads, ["wb-target"]);
   } finally { await server.close(); await controller.dispose(); }
 });
@@ -423,7 +423,7 @@ test("answers the private apply_patch hook from the active claim owner", async (
     assert.deepEqual(deniedDecision.hookSpecificOutput, {
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
-      permissionDecisionReason: `apply_patch denied. No active Git arc claim covers ${checkedPaths[1]![0]}. Claim every path before editing.`,
+      permissionDecisionReason: `apply_patch denied. No active Git arc claim covers ${checkedPaths[1][0]}. Claim every path before editing.`,
     });
     assert.equal(deniedDecision.additionalContext, undefined);
     assert.match(deniedDecision.systemMessage, /^workbench:file-change-failure:v1:/u);
@@ -432,7 +432,7 @@ test("answers the private apply_patch hook from the active claim owner", async (
         additions: 1,
         deletions: 1,
         kind: { move_path: null, type: "update" },
-        path: checkedPaths[1]![0],
+        path: checkedPaths[1][0],
       }],
     });
 
@@ -443,7 +443,7 @@ test("answers the private apply_patch hook from the active claim owner", async (
     });
     const mixedDecision = await mixed.json() as { systemMessage: string };
     const mixedPayload = JSON.parse(mixedDecision.systemMessage.replace(/^workbench:file-change-failure:v1:/u, "")) as { changes: Array<{ path: string }> };
-    assert.deepEqual(mixedPayload.changes.map((change) => change.path), [checkedPaths[2]![1]]);
+    assert.deepEqual(mixedPayload.changes.map((change) => change.path), [checkedPaths[2][1]]);
     assert.deepEqual(checkedThreadIds, Array(3).fill("97d84a45-0d43-4d20-a996-e6b8bd8ad149"));
   } finally {
     await server.close();
@@ -1229,7 +1229,7 @@ test("an agent's matched CLI calls are recorded with their input, arguments and 
   assert.deepEqual(calls.map(({ call }) => call), [{
     threadId, tool: "tokens", input: { model: "gpt-5.6", text: "hello" }, argv: ["tokens", "--", "hello"],
   }]);
-  assert.deepEqual(calls[0]!.result, { content: [{ type: "text", text: "7 tokens\n" }], isError: false });
+  assert.deepEqual(calls[0].result, { content: [{ type: "text", text: "7 tokens\n" }], isError: false });
 
   assert.equal((await run(["tokens", "project"])).status, 400);
   assert.equal(calls[1]?.call.tool, "tokens_project");

@@ -146,7 +146,7 @@ export function selectGitArcEditHunks(patch: string, line: number) {
     else hunks.at(-1)!.push(entry);
   }
   const selected = hunks.filter(([header]) => {
-    const match = HUNK_HEADER.exec(header!)!;
+    const match = HUNK_HEADER.exec(header)!;
     const start = Number(match[1]);
     const count = match[2] === undefined ? 1 : Number(match[2]);
     return line >= start && line <= Math.max(start, start + count - 1);

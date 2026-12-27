@@ -77,7 +77,7 @@ class FakeWebSocket {
       throw new Error("socket send failed");
     }
     const request = JSON.parse(payload) as { id?: number; method?: string };
-    this.sent.push(request as Record<string, unknown>);
+    this.sent.push(request);
   }
 
   respond(id: number, result: unknown) {
@@ -117,7 +117,7 @@ test("app suspension fences late address resolution and rejects pending requests
     const pending = client.sendRequest({ method: "pending" });
     client.setSuspended(true);
     await assert.rejects(pending, WorkbenchRpcRequestInterruptedError);
-    assert.equal(sockets[0]!.closeCalls, 1);
+    assert.equal(sockets[0].closeCalls, 1);
   } finally { client.dispose(); globalThis.WebSocket = original; }
 });
 
@@ -137,7 +137,7 @@ test("default reconnection resolves the current daemon instead of retaining a re
   const client = new WorkbenchSocketClient({ resolveUrl: async () => `ws://127.0.0.1:${port}` });
   try {
     await client.connect();
-    sockets[0]!.close();
+    sockets[0].close();
     port = 32124;
     await client.connectSocket();
     assert.deepEqual(addresses, ["ws://127.0.0.1:32123", "ws://127.0.0.1:32124"]);
@@ -173,7 +173,7 @@ test("a socket that errors before opening is closed before replacement", async (
     assert.equal(sockets.length, 2);
     assert.equal(opens, 1);
     assert.equal(reconnects, 1, "a first successful open after failure must rebuild lost state");
-    sockets[1]!.close();
+    sockets[1].close();
     await client.connectSocket("ws://test");
     assert.equal(opens, 2);
     assert.equal(reconnects, 2);
@@ -303,7 +303,7 @@ test("a closed socket is fenced before fresh continuity is announced", async () 
     client.onReconnect(() => { reconnects += 1; });
     await client.connect("ws://test");
 
-    const oldSocket = sockets[0]!;
+    const oldSocket = sockets[0];
     const oldRequest = client.sendRequest({ id: 42, method: "old/request" });
     const oldRequestRejected = assert.rejects(oldRequest, /connection closed/u);
     oldSocket.close();
@@ -322,7 +322,7 @@ test("a closed socket is fenced before fresh continuity is announced", async () 
     });
     assert.deepEqual(notifications, []);
 
-    const freshSocket = sockets[1]!;
+    const freshSocket = sockets[1];
     const freshRequest = client.sendRequest<{ owner: string }>({ id: 43, method: "fresh/request" });
     oldSocket.respond(43, { owner: "old" });
     freshSocket.respond(43, { owner: "fresh" });

@@ -271,7 +271,7 @@ test("untriaged feedback sums one project's open reports that no thread here add
     assert.deepEqual(project.reports.map(entry => entry.id).sort(), [open, light, addressedElsewhere].sort());
     assert.equal(project.count, 3);
     assert.ok(Math.abs(project.total - project.reports.reduce((sum, entry) => sum + entry.importance, 0)) < 1e-9);
-    assert.ok(project.reports.every((entry, index, all) => index === 0 || all[index - 1]!.importance >= entry.importance));
+    assert.ok(project.reports.every((entry, index, all) => index === 0 || all[index - 1].importance >= entry.importance));
     assert.equal(project.reports.find(entry => entry.id === open)?.title, "Crash");
 
     const any = repository.untriaged({ projectId: testProjectIds.project, channel: null, daemonId: null });
@@ -301,7 +301,7 @@ test("filed feedback reads one project's open reports after an id, oldest first,
     assert.deepEqual(project.reports.map(entry => entry.id), [first, second]);
     assert.equal(project.latestId, second);
     assert.deepEqual(project.reports[0], {
-      id: first, title: "Crash", category: "bug", channel: "project", importance: project.reports[0]!.importance, threadId,
+      id: first, title: "Crash", category: "bug", channel: "project", importance: project.reports[0].importance, threadId,
     });
 
     const any = repository.filedAfter({ projectId: testProjectIds.project, channel: null, afterId: first });

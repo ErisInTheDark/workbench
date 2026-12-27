@@ -150,11 +150,11 @@ function cloneSegments(segments: readonly SvgPathSegment[]): SvgPathSegment[] {
 
 /** Points that travel with segment `index`'s end anchor: its own incoming control and the next segment's outgoing one. */
 function attachedControls(segments: SvgPathSegment[], index: number) {
-  const segment = segments[index]!;
+  const segment = segments[index];
   const next = segments[index + 1];
   return [
-    ...segment.type === "C" ? [segment.points[1]!] : segment.type === "S" ? [segment.points[0]!] : [],
-    ...next?.type === "C" ? [next.points[0]!] : [],
+    ...segment.type === "C" ? [segment.points[1]] : segment.type === "S" ? [segment.points[0]] : [],
+    ...next?.type === "C" ? [next.points[0]] : [],
   ];
 }
 
@@ -200,12 +200,12 @@ function pathShape(element: SvgSourceElement): SvgShape | null {
       handles.push({ id: `r${index}`, kind: "radius", point: { x: corner.x, y: corner.y }, links: [segment.start, end] });
     }
     if (segment.type === "C") {
-      handles.push({ id: `${index}:0`, kind: "control", point: segment.points[0]!, links: [segment.start] });
-      handles.push({ id: `${index}:1`, kind: "control", point: segment.points[1]!, links: [end] });
+      handles.push({ id: `${index}:0`, kind: "control", point: segment.points[0], links: [segment.start] });
+      handles.push({ id: `${index}:1`, kind: "control", point: segment.points[1], links: [end] });
     } else if (segment.type === "S") {
-      handles.push({ id: `${index}:0`, kind: "control", point: segment.points[0]!, links: [end] });
+      handles.push({ id: `${index}:0`, kind: "control", point: segment.points[0], links: [end] });
     } else if (segment.type === "Q") {
-      handles.push({ id: `${index}:0`, kind: "control", point: segment.points[0]!, links: [segment.start, end] });
+      handles.push({ id: `${index}:0`, kind: "control", point: segment.points[0], links: [segment.start, end] });
     }
     handles.push(anchor(`${index}:${segment.points.length - 1}`, end));
   });

@@ -254,7 +254,7 @@ function renderHomeThreads({
         { value: { closeContextMenu: () => undefined, openContextMenu: () => undefined, refreshContextMenu: () => undefined } },
         withActiveDrag(activeDragPayload, createElement(WorkbenchThreadList, {
           actions,
-          createTarget: { location: null, project: projects[0]! },
+          createTarget: { location: null, project: projects[0] },
           folderSidebars: folderSidebars(projectThreadSidebars, displayOrder),
           currentTarget: null,
           onCreateThread: () => undefined,
@@ -636,7 +636,7 @@ test("thread rows project resolved Git arcs without treating them as live file c
   const html = renderThreads([{ ...entry, gitArc: {
     checkpointCommit: "a".repeat(40), claimedPaths: [], intentDescription: "", intentName: "resolved",
     phase: "resolved", proposals: [{ proposalId: "proposal-one", status: "committed" }], updatedAt: "2026-08-20T00:00:00.000Z",
-  } } as never]);
+  } }]);
   assert.doesNotMatch(html, /claimed files/u);
   assert.doesNotMatch(html, /data-role="thread-git-proposal"|1 proposal/u);
   assert.match(html, /Done/u);
@@ -692,6 +692,7 @@ test("thread state projects inactive plan scope separately from live claims", ()
 
 test("sidebar derives proposed status and live claim count from gitArc", () => {
   const entry = createThreadEntry({ threadId: "git-arc-sidebar", title: "Git arc sidebar" });
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   const html = renderThreads([{ ...entry, gitArc: {
     checkpointCommit: "a".repeat(40), claimedPaths: ["src/one.ts", "src/two.ts"], intentDescription: "", intentName: "active",
     phase: "active", proposals: [{ proposalId: "proposal-one", status: "proposed" }], reloadScopes: ["server:mcp"], updatedAt: "2026-08-20T00:00:00.000Z",

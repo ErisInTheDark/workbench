@@ -129,14 +129,14 @@ function parseMatch(args: readonly string[]) {
 function parsePath(args: readonly string[]) {
   const flags = new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths([...args], { values: [] }), { trailing: true });
   if (flags.trailing.length !== 1) throw new WorkbenchCommandArgumentError("missingArgument", "<path>", "Name exactly one vis file.");
-  return { path: flags.trailing[0]! };
+  return { path: flags.trailing[0] };
 }
 
 function parseStart(args: readonly string[]) {
   const flags = new WorkbenchAgentCommandFlags(preservePowerShellTrailingPaths([...args], { values: ["--project"] }), { trailing: true, values: ["--project"] });
   if (flags.trailing.length !== 1) throw new WorkbenchCommandArgumentError("missingArgument", "<path>", "Name exactly one vis file.");
   const project = flags.optional("--project");
-  return { path: flags.trailing[0]!, ...(project ? { project } : {}) };
+  return { path: flags.trailing[0], ...(project ? { project } : {}) };
 }
 
 function parseCheck(args: readonly string[], action: "snapshot" | "screenshot") {
@@ -158,7 +158,7 @@ function parseCheck(args: readonly string[], action: "snapshot" | "screenshot") 
   }
   const stories = flags.repeated("--story");
   return {
-    path: flags.trailing[0]!,
+    path: flags.trailing[0],
     ...(controls ? { controls: controls as Record<string, z.infer<typeof json>> } : {}),
     ...(colorScheme.success ? { colorScheme: colorScheme.data } : {}),
     ...(flags.has("--as-user") ? { asUser: true } : {}),

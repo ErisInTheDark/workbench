@@ -53,7 +53,7 @@ test("weights choices and renormalises after excluding the previous motion", asy
         await flush();
         batch = h.calls.slice(count);
       }
-      const choice = Number(batch[0]!.target);
+      const choice = Number(batch[0].target);
       counts.set(choice, (counts.get(choice) ?? 0) + 1);
       h.controller.dispose();
       await flush();
@@ -78,7 +78,7 @@ test("waits for the whole motion, excludes its previous choice and preserves the
   await flush();
   const second = h.calls.slice(first.length + 1);
   assert.ok(second.length > 0);
-  assert.notEqual(second[0]!.target, first[0]!.target);
+  assert.notEqual(second[0].target, first[0].target);
   assert.equal(h.calls.filter(call => call.target === "spin").length, 1);
   h.controller.dispose();
   await flush();
@@ -101,7 +101,7 @@ test("unexpected animation rejection stops all motion and warns once", async () 
   const h = harness();
   h.controller.start();
   assert.ok(h.calls.length > 0);
-  h.calls[0]!.reject(new Error("animation failure"));
+  h.calls[0].reject(new Error("animation failure"));
   await flush();
   assert.ok(h.calls.every(call => call.cancelled));
   assert.equal(h.warnings(), 1);

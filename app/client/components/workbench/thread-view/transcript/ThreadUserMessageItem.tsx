@@ -224,7 +224,7 @@ export default function ThreadUserMessageItem ({
   let displayOffset = 0;
   const contextFor = (content: UserInput): ThreadComponentContext => {
     if (sourceItems?.length === 1) {
-      return { threadId: transcript.threadId, itemId: sourceItems[0]!.id, sourceText: sources[0]?.sourceText ?? combined };
+      return { threadId: transcript.threadId, itemId: sourceItems[0].id, sourceText: sources[0]?.sourceText ?? combined };
     }
     if (!sourceItems || content.type !== "text") {
       return { threadId: transcript.threadId, itemId: item.id, sourceText: combined };
@@ -298,7 +298,7 @@ function groupBySender(messages: readonly WorkbenchAgentMessage[]) {
 
 /** Each steer keeps its attachments, and its `#N` mentions move past the steers' attachments before it. */
 function mergeSteerUserMessages(items: readonly UserMessageItem[]): UserMessageItem {
-  const first = items[0]!;
+  const first = items[0];
   const last = items.at(-1)!;
   return {
     ...last,
@@ -326,11 +326,11 @@ export function ThreadUserMessageSequence ({ items, startedAt }: { items: readon
   const runs: UserMessageItem[][] = [];
   for (const item of items) {
     const last = runs.at(-1);
-    if (standsAlone(item) || !last || standsAlone(last[0]!)) runs.push([item]);
+    if (standsAlone(item) || !last || standsAlone(last[0])) runs.push([item]);
     else last.push(item);
   }
   return <>{runs.map(run => (
-    <ThreadUserMessageItem item={run.length === 1 ? run[0]! : mergeSteerUserMessages(run)} key={run[0]!.id}
+    <ThreadUserMessageItem item={run.length === 1 ? run[0] : mergeSteerUserMessages(run)} key={run[0].id}
       sourceItems={run} startedAt={startedAt} />
   ))}</>;
 }

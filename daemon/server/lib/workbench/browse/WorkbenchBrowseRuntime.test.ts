@@ -27,7 +27,7 @@ test("lowers the Browse daemon before detaching its future Chromium tree", () =>
     pid: 42,
     unref: () => { events.push("unref"); },
   };
-  prepareWorkbenchBrowseDaemonProcess(child as never, () => { events.push("priority"); });
+  prepareWorkbenchBrowseDaemonProcess(child, () => { events.push("priority"); });
   assert.deepEqual(events, ["priority", "unref"]);
 });
 

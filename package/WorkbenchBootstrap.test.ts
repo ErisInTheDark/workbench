@@ -79,7 +79,7 @@ async function fixture(context: TestContext, options: { prompt?: Record<string, 
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const clones = (f: Fixture) => f.calls.filter(call => call.command === "git" && call.args[0] === "clone").length;
-const record = async (f: Fixture) => JSON.parse(await fs.readFile(f.registry, "utf8"));
+const record = async (f: Fixture) => JSON.parse(await fs.readFile(f.registry, "utf8")) as { phase: string; root: string };
 async function writeRecord(f: Fixture, phase: WorkbenchInstallationPhase) {
   await fs.mkdir(path.dirname(f.registry), { recursive: true });
   await fs.writeFile(f.registry,

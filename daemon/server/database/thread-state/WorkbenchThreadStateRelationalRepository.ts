@@ -744,11 +744,4 @@ export default class WorkbenchThreadStateRelationalRepository {
     });
   }
 
-  private insert(table: string, row: SqlRow) {
-    const columns = Object.keys(row);
-    this.database.prepare(
-      `INSERT INTO ${table}(${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`,
-    ).run(...columns.map((column) => row[column]));
-  }
-
 }

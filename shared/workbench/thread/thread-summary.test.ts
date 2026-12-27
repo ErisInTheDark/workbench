@@ -20,6 +20,7 @@ test("known summary facts parse while unknown newer facts are dropped", () => {
 });
 
 test("idle facts read as absent, so a thread with nothing live has the same summary as before", () => {
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   const idle = createThreadSummary(row as never, { addressedFeedbackCount: 0, compacting: false, requiredTodoCount: 0 });
   assert.deepEqual(idle.facts, {});
   assert.equal("compacting" in createThreadSummary({ ...row, compacting: true } as never, {}).row, false,

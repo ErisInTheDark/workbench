@@ -51,9 +51,9 @@ test("a provider's success ends the attempt and releases its waiters", async () 
   const { session, flows, timers } = fixture();
   const { attempt } = await start(session);
   const waiting = session.wait(attempt!.id);
-  flows[0]!.succeed();
+  flows[0].succeed();
   assert.equal((await waiting).attempt?.state, "succeeded");
-  assert.equal(flows[0]!.signal.aborted, true);
+  assert.equal(flows[0].signal.aborted, true);
   assert.deepEqual(timers, []);
 });
 
@@ -70,25 +70,25 @@ test("cancel and expiry stop the native flow once and ignore its later report", 
   const cancelled = fixture();
   const { attempt } = await start(cancelled.session);
   assert.equal((await cancelled.session.cancel(attempt!.id)).attempt?.state, "cancelled");
-  cancelled.flows[0]!.succeed();
+  cancelled.flows[0].succeed();
   await Promise.resolve();
   assert.equal((await cancelled.session.read()).attempt?.state, "cancelled");
-  assert.equal(cancelled.flows[0]!.cancelled, 1);
+  assert.equal(cancelled.flows[0].cancelled, 1);
 
   const expired = fixture();
   await start(expired.session);
-  expired.timers[0]!();
+  expired.timers[0]();
   await Promise.resolve();
   const snapshot = await expired.session.read();
   assert.equal(snapshot.attempt?.state, "failed");
   assert.match(snapshot.attempt?.error ?? "", /expired/u);
-  assert.equal(expired.flows[0]!.cancelled, 1);
+  assert.equal(expired.flows[0].cancelled, 1);
 });
 
 test("a provider failure carries its message and a new start begins a fresh attempt", async () => {
   const { session, flows } = fixture();
   const first = await start(session);
-  flows[0]!.fail(new Error("denied"));
+  flows[0].fail(new Error("denied"));
   const failed = await session.wait(first.attempt!.id);
   assert.equal(failed.attempt?.error, "denied");
   const second = await start(session);
@@ -101,7 +101,7 @@ test("disposal cancels a pending attempt and refuses new ones", async () => {
   const waiting = session.wait(attempt!.id);
   await session.dispose();
   assert.equal((await waiting).attempt?.state, "cancelled");
-  assert.equal(flows[0]!.cancelled, 1);
+  assert.equal(flows[0].cancelled, 1);
   await assert.rejects(start(session), /reloading/u);
 });
 
@@ -110,11 +110,11 @@ test("only a completed sign-in, key connection or sign-out reports an account ch
   const cancelled = await start(session);
   await session.cancel(cancelled.attempt!.id);
   const failed = await start(session);
-  flows[1]!.fail(new Error("denied"));
+  flows[1].fail(new Error("denied"));
   await session.wait(failed.attempt!.id);
   assert.equal(accountChanges.count, 0);
   const succeeded = await start(session);
-  flows[2]!.succeed();
+  flows[2].succeed();
   await session.wait(succeeded.attempt!.id);
   assert.equal(accountChanges.count, 1);
   await session.start({ integrationId: "account", methodId: "key", key: "secret" });

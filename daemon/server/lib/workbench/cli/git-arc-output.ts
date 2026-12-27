@@ -17,10 +17,10 @@ import { formatGitArcHistoryText, GitArcHistoryReportSchema } from "workbench-sh
 type Payload = Record<string, unknown>;
 const RETAINED_NOTICE_LIMIT = 10;
 const record = (value: unknown): value is Payload => value !== null && typeof value === "object" && !Array.isArray(value);
-const string = (value: Payload | null | undefined, key: string) => typeof value?.[key] === "string" ? value[key] as string : "";
+const string = (value: Payload | null | undefined, key: string) => typeof value?.[key] === "string" ? value[key] : "";
 const paths = (value: Payload | null | undefined, key: string) => Array.isArray(value?.[key]) ? (value[key] as unknown[]).filter((item): item is string => typeof item === "string") : [];
 const rows = (value: Payload | null | undefined, key: string) => Array.isArray(value?.[key]) ? (value[key] as unknown[]).filter(record) : [];
-const number = (value: Payload | null | undefined, key: string) => typeof value?.[key] === "number" ? value[key] as number : undefined;
+const number = (value: Payload | null | undefined, key: string) => typeof value?.[key] === "number" ? value[key] : undefined;
 
 export function renderGitArcOutput(request: WorkbenchAgentCliRequest, payload: Payload | null) {
   return renderGitArcResponse(request, payload).text;

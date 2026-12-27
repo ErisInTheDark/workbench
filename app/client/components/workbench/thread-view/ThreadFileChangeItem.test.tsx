@@ -82,7 +82,7 @@ function claudeEdit(id: string, diff: string, status: "completed" | "failed" | "
 function stitchedRow(...items: ReturnType<typeof claudeEdit>[]) {
   const [group] = stitchFileOperationRows(items);
   assert.ok(group?.kind === "native" && group.rows.length === 1);
-  return getStitchedNativeRowChange(group.rows[0]!);
+  return getStitchedNativeRowChange(group.rows[0]);
 }
 
 const detailsHtml = (row: ReturnType<typeof getStitchedNativeRowChange>) =>

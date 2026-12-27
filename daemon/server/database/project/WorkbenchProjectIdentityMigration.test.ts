@@ -108,7 +108,7 @@ test("independently owned current keys preserve every owner", async context => {
       VALUES (?, ?, 'git', 'repo', 'repo', 'generation')`).run(thirdKey, thirdIdentityKey);
     database.prepare(`INSERT INTO workbench_project_roots(project_id, root_id, root_index, name, relative_path, root_path)
       VALUES (?, 'root', 0, 'repo', 'repo', 'C:/elsewhere')`).run(thirdKey);
-    discovery.data[0]!.identityKey = ProjectIdentityKeySchema.parse(thirdIdentityKey);
+    discovery.data[0].identityKey = ProjectIdentityKeySchema.parse(thirdIdentityKey);
     discovery.observedKeys = [ProjectIdentityKeySchema.parse(thirdIdentityKey)];
     await new WorkbenchProjectIdentityMigration(database).run(discovery);
     assert.equal(database.prepare("SELECT count(*) FROM workbench_projects").pluck().get(), 3);

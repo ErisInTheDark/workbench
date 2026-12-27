@@ -223,7 +223,7 @@ const HISTORY_ANCHOR = new RegExp(`^([^:@]+)(?::((?:${HISTORY_RECORD_PARTS.join(
 export function readHistoryAnchor(value: string) {
   const match = HISTORY_ANCHOR.exec(value);
   if (!match) throw new HistoryQueryError(`Invalid history reference: ${value.slice(0, 200)}`);
-  return { itemId: match[1]!, part: match[2] ?? null, offset: match[3] === undefined ? null : Number(match[3]) };
+  return { itemId: match[1], part: match[2] ?? null, offset: match[3] === undefined ? null : Number(match[3]) };
 }
 
 export class HistoryQueryError extends Error {

@@ -150,7 +150,7 @@ test("a shown approval carries command context, offers one-shot and remember cho
   const h = harness();
   assert.deepEqual(await h.open("first"), { kind: "shown" });
   assert.deepEqual(h.events, ["questionnaire/requested", "pendingInput"]);
-  const pending = h.controller.list()[0]!;
+  const pending = h.controller.list()[0];
   assert.equal(pending.request.approval?.command?.command, "vp run service:restart --watch");
   assert.equal(pending.itemId, "item-first");
   assert.equal(h.options("first").includes("Allow for session"), false);

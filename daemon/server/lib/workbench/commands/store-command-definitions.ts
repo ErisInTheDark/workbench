@@ -61,7 +61,7 @@ const set = defineWorkbenchAgentCommand({
     const [key, ...rest] = args;
     const values = operands(rest);
     if (key === undefined || values.length !== 1) throw new Error("wb store set requires a key and one value.");
-    return { key, value: values[0]! };
+    return { key, value: values[0] };
   },
   buildRequest({ key, value }, { callerThreadId, cwd }) {
     requireHuman(callerThreadId);

@@ -30,7 +30,7 @@ function expressionEnd(source: string, open: number) {
   let braces = 0;
   let quote = "";
   for (let index = open; index < source.length; index += 1) {
-    const character = source[index]!;
+    const character = source[index];
     if (quote) {
       if (character === "\\") index += 1;
       else if (character === quote) quote = "";
@@ -48,7 +48,7 @@ export function readThreadComponentAttributes(opening: string): ThreadComponentA
   if (!tag) throw new Error("Expected a component opening tag.");
   const attributes: ThreadComponentAttribute[] = [];
   let index = tag[0].length;
-  const skipSpace = () => { while (index < opening.length && /\s/u.test(opening[index]!)) index += 1; };
+  const skipSpace = () => { while (index < opening.length && /\s/u.test(opening[index])) index += 1; };
   for (;;) {
     skipSpace();
     const rest = opening.slice(index);
@@ -137,7 +137,7 @@ function readTag(source: string, start: number): Tag | null {
   let braces = 0;
   let quote = "";
   for (let index = start + match[0].length; index < source.length; index += 1) {
-    const character = source[index]!;
+    const character = source[index];
     if (quote) {
       if (character === "\\") index += 1;
       else if (character === quote) quote = "";
@@ -150,7 +150,7 @@ function readTag(source: string, start: number): Tag | null {
       braces -= 1;
     } else if (character === ">" && !braces) {
       return {
-        name: match[2]!,
+        name: match[2],
         closing: match[1] === "/",
         selfClosing: !match[1] && /\/\s*>$/u.test(source.slice(start, index + 1)),
         end: index + 1,

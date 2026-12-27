@@ -989,7 +989,7 @@ export default class ReloadableNodeHost<TContext, TFeatures extends object, TNot
     const requested = new Set(scopes);
     const selected = new Set<string>();
     for (const definition of definitions.values()) if (requested.delete(definition.scope)) selected.add(definition.id);
-    const unknown = requested.values().next().value as string | undefined;
+    const unknown = requested.values().next().value;
     if (unknown) throw new Error(`Unknown reloadable feature scope: ${unknown}.`);
     let changed = true;
     while (changed) {

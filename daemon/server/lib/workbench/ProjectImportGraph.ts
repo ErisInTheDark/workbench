@@ -63,9 +63,9 @@ export default class ProjectImportGraph {
       if (inside.has(file)) continue;
       const chain = this.chain(entry, file)!;
       const first = chain.findIndex(step => !inside.has(step));
-      const crossing = crossings.get(chain[first]!) ?? { chain: chain.slice(0, first + 1), pulled: 0 };
+      const crossing = crossings.get(chain[first]) ?? { chain: chain.slice(0, first + 1), pulled: 0 };
       crossing.pulled += 1;
-      crossings.set(chain[first]!, crossing);
+      crossings.set(chain[first], crossing);
     }
     return [...crossings.values()];
   }

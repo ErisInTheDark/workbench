@@ -212,7 +212,7 @@ for (const order of ["child-first", "parent-first", "during-read", "cancel", "re
       messages.dispose();
       await controller.dispose();
     });
-    if (order === "child-first" || order === "provider-only") startChild();
+    if (order === "child-first" || order === "provider-only") void startChild();
     const parentAbort = new AbortController();
     const parentWait = controller.handleRequest({
       id: 1, method: "workbench/subagent/wait",
@@ -229,20 +229,20 @@ for (const order of ["child-first", "parent-first", "during-read", "cancel", "re
     }
     if (order === "during-read") {
       await reading.promise;
-      startChild();
+      void startChild();
       releaseRead.resolve();
     } else if (order === "parent-first") {
       await subscribed.promise;
       for (const [caller, sender] of [[childId, "sibling"], ["unselected-child", callerThreadId]]) {
         const unrelated = messages.wait({
-          waitId: "unrelated", callerThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(caller!),
-          senderThreadIds: [fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(sender!)],
+          waitId: "unrelated", callerThreadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(caller),
+          senderThreadIds: [fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(sender)],
         }, childAbort.signal);
         messages.receive(caller!, { senderThreadId: sender!, senderName: "other", message: "reply" });
         await unrelated;
         assert.equal(messageSubscriptions, 1, "unrelated dependencies must leave the parent's wait subscribed");
       }
-      startChild();
+      void startChild();
     }
     // A terminal event makes a missing dependency wake fail promptly rather than hang the suite.
     if (order !== "parent-first") await Promise.race([subscribed.promise, parentWait]);

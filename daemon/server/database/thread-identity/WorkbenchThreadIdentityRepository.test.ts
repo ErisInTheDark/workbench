@@ -328,7 +328,7 @@ test("thread catalog admission rolls back earlier metadata and allocations on a 
     assert.deepEqual(database.prepare("SELECT title FROM workbench_threads WHERE id = ?").get(existing.threadId),
       { title: "Existing thread" });
     const committed = identity.observeMany(catalog.slice(0, 2));
-    assert.equal(committed[0]!.threadId, existing.threadId);
+    assert.equal(committed[0].threadId, existing.threadId);
     assert.deepEqual(identity.observeMany(catalog.slice(0, 2)), committed);
     assert.deepEqual(database.prepare("SELECT id FROM thread_turns").all(), []);
   } finally {
@@ -354,7 +354,7 @@ test("turn catalog identity admission rolls back every new identity on ownership
     assert.deepEqual(identity.resolve({ threadId: thread.threadId }), thread);
     const admitted = identity.observeTurns([turn("first"), turn("second")]);
     assert.deepEqual(identity.observeTurns([turn("first"), turn("second")]), admitted);
-    assert.notEqual(admitted[0]!.turnId, admitted[1]!.turnId);
+    assert.notEqual(admitted[0].turnId, admitted[1].turnId);
     assert.deepEqual(admitted.map(({ turnIndex }) => turnIndex), [0, 1]);
     assert.deepEqual(database.prepare("SELECT turn_id FROM thread_turn_materializations").all(), []);
   } finally {

@@ -156,7 +156,7 @@ export const HISTORY_GLOBAL_REMAP_READY_FIXTURE = {
   commits: [
     {
       ...LINEAR_COMMITS[0],
-      files: { ...LINEAR_COMMITS[0]!.files, "checkpoint.txt": "checkpoint base\n" },
+      files: { ...LINEAR_COMMITS[0].files, "checkpoint.txt": "checkpoint base\n" },
     },
     ...LINEAR_COMMITS.slice(1),
   ],

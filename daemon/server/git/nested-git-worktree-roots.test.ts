@@ -74,7 +74,7 @@ test("only catalogued worktrees registered inside a project root join its arc", 
   assert.deepEqual(nested.map(({ id, nestedWorktree, root }) => ({ id, nestedWorktree, root })), [
     { id: "lab", nestedWorktree: { projectId: "lab", rootId: "lab-root" }, root: lab },
   ]);
-  assert.equal(resolved.project.roots[0]!.id, "main");
+  assert.equal(resolved.project.roots[0].id, "main");
   assert.equal(resolved.root.id, "main");
   assert.ok(!resolved.project.roots.some(({ root }) => root === uncatalogued));
 });

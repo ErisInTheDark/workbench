@@ -85,7 +85,7 @@ test("every project file links exactly where a click opens it inside Workbench; 
   assert.deepEqual(links.map(link => link?.href), navigated);
   assert.deepEqual(links.map(link => link && hrefOf(link.route)), navigated);
   assert.equal(actions.link({ absolutePath: "C:/outside/a.md", path: "a.md" }), null);
-  assert.equal(actions.link(files[0]!, { daemonId: "not-a-daemon-id", projectId: "project" }), null);
+  assert.equal(actions.link(files[0], { daemonId: "not-a-daemon-id", projectId: "project" }), null);
 });
 
 test("file actions use the rendering panel owner across navigation and external opens", async () => {

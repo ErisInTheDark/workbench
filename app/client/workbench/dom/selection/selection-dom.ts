@@ -30,7 +30,9 @@ export function getCaretRangeFromPoint(clientX: number, clientY: number) {
     return range;
   }
 
+  // dxlint-ignore es-no-deprecated -- webkit fallback
   if (typeof document.caretRangeFromPoint === "function") {
+    // dxlint-ignore es-no-deprecated -- webkit fallback
     return document.caretRangeFromPoint(clientX, clientY);
   }
 

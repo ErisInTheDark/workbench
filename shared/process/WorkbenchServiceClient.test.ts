@@ -10,7 +10,7 @@ import type { WorkbenchServiceSnapshot } from "../http/workbench-service.ts";
 class Socket extends EventTarget {
   readyState = 1;
   sent: { id: string; method: string; requestId?: string }[] = [];
-  send(data: string) { this.sent.push(JSON.parse(data)); }
+  send(data: string) { this.sent.push(JSON.parse(data) as { id: string; method: string; requestId?: string }); }
   close() { this.readyState = 3; this.dispatchEvent(new Event("close")); }
   message(value: object) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) })); }
 }
@@ -72,19 +72,19 @@ test("a lost host connection reconnects by itself with backoff, and closing stop
   sockets[0]!.close();
   assert.equal(client.getSnapshot().phase, "failed");
   assert.equal(retries.length, 1, "losing the connection schedules one retry without any endpoint change");
-  retries[0]!.run();
+  retries[0].run();
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(client.getSnapshot().phase, "ready");
   assert.equal(sockets.length, 2);
   sockets[1]!.close();
-  assert.equal(retries[1]!.delayMs, retries[0]!.delayMs, "a successful reconnect resets the backoff");
+  assert.equal(retries[1].delayMs, retries[0].delayMs, "a successful reconnect resets the backoff");
   unreachable = true;
-  retries[1]!.run();
+  retries[1].run();
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(client.getSnapshot().phase, "failed");
-  assert.equal(retries[2]!.delayMs, retries[1]!.delayMs * 2, "a retry that fails again backs off");
+  assert.equal(retries[2].delayMs, retries[1].delayMs * 2, "a retry that fails again backs off");
   await client.close();
-  assert.ok(retries[2]!.cancelled, "closing cancels the pending retry");
+  assert.ok(retries[2].cancelled, "closing cancels the pending retry");
 });
 
 test("connection loss rejects pending mutations rather than replaying them", async context => {

@@ -21,7 +21,7 @@ interface HeldRequest { action: string; contents?: boolean; diskDigests?: Record
  */
 function daemon(root: string, held: Array<{ threadId: string; paths: string[] }>, baseline: Record<string, string | null>, options: { digests?: boolean } = {}) {
   const requests: HeldRequest[] = [];
-  const bytes = (relative: string) => baseline[relative] === null ? null : Buffer.from(baseline[relative]!);
+  const bytes = (relative: string) => baseline[relative] === null ? null : Buffer.from(baseline[relative]);
   const repository = { baseline: "a".repeat(40), head: null, held, repoRoot: root };
   const fetch = async (_url: unknown, init?: RequestInit) => {
     const request = JSON.parse(String(init?.body)) as HeldRequest;
@@ -121,11 +121,11 @@ test("outside agent threads a chosen view loads: the base view names no thread, 
   assert.equal(base.source, "arc");
   assert.equal(await base.readFile("edited.txt", "utf8"), "committed\n");
   const childEnv = await base.nodeEnvironment({ env: terminal });
-  const manifest = readArcTreeManifest(childEnv[ARC_TREE_MANIFEST_ENV]!);
+  const manifest = readArcTreeManifest(childEnv[ARC_TREE_MANIFEST_ENV]);
   assert.equal(manifest.watch?.daemon.identity, null, "Node children keep fetching the base view");
   assert.equal(manifest.verified.get(arcTreePathKey(path.join(root, "held.txt")))?.daemon.identity, null);
 
-  await using agent = await WorkbenchArcTree.load({ cwd: root, env: terminal, view: { threadId: views[0]!.threadId } });
+  await using agent = await WorkbenchArcTree.load({ cwd: root, env: terminal, view: { threadId: views[0].threadId } });
   assert.equal(agent.source, "arc");
   await using proposed = await WorkbenchArcTree.load({ cwd: root, env: terminal, view: { threadId: "agent" }, include: "proposed" });
   assert.equal(proposed.source, "arc");

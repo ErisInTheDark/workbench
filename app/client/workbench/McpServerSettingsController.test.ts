@@ -59,12 +59,12 @@ test("saved cards appear before checks finish; fast replies and failures publish
     assert.deepEqual(controller.getSnapshot().settings?.servers.map(server => server.catalog.status), ["pending", "pending"]);
 
     const fast = nextPublish(controller);
-    requests[0]!.reply.resolve({ servers: [{ ...server("fast"), catalog: { status: "ready", tools: [] } }] });
+    requests[0].reply.resolve({ servers: [{ ...server("fast"), catalog: { status: "ready", tools: [] } }] });
     await fast;
     assert.deepEqual(controller.getSnapshot().settings?.servers.map(server => server.catalog.status), ["ready", "pending"]);
 
     const slow = nextPublish(controller);
-    requests[1]!.reply.reject(new Error("Offline"));
+    requests[1].reply.reject(new Error("Offline"));
     await slow;
     assert.deepEqual(controller.getSnapshot().settings?.servers.map(server => server.catalog.status), ["ready", "error"]);
     assert.equal(controller.getSnapshot().error, "");
@@ -79,7 +79,7 @@ test("a card installing its npm package is checked until the install settles", a
   await controller.refresh();
   assert.deepEqual(requests.map(request => request.id), ["fast"]);
   const installed = nextPublish(controller);
-  requests[0]!.reply.resolve({ servers: [{ ...server("fast"), catalog: { status: "ready", tools: [] } }] });
+  requests[0].reply.resolve({ servers: [{ ...server("fast"), catalog: { status: "ready", tools: [] } }] });
   await installed;
   assert.deepEqual(controller.getSnapshot().settings?.servers.map(entry => entry.catalog.status), ["ready", "ready"]);
 });
@@ -94,16 +94,16 @@ test("a newer refresh or removal fences older checks, and disposal suppresses la
   assert.equal(requests.length, 4);
 
   const current = nextPublish(controller);
-  requests[2]!.reply.resolve({ servers: [{ ...server("fast"), catalog: { status: "signInRequired" } }] });
+  requests[2].reply.resolve({ servers: [{ ...server("fast"), catalog: { status: "signInRequired" } }] });
   await current;
-  requests[0]!.reply.resolve({ servers: [{ ...server("fast"), catalog: { status: "ready", tools: [] } }] });
-  await requests[0]!.reply.promise;
+  requests[0].reply.resolve({ servers: [{ ...server("fast"), catalog: { status: "ready", tools: [] } }] });
+  await requests[0].reply.promise;
   assert.equal(controller.getSnapshot().settings?.servers[0]?.catalog.status, "signInRequired");
 
   fixture.inventory({ servers: [server("fast")] });
   await controller.update({ action: "remove", id: "slow" });
-  requests[3]!.reply.resolve({ servers: [{ ...server("slow"), catalog: { status: "ready", tools: [] } }] });
-  await requests[3]!.reply.promise;
+  requests[3].reply.resolve({ servers: [{ ...server("slow"), catalog: { status: "ready", tools: [] } }] });
+  await requests[3].reply.promise;
   assert.deepEqual(controller.getSnapshot().settings?.servers.map(server => server.id), ["fast"]);
 
   const beforeDispose = controller.getSnapshot();
@@ -145,7 +145,7 @@ test("failed saves and inventory refreshes do not strand previously pending card
   assert.equal(await controller.refresh(), false);
   assert.equal(requests.length, 6);
   const checked = nextPublish(controller);
-  requests[4]!.reply.resolve({ servers: [{ ...server("fast"), catalog: { status: "ready", tools: [] } }] });
+  requests[4].reply.resolve({ servers: [{ ...server("fast"), catalog: { status: "ready", tools: [] } }] });
   await checked;
   assert.equal(controller.getSnapshot().settings?.servers[0]?.catalog.status, "ready");
   assert.equal(controller.getSnapshot().error, "Save refused");

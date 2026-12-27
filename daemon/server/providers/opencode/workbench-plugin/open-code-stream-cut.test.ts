@@ -50,13 +50,13 @@ test("openai chat reasoning is open until content, tools, or a finish arrive", (
   assert.equal(tracker.reasoningOpen, false, "nothing is reasoning yet");
   tracker.observe({ choices: [{ index: 0, delta: { reasoning_content: "hmm" } }] });
   assert.equal(tracker.reasoningOpen, true);
-  assert.equal((terminatorFrames(tracker.terminator())[0]!.choices as Array<{ finish_reason: string }>)[0]!.finish_reason, "stop");
+  assert.equal((terminatorFrames(tracker.terminator())[0]!.choices as Array<{ finish_reason: string }>)[0].finish_reason, "stop");
   tracker.observe({ choices: [{ index: 0, delta: { content: "Answer" } }] });
   assert.equal(tracker.reasoningOpen, false);
   tracker.observe({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "c", function: { name: "x", arguments: "{}" } }] } }] });
   tracker.observe({ choices: [{ index: 0, delta: { reasoning_content: "more" } }] });
   assert.equal(tracker.reasoningOpen, true);
-  assert.equal((terminatorFrames(tracker.terminator())[0]!.choices as Array<{ finish_reason: string }>)[0]!.finish_reason, "tool_calls");
+  assert.equal((terminatorFrames(tracker.terminator())[0]!.choices as Array<{ finish_reason: string }>)[0].finish_reason, "tool_calls");
   tracker.observe({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
   assert.equal(tracker.reasoningOpen, false);
 });
@@ -73,7 +73,7 @@ test("gemini thought parts are open until a visible part or finish arrives", () 
   const tracker = track({ candidates: [{ content: { role: "model", parts: [{ text: "plan", thought: true }] } }] });
   assert.equal(tracker.wire, "gemini");
   assert.equal(tracker.reasoningOpen, true);
-  assert.equal((terminatorFrames(tracker.terminator())[0]!.candidates as Array<{ finishReason: string }>)[0]!.finishReason, "STOP");
+  assert.equal((terminatorFrames(tracker.terminator())[0]!.candidates as Array<{ finishReason: string }>)[0].finishReason, "STOP");
   tracker.observe({ candidates: [{ content: { role: "model", parts: [{ text: "Answer" }] } }] });
   assert.equal(tracker.reasoningOpen, false);
   tracker.observe({ candidates: [{ content: { role: "model", parts: [{ text: "again", thought: true }] }, finishReason: "STOP" }] });

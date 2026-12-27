@@ -142,7 +142,7 @@ async function searchRipgrepFiles(query: RipgrepQuery, files: readonly RipgrepCa
       if (content.kind === "oversized") oversized += 1;
       if (content.kind === "unreadable") unreadable += 1;
       if (content.kind !== "text") continue;
-      const entries = formatRipgrepFile(query, batch[index]!.displayPath, matcher.scan(content.text), matcher.firstIndex);
+      const entries = formatRipgrepFile(query, batch[index].displayPath, matcher.scan(content.text), matcher.firstIndex);
       if (entries.length) append(entries);
     }
   }

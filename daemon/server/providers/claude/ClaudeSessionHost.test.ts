@@ -38,7 +38,7 @@ function launchedHost(messages: readonly SDKMessage[] = []) {
       };
     }) as never,
   });
-  const run = (event: string, input: object = {}) => hooks[event]![0]!.hooks[0]!(
+  const run = (event: string, input: object = {}) => hooks[event][0].hooks[0](
     { hook_event_name: event, ...input }, "tool", { signal: new AbortController().signal });
   return { host, finished, run };
 }
@@ -113,7 +113,7 @@ test("harness disposal closes live processes and fails hooks still waiting for a
   });
   await host.launch({ scope: "scope", captureStderr: false, options: () => ({}) });
   assert.equal(host.hasPendingWork(), true);
-  const waiting = hooks.Stop![0]!.hooks[0]!({ hook_event_name: "Stop" } satisfies Partial<HookInput>, undefined, { signal: new AbortController().signal });
+  const waiting = hooks.Stop[0].hooks[0]({ hook_event_name: "Stop" } satisfies Partial<HookInput>, undefined, { signal: new AbortController().signal });
   await host.dispose();
   assert.equal(closed, true);
   assert.equal(host.get("scope"), undefined);

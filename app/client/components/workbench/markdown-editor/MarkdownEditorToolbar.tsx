@@ -128,7 +128,7 @@ function CommandMenu({ client, disabled, items, label, state }: {
         })}
         onSelect={command => client?.runCommand(command as EditorCommand)}
       >
-        {(active ?? items[0]!).icon}
+        {(active ?? items[0]).icon}
         <ChevronDownIcon size={12} />
       </PressDragMenu>
     </span>

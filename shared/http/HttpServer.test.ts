@@ -41,7 +41,7 @@ test("force close reaches connections on a listener already draining gracefully"
     handleRequest: (request) => { socket = request.socket; enter(); },
   });
   const address = await server.start();
-  const request = fetch(address.url).then(() => null, error => error);
+  const request = fetch(address.url).then(() => null, (error: unknown) => error);
   await entered;
   const graceful = server.close();
   const forced = server.close({ force: true });

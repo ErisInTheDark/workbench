@@ -50,18 +50,18 @@ test("daemon names round-trip selection and thread ownership without exposing sc
   assert.equal(navigation.readRoute(threadHref).logical?.threadOwnerProjectId, project.id);
   assert.equal(threadHref, "/@/*/thread/desktop/new");
 
-  const target = project.locations[0]!.target;
+  const target = project.locations[0].target;
   assert.deepEqual(navigation.folderForRoute(route), target);
   assert.equal(navigation.folderAddressFor(target, route), null);
 });
 
 test("daemon addresses follow names without requiring an attached catalogue", () => {
   const project = daemonProjectFixture();
-  project.locations[0]!.project = null;
+  project.locations[0].project = null;
   const navigation = new WorkbenchProjectNavigation([], [], [project]);
   const route = createLogicalProjectRoute(project.id);
   assert.equal(navigation.href(route), "/desktop/@/");
-  assert.deepEqual(navigation.folderForRoute(route), project.locations[0]!.target);
+  assert.deepEqual(navigation.folderForRoute(route), project.locations[0].target);
   navigation.update([], [], [{ ...project, label: "workstation", storedLabel: "workstation" }]);
   assert.equal(navigation.href(route), "/workstation/@/");
   assert.equal(navigation.readRoute("/workstation/@/").logical?.projectId, project.id);
@@ -79,7 +79,7 @@ test("colliding daemon names use project identity rather than paths or another p
     const href = navigation.href(createLogicalProjectRoute(project.id))!;
     assert.equal(href, `/${project.id}/@/`);
     assert.equal(navigation.readRoute(href).logical?.projectId, project.id);
-    assert.deepEqual(navigation.folderForRoute(navigation.readRoute(href)), project.locations[0]!.target);
+    assert.deepEqual(navigation.folderForRoute(navigation.readRoute(href)), project.locations[0].target);
   }
 });
 
@@ -131,7 +131,7 @@ test("multi-project addresses keep selection independent of a draft owner", () =
   const draft = withProjectSelection(createLogicalThreadRoute(null, first, null, { kind: "new" }), [first, second]);
   const href = navigation.href(draft);
   assert.equal(href, "/one/+/two/@/*/thread/one/new");
-  const restored = navigation.readRoute(href!);
+  const restored = navigation.readRoute(href);
   assert.deepEqual(restored.selectedProjectIds, [first, second]);
   assert.equal(restored.logical?.threadOwnerProjectId, first);
 });
@@ -356,7 +356,7 @@ test("a local name collision cannot steal a former remote short link", () => {
   assert.equal(navigation.readRoute("/repo").view, "invalid");
   const localHref = navigation.href(createLogicalProjectRoute(localId));
   assert.equal(localHref, `/${localId}/@/`);
-  assert.equal(navigation.readRoute(localHref!).logical?.projectId, localId);
+  assert.equal(navigation.readRoute(localHref).logical?.projectId, localId);
   assert.equal(navigation.href(createLogicalProjectRoute(remoteId)), "/team/repo/@/");
 });
 
@@ -706,7 +706,7 @@ for (const identity of identities) {
       assert.equal(internal.projectId === address || internal.threadOwnerProjectId === address, false);
       const href = navigation.href(internal);
       assert.equal(href, createWorkbenchHref(publicRoute));
-      assert.deepEqual(navigation.resolveRoute(parseWorkbenchRouteFromLocation(href!)), internal);
+      assert.deepEqual(navigation.resolveRoute(parseWorkbenchRouteFromLocation(href)), internal);
     }
     assert.equal(navigation.href(createProjectRoute(identity)), "/web/repo/@/");
     assert.equal(navigation.href(navigation.readRoute("/launch", identity)), "/web/repo/@/");

@@ -18,7 +18,7 @@ export default class OpenCodePatchPreview {
   private writeLength = 0;
   private writeEndsWithNewline = false;
 
-  constructor(private readonly tool: string, writeIsNew = false) {
+  constructor(tool: string, writeIsNew = false) {
     this.writeNew = writeIsNew;
     this.parser = new JSONParser({
       paths: tool === "patch" ? ["$.patchText"] : tool === "write" ? ["$.path", "$.content"] : ["$.path"],
@@ -92,7 +92,7 @@ export default class OpenCodePatchPreview {
     const header = /^\*\*\* (Add|Update|Delete) File: (.+)$/u.exec(line);
     if (header) {
       this.current = {
-        path: header[2]!,
+        path: header[2],
         kind: header[1] === "Add" ? { type: "add" }
           : header[1] === "Delete" ? { type: "delete" } : { type: "update", move_path: null },
         ...(header[1] !== "Delete" ? { additions: 0, deletions: 0 } : {}),

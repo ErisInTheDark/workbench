@@ -300,8 +300,8 @@ test("app startup preserves its pre-upgrade database even when closed during ope
     await started;
     await closed;
     const directory = path.join(path.dirname(databasePath), "backups", path.basename(databasePath));
-    const files = await fs.readdir(directory).catch(error => {
-      if (error.code === "ENOENT") return [];
+    const files = await fs.readdir(directory).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     });
     assert.equal(files.length, 1, "startup must preserve one pre-upgrade backup");

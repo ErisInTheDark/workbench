@@ -17,8 +17,8 @@ const ClaudeReadTextSchema = z.object({
     numLines: z.number(),
     startLine: z.number(),
     totalLines: z.number(),
-  }).passthrough(),
-}).passthrough();
+  }).loose(),
+}).loose();
 export type ClaudeReadText = z.infer<typeof ClaudeReadTextSchema>;
 
 async function measure(text: string) {

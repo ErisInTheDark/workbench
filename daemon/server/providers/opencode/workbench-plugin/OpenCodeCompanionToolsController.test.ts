@@ -24,7 +24,7 @@ async function setup(connectTools: () => Promise<CompanionToolClient>) {
   await owner.load();
   const tools: Info[] = [];
   owner.register({ add: tool => { tools.push(tool); } } as ToolEditor);
-  return { owner, tool: tools[0]! };
+  return { owner, tool: tools[0] };
 }
 
 test("decoded identical inputs retain separate child identities and exact native parents", async () => {

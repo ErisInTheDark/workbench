@@ -41,7 +41,7 @@ test("linux runs the daemon in a scope bound to the host unit and empties it aft
     spawn: ((command: string, args: string[]) => { launches.push([command, ...args]); return fakeProcess(41); }) as never,
   });
   const daemon = container.spawn("node", ["server/index.ts"], {});
-  const [launcher, ...launchArgs] = launches[0]!;
+  const [launcher, ...launchArgs] = launches[0];
   assert.equal(launcher, "systemd-run");
   assert.ok(launchArgs.includes("--scope"));
   assert.ok(launchArgs.includes("--property=BindsTo=workbench-host.service"), "host loss must end the daemon scope");

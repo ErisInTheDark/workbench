@@ -18,10 +18,10 @@ const METHODS = [
 
 const DeviceCodeResponseSchema = z.object({
   type: z.literal("chatgptDeviceCode"), loginId: z.string(), verificationUrl: z.string(), userCode: z.string(),
-}).passthrough();
+}).loose();
 const LoginCompletedSchema = z.object({
   loginId: z.string().nullable(), success: z.boolean(), error: z.string().nullable().optional(),
-}).passthrough();
+}).loose();
 
 export interface CodexSignInOperations {
   request(method: string, params: object, options?: { background?: boolean }): Promise<unknown>;

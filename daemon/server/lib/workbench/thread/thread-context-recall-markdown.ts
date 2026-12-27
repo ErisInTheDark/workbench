@@ -163,7 +163,7 @@ export function renderThreadRecallHistory({ kinds, page, threadId, turn, walk, w
     if (dropOldest) { chunks = chunks.slice(1); older = true; } else { chunks = chunks.slice(0, -1); newer = true; }
   }
   if (chunks.length === 1 && !fits(chunks)) {
-    const only = chunks[0]!;
+    const only = chunks[0];
     chunks = keepNewest
       ? [{ ...only, start: cut(only.record.text, only.end, only.start, start => fits([{ ...only, start }])) }]
       : [{ ...only, end: cut(only.record.text, only.start, only.end, end => fits([{ ...only, end }])) }];

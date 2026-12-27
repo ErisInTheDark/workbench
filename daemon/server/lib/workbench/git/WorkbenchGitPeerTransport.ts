@@ -216,7 +216,7 @@ export default class WorkbenchGitPeerTransport {
     const fields = output.split("\0");
     const commits: GitPeerCommits["commits"] = [];
     for (let index = 0; index + 1 < fields.length; index += 2) {
-      commits.push({ commit: fields[index]!, subject: fields[index + 1]! });
+      commits.push({ commit: fields[index], subject: fields[index + 1] });
     }
     return { branch: request.branch, head, tip, total, commits };
   }

@@ -238,7 +238,7 @@ test("a fully placed sequence merges exactly as projecting its snapshot does", (
     const result = [...values];
     for (let index = result.length - 1; index > 0; index -= 1) {
       const swap = Math.floor(random() * (index + 1));
-      [result[index], result[swap]] = [result[swap]!, result[index]!];
+      [result[index], result[swap]] = [result[swap], result[index]];
     }
     return result;
   };

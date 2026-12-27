@@ -55,7 +55,7 @@ export function statsDelta(current: number, previous: number) {
 
 export function providerLabel(provider: WorkbenchHarness) {
   if (provider === "opencode") return "OpenCode";
-  return `${provider[0]!.toUpperCase()}${provider.slice(1)}`;
+  return `${provider[0].toUpperCase()}${provider.slice(1)}`;
 }
 
 /** Namespaced ids (`opencode-go/mimo`) show the model; the namespace is its billing source. */

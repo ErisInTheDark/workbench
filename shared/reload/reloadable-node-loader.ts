@@ -17,9 +17,9 @@ export interface ReloadModuleSharing {
 }
 
 export function createReloadableNodeModuleLoader<TContext, TObjects extends object, TNotification>(
-  loader: NodeRequire,
+  loader: NodeJS.Require,
   rootSpecifier: string,
-  sourceOptions?: { repoRoot: string; processModule?: NodeModule; resolveEntryImports?: ReloadEntryImportResolver },
+  sourceOptions?: { repoRoot: string; processModule?: NodeJS.Module; resolveEntryImports?: ReloadEntryImportResolver },
   sharing?: ReloadModuleSharing,
 ): ReloadableNodeModuleLoader<TContext, TObjects, TNotification> {
   rootLongLivedModules(sharing && (filename => sharing.shareable(filename)));
@@ -32,7 +32,7 @@ export function createReloadableNodeModuleLoader<TContext, TObjects extends obje
     if (!rootModule) throw new Error("Loaded graph module is unavailable for source discovery.");
     return discoverReloadGraphSources(graph, rootModule, {
       ...sourceOptions,
-      modules: Object.values(loader.cache).filter((loaded): loaded is NodeModule => !!loaded),
+      modules: Object.values(loader.cache).filter((loaded): loaded is NodeJS.Module => !!loaded),
     });
   };
   const load = (kept: ReadonlySet<string>) => {
@@ -56,7 +56,7 @@ export function createReloadableNodeModuleLoader<TContext, TObjects extends obje
           evaluated.has(moduleId) && evaluated.get(moduleId) === readSourceSignatureSync(moduleId).signature
         ))
         : new Set<string>();
-      const retired = new Set<NodeModule>();
+      const retired = new Set<NodeJS.Module>();
       for (const moduleId of subtree) {
         if (kept.has(moduleId)) continue;
         retired.add(loader.cache[moduleId]!);

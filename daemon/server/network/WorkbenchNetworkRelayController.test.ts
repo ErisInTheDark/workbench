@@ -43,7 +43,7 @@ test("an execute goes only to apps that reach its target, and answers from the f
   const answer = relay.request(execute, new AbortController().signal);
   await Promise.resolve();
   assert.deepEqual(sent.map(item => item.client), [reaching]);
-  relay.acceptResult(reaching, { requestId: sent[0]!.requestId, outcome: { kind: "answered", result: { kind: "ok", text: "done", data: null } } });
+  relay.acceptResult(reaching, { requestId: sent[0].requestId, outcome: { kind: "answered", result: { kind: "ok", text: "done", data: null } } });
   assert.deepEqual(await answer, { kind: "ok", text: "done", data: null });
 });
 
@@ -71,10 +71,10 @@ test("an app that refuses before dispatching hands the request to the next app",
   relay.acceptPresence(second, presence([target]));
   const answer = relay.request(execute, new AbortController().signal);
   await Promise.resolve();
-  relay.acceptResult(first, { requestId: sent[0]!.requestId, outcome: { kind: "unreachable", failure: "no" } });
+  relay.acceptResult(first, { requestId: sent[0].requestId, outcome: { kind: "unreachable", failure: "no" } });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(sent[1]?.client, second);
-  relay.acceptResult(second, { requestId: sent[1]!.requestId, outcome: { kind: "answered", result: { kind: "ok", text: null, data: null } } });
+  relay.acceptResult(second, { requestId: sent[1].requestId, outcome: { kind: "answered", result: { kind: "ok", text: null, data: null } } });
   assert.equal((await answer).kind, "ok");
 });
 
@@ -85,7 +85,7 @@ test("a request an app accepted is never sent again, even when that app disconne
   relay.acceptPresence({}, presence([target]));
   const answer = relay.request(execute, new AbortController().signal);
   await Promise.resolve();
-  relay.acceptResult(first, { requestId: sent[0]!.requestId, outcome: { kind: "accepted" } });
+  relay.acceptResult(first, { requestId: sent[0].requestId, outcome: { kind: "accepted" } });
   kernel.disconnect(first);
   await assert.rejects(answer, RelayOutcomeUnknownError);
   assert.equal(sent.length, 1);
@@ -118,10 +118,10 @@ test("a lookup one app cannot complete continues with the next app, keeping what
   const found = { kind: "thread" as const, daemonId: target, hostname: "x", threadId: "remote", title: "Remote", projectName: "p", daemonProject: false };
   const answer = relay.request({ kind: "resolve", targets: [{ kind: "thread", threadId: "remote" }] }, new AbortController().signal);
   await Promise.resolve();
-  relay.acceptResult(own, { requestId: sent[0]!.requestId, outcome: { kind: "answered", result: { targets: [{ kind: "failed", failure: "not here" }] } } });
+  relay.acceptResult(own, { requestId: sent[0].requestId, outcome: { kind: "answered", result: { targets: [{ kind: "failed", failure: "not here" }] } } });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(sent[1]?.client, wider);
-  relay.acceptResult(wider, { requestId: sent[1]!.requestId, outcome: { kind: "answered", result: { targets: [{ kind: "resolved", target: found }] } } });
+  relay.acceptResult(wider, { requestId: sent[1].requestId, outcome: { kind: "answered", result: { targets: [{ kind: "resolved", target: found }] } } });
   assert.deepEqual(await answer, { targets: [{ kind: "resolved", target: found }] });
 });
 
@@ -132,7 +132,7 @@ test("results from another connection cannot answer a request", async () => {
   const caller = new AbortController();
   const answer = relay.request(execute, caller.signal);
   await Promise.resolve();
-  relay.acceptResult({}, { requestId: sent[0]!.requestId, outcome: { kind: "answered", result: { kind: "ok", text: "forged", data: null } } });
+  relay.acceptResult({}, { requestId: sent[0].requestId, outcome: { kind: "answered", result: { kind: "ok", text: "forged", data: null } } });
   caller.abort(new Error("caller gave up"));
   await assert.rejects(answer, /caller gave up/u);
 });

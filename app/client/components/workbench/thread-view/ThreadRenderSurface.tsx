@@ -67,8 +67,8 @@ export default function ThreadRenderSurface({
   /** The scroll owner's element and gestures, as a thread view hands them to the shell header's auto-hide. */
   viewport?: {
     ref?: Ref<HTMLDivElement>;
-    onScrollIntent?(direction: "up" | "down", travelPx: number): void;
-    onTouchActivityChange?(active: boolean): void;
+    onScrollIntent?: (direction: "up" | "down", travelPx: number) => void;
+    onTouchActivityChange?: (active: boolean) => void;
   };
   className?: string;
   /** Laid out under the transcript as a thread view lays out its sticky composer. */

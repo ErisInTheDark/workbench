@@ -47,9 +47,9 @@ test("partial write evidence and current-line uncertainty excerpts belong to the
     { path: "uncertain.txt", kind: { type: "update", move_path: null }, diff: "@@ -1 +1 @@\n-before\n+after\n" },
   ]);
   const result = await controller.analyse({ cwd: root, roots: [root], item: input, threadId: "thread-origin", turnId: "turn-origin" });
-  assert.equal(result.item.changes[0]!.workbenchAnalysis?.outcome, "partial");
-  assert.equal(result.item.changes[1]!.workbenchAnalysis?.outcome, "uncertain");
-  assert.deepEqual(result.item.changes[0]!.workbenchAnalysis?.hunks.map(({ outcome }) => outcome), ["present", "unapplied"]);
+  assert.equal(result.item.changes[0].workbenchAnalysis?.outcome, "partial");
+  assert.equal(result.item.changes[1].workbenchAnalysis?.outcome, "uncertain");
+  assert.deepEqual(result.item.changes[0].workbenchAnalysis?.hunks.map(({ outcome }) => outcome), ["present", "unapplied"]);
   for (const identity of ["thread-origin", "turn-origin", input.id]) assert.ok(result.recoveryText.includes(identity));
   assert.ok(result.recoveryText.includes("1 | unrelated current content"));
   assert.equal(await fs.readFile(path.join(root, "mixed.txt"), "utf8"), mixed);
@@ -102,13 +102,13 @@ test("aggregate and path limits leave unobserved targets uncertain rather than c
     changes.push({ path: name, kind: { type: "delete" }, diff: "previous content" });
   }
   const aggregate = await controller.analyse({ cwd: root, roots: [root], item: patch(changes), threadId: "thread", turnId: "turn" });
-  assert.equal(aggregate.item.changes[0]!.workbenchAnalysis?.outcome, "unapplied");
+  assert.equal(aggregate.item.changes[0].workbenchAnalysis?.outcome, "unapplied");
   assert.equal(aggregate.item.changes.at(-1)!.workbenchAnalysis?.outcome, "uncertain");
   const many = await controller.analyse({
     cwd: root, roots: [root], threadId: "thread", turnId: "turn",
     item: patch(Array.from({ length: 129 }, (_, index) => ({ path: `missing-${index}`, kind: { type: "delete" }, diff: "old" }))),
   });
-  assert.equal(many.item.changes[0]!.workbenchAnalysis?.outcome, "present");
+  assert.equal(many.item.changes[0].workbenchAnalysis?.outcome, "present");
   assert.equal(many.item.changes.at(-1)!.workbenchAnalysis?.outcome, "uncertain");
 }));
 

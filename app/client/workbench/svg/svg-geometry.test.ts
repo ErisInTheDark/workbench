@@ -11,7 +11,7 @@ import { parseSvgSource } from "./svg-source";
 function element(markup: string) {
   const document = parseSvgSource(`<svg>${markup}</svg>`);
   assert.ok(document.ok);
-  return document.elements[1]!;
+  return document.elements[1];
 }
 
 function anchors(d: string) {
@@ -31,16 +31,16 @@ test("moving a relative anchor keeps every later point at its absolute position"
   const shape = getSvgShape(path)!;
   const [edit] = shape.move("1:0", { x: 7, y: 3 });
   assert.equal(edit?.name, "d");
-  assert.deepEqual(anchors(edit!.value), [{ x: 2, y: 2 }, { x: 7, y: 3 }, { x: 6, y: 6 }, { x: 2, y: 6 }]);
+  assert.deepEqual(anchors(edit.value), [{ x: 2, y: 2 }, { x: 7, y: 3 }, { x: 6, y: 6 }, { x: 2, y: 6 }]);
 });
 
 test("anchors drag their attached curve controls; controls move alone", () => {
   const shape = getSvgShape(element(`<path d="M0 0C1 0 2 1 3 3C4 5 5 6 6 6"/>`))!;
-  const moved = parseSvgPathData(shape.move("1:2", { x: 4, y: 4 })[0]!.value)!;
-  assert.deepEqual(moved[1]!.points, [{ x: 1, y: 0 }, { x: 3, y: 2 }, { x: 4, y: 4 }]);
-  assert.deepEqual(moved[2]!.points, [{ x: 5, y: 6 }, { x: 5, y: 6 }, { x: 6, y: 6 }]);
-  const control = parseSvgPathData(shape.move("1:0", { x: 0, y: 2 })[0]!.value)!;
-  assert.deepEqual(control[1]!.points, [{ x: 0, y: 2 }, { x: 2, y: 1 }, { x: 3, y: 3 }]);
+  const moved = parseSvgPathData(shape.move("1:2", { x: 4, y: 4 })[0].value)!;
+  assert.deepEqual(moved[1].points, [{ x: 1, y: 0 }, { x: 3, y: 2 }, { x: 4, y: 4 }]);
+  assert.deepEqual(moved[2].points, [{ x: 5, y: 6 }, { x: 5, y: 6 }, { x: 6, y: 6 }]);
+  const control = parseSvgPathData(shape.move("1:0", { x: 0, y: 2 })[0].value)!;
+  assert.deepEqual(control[1].points, [{ x: 0, y: 2 }, { x: 2, y: 1 }, { x: 3, y: 3 }]);
 });
 
 test("primitive shapes write their own attributes and refuse values they cannot place", () => {

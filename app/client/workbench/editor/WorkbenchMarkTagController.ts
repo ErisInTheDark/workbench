@@ -70,8 +70,8 @@ function WorkbenchMarkTagController(options: WorkbenchMarkTagControllerOptions):
       let last = at;
       while (first > 0 && tagged[first - 1]) first -= 1;
       while (last < nodes.length - 1 && tagged[last + 1]) last += 1;
-      const end = nodes[last]!;
-      return { caret, end: end.start + end.node.data.length, start: nodes[first]!.start };
+      const end = nodes[last];
+      return { caret, end: end.start + end.node.data.length, start: nodes[first].start };
     }
 
     const word = wordAt(text, caret);

@@ -16,7 +16,7 @@ async function sharedRoot(context: TestContext) {
   await fs.mkdir(path.join(checkout, "server"), { recursive: true });
   await fs.mkdir(sibling);
   const option = (id: WorkbenchProjectOption["id"], rootPaths: string[]): WorkbenchProjectOption => ({
-    id, kind: "workspace", lastCommitTimeMs: null, name: id, relativePath: id, rootPath: rootPaths[0]!,
+    id, kind: "workspace", lastCommitTimeMs: null, name: id, relativePath: id, rootPath: rootPaths[0],
     roots: rootPaths.map((rootPath, index) => ({ id: `root-${index}`, isPrimary: index === 0, name: path.basename(rootPath), relativePath: path.basename(rootPath), rootPath })),
   });
   // Both include the checkout itself; the second also spans a sibling folder, as a multi-root workspace does.
@@ -40,7 +40,7 @@ test("an owner thread's project wins the tie and the other project is still repo
 
 test("a deeper project owns cwd outright without reporting shallower ones", async context => {
   const { cwd, projects } = await sharedRoot(context);
-  const nested = { ...projects[0]!, id: testProjectIds.repo, rootPath: cwd, roots: [{ ...projects[0]!.roots[0]!, rootPath: cwd }] };
+  const nested = { ...projects[0], id: testProjectIds.repo, rootPath: cwd, roots: [{ ...projects[0].roots[0], rootPath: cwd }] };
   const resolution = await resolveAgentEndpointProjectFromProjects([...projects, nested], cwd);
   assert.equal(resolution.project.id, testProjectIds.repo);
   assert.deepEqual(resolution.sharedRootProjectIds, []);

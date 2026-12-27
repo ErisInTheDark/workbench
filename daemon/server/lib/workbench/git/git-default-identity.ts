@@ -42,7 +42,7 @@ const cache = new Map<string, CachedIdentity>();
 
 function parseIdent(value: string | undefined): GitIdentityActor | null {
   const match = value ? IDENT_LINE.exec(value) : null;
-  return match ? { name: match[1]!, email: match[2]!, date: match[3]! } : null;
+  return match ? { name: match[1], email: match[2], date: match[3] } : null;
 }
 
 function isMissing(error: unknown) {
@@ -94,7 +94,7 @@ async function watchedConfig(root: string, variables: string, config: string) {
   const origins: string[] = [];
   let includes = false;
   for (let index = 0; index + 1 < fields.length; index += 2) {
-    const [origin, entry] = [fields[index]!, fields[index + 1]!.toLowerCase()];
+    const [origin, entry] = [fields[index], fields[index + 1].toLowerCase()];
     if (entry.startsWith("includeif.onbranch:")) return null;
     if (entry.startsWith("include.") || entry.startsWith("includeif.")) includes = true;
     // Command-line config arrives through `GIT_CONFIG_*` env, which the stamp already covers.
@@ -146,7 +146,7 @@ function parseConfigValues(config: string) {
   const values = new Map<string, string>();
   const fields = config.split("\0");
   for (let index = 1; index < fields.length; index += 2) {
-    const entry = fields[index]!;
+    const entry = fields[index];
     const separator = entry.indexOf("\n");
     if (separator < 0) values.set(entry, "true");
     else values.set(entry.slice(0, separator), entry.slice(separator + 1));

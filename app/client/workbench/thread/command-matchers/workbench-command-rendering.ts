@@ -565,7 +565,7 @@ function readFeedbackOperation(args: Record<string, JsonValue | undefined>): Wor
 /** BrowseMD runs page JavaScript from a fenced `js` or `init-js` block; its body is the step's target. */
 function readBrowseScriptFence(command: string) {
   const fence = /^```(init-js|js)[^\n]*\n([\s\S]*?)\n?```\s*$/u.exec(command.trim());
-  return fence ? { action: fence[1] === "js" ? "eval" : "init-js", body: fence[2]!.trim() } : null;
+  return fence ? { action: fence[1] === "js" ? "eval" : "init-js", body: fence[2].trim() } : null;
 }
 
 function buildBrowseDetailRow(command: string, index: number): ThreadCommandDetailRow {
@@ -1088,7 +1088,7 @@ export function getWorkbenchCommandRoute(
       }
       const required = readBoolean(args.required);
       const kind = required ? "required todo " : "todo ";
-      const firstLine = text.split("\n")[0]!.trim();
+      const firstLine = text.split("\n")[0].trim();
       return specializedWithSummary("workbench-cli.todo", { kind: "todo", operation: { action: "add", required, text } },
         actionTarget(`Adding ${kind}`, firstLine), actionTarget(`Added ${kind}`, firstLine));
     }

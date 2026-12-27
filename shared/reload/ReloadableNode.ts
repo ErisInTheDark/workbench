@@ -48,7 +48,7 @@ export interface ReloadableNodeInstance<TObjects extends object, TNotification> 
   dispose(reportPhase?: (phase: string) => void): Promise<void> | void;
   expireRuntimeDrain?(): void;
   listRuntimeDrainPending?(): readonly ReloadableNodeRuntimeDrainPending[];
-  observeProviderNotification?(notification: TNotification): Promise<void> | void;
+  observeProviderNotification?: (notification: TNotification) => Promise<void> | void;
   registrations: Partial<TObjects>;
   shutdown?(): Promise<void> | void;
   start(reportPhase?: (phase: string) => void, signal?: AbortSignal): Promise<void> | void;

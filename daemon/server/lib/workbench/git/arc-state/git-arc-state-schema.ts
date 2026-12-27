@@ -111,14 +111,14 @@ export const GitArcStateOutcomeSchema = z.object({
   sourceCheckpoint: ObjectId,
   status: z.enum(["committed", "continued", "partial", "proposed", "released"]),
   version: z.literal(1),
-}).passthrough().transform(value => value as unknown as ArcOutcome);
+}).loose().transform(value => value as unknown as ArcOutcome);
 
 /** Proposal metadata keeps its stored shape; only identity and status are checked here. */
 export const GitArcStateProposalMetaSchema = z.object({
   proposalId: z.string().min(1),
   status: z.enum(["committed", "proposed", "rescinded", "superseded", "unavailable"]),
   version: z.union([z.literal(1), z.literal(2)]),
-}).passthrough().transform(value => value as unknown as ProposalMetadata);
+}).loose().transform(value => value as unknown as ProposalMetadata);
 
 export function parseStateBlob<T>(schema: z.ZodType<T>, contents: Buffer, where: string): T {
   let value: unknown;

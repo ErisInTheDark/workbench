@@ -27,7 +27,7 @@ function parsed(text: string) {
 test("elements carry document-order indexes, decoded values and exact source ranges", () => {
   const document = parsed(icon);
   assert.deepEqual(document.elements.map(element => element.name), ["svg", "g", "circle", "path", "style"]);
-  const path = document.elements[3]!;
+  const path = document.elements[3];
   assert.equal(icon.slice(path.start, path.end), `<path d="M8 12h8" stroke="a&amp;b" />`);
   assert.equal(path.attributes[1]?.value, "a&b");
   assert.equal(path.parentIndex, 1);
@@ -48,16 +48,16 @@ test("structural errors report their line and column while still tokenising the 
 
 test("attribute edits rewrite only the edited values and append missing attributes", () => {
   const document = parsed(icon);
-  const circle = document.elements[2]!;
+  const circle = document.elements[2];
   const next = applySvgAttributeEdits(icon, circle, [{ name: "cx", value: "6.5" }, { name: "fill", value: "\"x\"" }]);
   assert.equal(next, icon.replace(`<circle cx="12" cy="12" r="10"/>`, `<circle cx="6.5" cy="12" r="10" fill="&quot;x&quot;"/>`));
-  const group = document.elements[1]!;
+  const group = document.elements[1];
   assert.equal(applySvgAttributeEdits(icon, group, [{ name: "id", value: "it's" }]), icon.replace("id='group'", "id='it&apos;s'"));
 });
 
 test("removing and duplicating keep line structure and duplicates land after the original", () => {
   const document = parsed(icon);
-  const circle = document.elements[2]!;
+  const circle = document.elements[2];
   assert.equal(removeSvgElement(icon, circle), icon.replace(`    <circle cx="12" cy="12" r="10"/>\n`, ""));
   const duplicated = duplicateSvgElement(icon, circle).text;
   assert.equal(duplicated, icon.replace(`<circle cx="12" cy="12" r="10"/>`, `<circle cx="12" cy="12" r="10"/>\n    <circle cx="12" cy="12" r="10"/>`));
@@ -77,6 +77,6 @@ test("formatting re-indents without changing raw values, text or comments, and i
     `</svg>`,
     ``,
   ].join("\n"));
-  assert.equal(formatSvgSource(formatted!), formatted);
+  assert.equal(formatSvgSource(formatted), formatted);
   assert.equal(formatSvgSource(`<svg>`), null);
 });

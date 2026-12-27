@@ -60,6 +60,6 @@ test("send failure diagnostics bound untrusted fields and prevent injected log l
   // The error itself follows on its own lines, but every line keeps the source and subject, so nothing can pose as another entry.
   const lines = line.split("\n");
   assert.ok(!line.includes("\r"));
-  assert.ok(lines.every(entry => entry.startsWith(lines[0]!.slice(0, lines[0]!.indexOf(" ", 4)))), "an injected line lost its prefix");
+  assert.ok(lines.every(entry => entry.startsWith(lines[0].slice(0, lines[0].indexOf(" ", 4)))), "an injected line lost its prefix");
   assert.ok(lines.every(entry => entry.length < 2_000));
 });

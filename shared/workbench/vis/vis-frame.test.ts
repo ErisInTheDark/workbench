@@ -151,8 +151,8 @@ function hostPage(html: string, count = 1) {
 function host(controls: Record<string, string> = {}) {
   const { frames: [frame], clock: time, page, settled, deliver } = hostPage(hostVisFrame("http://127.0.0.1:4000/daemon/vis/x/live/", controls));
   return {
-    frame: frame!, clock: time, received: frame!.received, settled, deliver,
-    load: () => frame!.loads.forEach(handler => handler()),
+    frame: frame, clock: time, received: frame.received, settled, deliver,
+    load: () => frame.loads.forEach(handler => handler()),
     grade: page[VIS_HOST_GRADE_GLOBAL] as () => Promise<unknown>,
     layout: page[VIS_HOST_LAYOUT_GLOBAL] as () => Promise<unknown>,
   };
@@ -160,7 +160,7 @@ function host(controls: Record<string, string> = {}) {
 
 const GRADE_REQUEST = { kind: VIS_FRAME_GRADE_REQUEST_KIND };
 const graded = (report: unknown, error?: string) => ({ kind: VIS_FRAME_GRADE_REPORT_KIND, report, ...(error ? { error } : {}) });
-const asData = (value: unknown) => JSON.parse(JSON.stringify(value));
+const asData = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
 
 test("a frame with no grader answers a grade request at once with no report, so a check never waits out the limit", () => {
   const { deliver, parent, posted } = bridge({}, { audience: "agent" });
@@ -241,10 +241,10 @@ test("an in-flight fetch or request holds settling until it finishes, failed or 
   new page.page.XMLHttpRequest().send();
   page.dispatch("load");
   page.clock.advance(VIS_FRAME_QUIET_MS * 4);
-  page.requests[1]!.resolve(null);
+  page.requests[1].resolve(null);
   page.clock.advance(VIS_FRAME_QUIET_MS * 4);
   assert.equal(page.settledCount(), 0, "the fetch is still out");
-  page.requests[0]!.reject(new Error("offline"));
+  page.requests[0].reject(new Error("offline"));
   await fetched;
   page.clock.advance(VIS_FRAME_QUIET_MS);
   assert.equal(page.settledCount(), 1);
@@ -466,7 +466,7 @@ test("a sheet hands each frame its own overrides, sizes each by its own height, 
   assert.equal(await sheet.settled, "quiet");
 
   const slow = hostPage(html, 2);
-  slow.deliver(slow.frames[0]!.contentWindow, SETTLED);
+  slow.deliver(slow.frames[0].contentWindow, SETTLED);
   slow.clock.advance(VIS_FRAME_SETTLE_LIMIT_MS);
   assert.equal(await slow.settled, "busy");
 });

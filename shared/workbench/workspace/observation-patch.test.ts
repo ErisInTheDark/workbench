@@ -150,7 +150,7 @@ test("an item update re-reads retained fields only when the update touches them"
   const renamed = applyObservationDelta(held(before), { collections: { items: { update: [{ key: "a", delta: { set: { title: "b" } } }] } } },
     retainedShape);
   assert.equal(heavyReads, 0, "an untouched retained field is not conformed again");
-  assert.equal(renamed.view.items[0]?.heavy, before.items[0]!.heavy);
+  assert.equal(renamed.view.items[0]?.heavy, before.items[0].heavy);
   assert.equal(renamed.view.items[0]?.title, "b");
   const { report, onConform } = conforming();
   const broken = applyObservationDelta(renamed, { collections: { items: { update: [{ key: "a", delta: {

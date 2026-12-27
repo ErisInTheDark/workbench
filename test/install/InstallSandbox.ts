@@ -104,7 +104,7 @@ export default class InstallSandbox {
   private async prepare(source: string) {
     const hostVpHome = process.env.VP_HOME || path.join(os.homedir(), ".vite-plus");
     const hostPnpmStore = this.toolchain === "existing" ? await this.hostPnpmStore(source) : null;
-    const manifest = JSON.parse(await fs.readFile(path.join(source, "package.json"), "utf8"));
+    const manifest = JSON.parse(await fs.readFile(path.join(source, "package.json"), "utf8")) as { devEngines?: { runtime?: { version?: string }; packageManager?: { name?: string; version?: string } } };
     const nodeVersion: string | undefined = manifest.devEngines?.runtime?.version;
     const packageManager: { name?: string; version?: string } | undefined = manifest.devEngines?.packageManager;
     if (!nodeVersion || !packageManager?.name || !packageManager.version) {
@@ -228,8 +228,8 @@ export default class InstallSandbox {
     await Promise.all(Array.from({ length: 16 }, async () => {
       for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
         const from = path.join(source, file);
-        const stat = await fs.lstat(from).catch(error => {
-          if (error.code === "ENOENT") return null;
+        const stat = await fs.lstat(from).catch((error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
           throw error;
         });
         if (!stat?.isFile()) continue;

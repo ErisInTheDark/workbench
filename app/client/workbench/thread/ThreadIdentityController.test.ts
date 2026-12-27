@@ -24,10 +24,10 @@ test("alias resolution coalesces reads, reuses canonical identity and cannot rep
   controller.reset();
   const next = controller.resolve(alias);
   assert.equal(pending.length, 2);
-  pending[0]!(canonical);
+  pending[0](canonical);
   assert.deepEqual(await first, canonical);
   assert.deepEqual(await same, canonical);
-  pending[1]!({ ...canonical, provider: "opencode" });
+  pending[1]({ ...canonical, provider: "opencode" });
   assert.equal((await next)?.provider, "opencode");
   assert.equal((await controller.resolve({ threadId: fixtureIdentitySchemas.ThreadReferenceSchema.parse(canonical.threadId), projectId: fixtureIdentityValues.ProjectId["project"] }))?.provider, "opencode");
   assert.equal(pending.length, 2);

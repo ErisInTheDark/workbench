@@ -20,7 +20,7 @@ export function parseApprovalCommand(command: string, wrapperDepth = 0): string[
   let quote = "";
   let started = false;
   for (let index = 0; index < command.length; index += 1) {
-    const char = command[index]!;
+    const char = command[index];
     if (char === "\\") {
       const next = command[index + 1] ?? "";
       if (/[\s"']/u.test(next)) return null;
@@ -31,7 +31,7 @@ export function parseApprovalCommand(command: string, wrapperDepth = 0): string[
     if (quote) {
       if (char === quote) {
         quote = "";
-        if (index + 1 < command.length && !/[ \t]/u.test(command[index + 1]!)) return null;
+        if (index + 1 < command.length && !/[ \t]/u.test(command[index + 1])) return null;
       }
       else token += char;
       continue;
@@ -56,13 +56,13 @@ export function parseApprovalCommand(command: string, wrapperDepth = 0): string[
   if (/^[A-Za-z_][A-Za-z_0-9]*=/u.test(tokens[0])) return null;
   const executable = tokens[0].replaceAll("\\", "/").split("/").at(-1)!.replace(/\.(exe|cmd|bat|ps1)$/iu, "").toLowerCase();
   if (["bash", "sh", "zsh", "fish"].includes(executable)) {
-    return tokens.length === 3 && ["-c", "-lc"].includes(tokens[1]!) ? parseApprovalCommand(tokens[2]!, wrapperDepth + 1) : null;
+    return tokens.length === 3 && ["-c", "-lc"].includes(tokens[1]) ? parseApprovalCommand(tokens[2], wrapperDepth + 1) : null;
   }
   if (["pwsh", "powershell"].includes(executable)) {
     const commandIndex = tokens.findIndex(value => value.toLowerCase() === "-command");
     if (commandIndex < 1 || commandIndex !== tokens.length - 2) return null;
     if (!tokens.slice(1, commandIndex).every(value => ["-noprofile", "-noninteractive", "-nologo"].includes(value.toLowerCase()))) return null;
-    return parseApprovalCommand(tokens[commandIndex + 1]!, wrapperDepth + 1);
+    return parseApprovalCommand(tokens[commandIndex + 1], wrapperDepth + 1);
   }
   if (["cmd", "env", "eval", "sudo"].includes(executable)) return null;
   return tokens;

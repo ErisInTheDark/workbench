@@ -189,7 +189,7 @@ async function checkIdentityAmend({ repositoryOwner, root }: Awaited<ReturnType<
   assert.equal(await git(root, ["diff", "--binary"]), worktreeBefore);
   assert.equal(await git(root, ["diff", "--cached", "--binary"]), indexBefore);
 
-  const reworded = await rewriter.amend({ message: "reworded", metadataOnly: true, paths: [], target: rewritten[2]! });
+  const reworded = await rewriter.amend({ message: "reworded", metadataOnly: true, paths: [], target: rewritten[2] });
   const rewordedCommit = await repositoryOwner.readCommit(reworded.amendedCommit);
   assert.equal(rewordedCommit.message, "reworded\n");
   assert.equal(rewordedCommit.committerDate, newHead!.committerDate);

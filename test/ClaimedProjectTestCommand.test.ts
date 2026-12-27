@@ -90,7 +90,7 @@ test("uses every live local claim without mixing repositories or launching list-
   const claims = ["test/ProjectTestRunner.ts", "shared/workbench/git/git-arc-state.ts"];
   const selected: string[][] = [];
   const runs: string[][] = [];
-  const requests: object[] = [];
+  const requests: unknown[] = [];
   const output: string[] = [];
   let body: object | null = {
     repositoryScopes: [
@@ -103,7 +103,7 @@ test("uses every live local claim without mixing repositories or launching list-
     cwd: root,
     env: { WORKBENCH_DATA_ROOT: data, WORKBENCH_THREAD_ID: "test-thread", WORKBENCH_HARNESS: "codex" },
     fetch: (async (_url, init) => {
-      requests.push(JSON.parse(String(init?.body)));
+      requests.push(JSON.parse(String(init?.body)) as unknown);
       return Response.json(body, { status });
     }) as typeof fetch,
     output: (line: string) => { output.push(line); },

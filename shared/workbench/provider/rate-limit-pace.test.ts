@@ -38,7 +38,7 @@ test("a refilling window is judged by spend against its refill, and fills by ste
 
 test("a worrying window leads; while all keep pace the longest leads", () => {
   const lead = (windows: WorkbenchRateLimitWindow[]) =>
-    windows.map((value) => ({ window: value })).sort((left, right) => compareLimitRelevance(left, right, 0))[0]!.window.key;
+    windows.map((value) => ({ window: value })).sort((left, right) => compareLimitRelevance(left, right, 0))[0].window.key;
   const comfortableFiveHour = window("5h", 300, 30, 3 * hour);
   assert.equal(lead([comfortableFiveHour, window("weekly", week, 2, 6.8 * day), window("monthly", 30 * 24 * 60, 16, 23 * day)]), "monthly");
   assert.equal(lead([window("5h", 300, 100, hour), window("weekly", week, 86, day)]), "5h");

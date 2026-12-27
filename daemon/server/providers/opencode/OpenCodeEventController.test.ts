@@ -50,7 +50,7 @@ test("reasoning deltas target the visible canonical section before completion", 
   await owner.accept(event({ type: "session.reasoning.delta", created: 2,
     data: { sessionID: "session", assistantMessageID: "assistant", ordinal: 0, delta: "partial thought" } }));
   const canonical = { type: "reasoning" as const, id: "item", summary: [""], content: [] as string[] };
-  const update = deltas[0]!;
+  const update = deltas[0];
   const sections = update.field === "reasoningSummary" ? canonical.summary : canonical.content;
   if (sections[update.index ?? 0] !== undefined) sections[update.index ?? 0] += update.text;
   assert.equal(readTranscriptText(canonical, "reasoningSummary", 0), "partial thought");
@@ -130,7 +130,7 @@ test("commentary tool input records exact commentary on one item and never a too
     data: { ...data, metadata: {}, content: [{ type: "text", text: "Message delivered to user." }] } }));
   assert.ok(items.length > 0);
   for (const recorded of items) {
-    assert.equal(recorded.source.reference, items[0]!.source.reference);
+    assert.equal(recorded.source.reference, items[0].source.reference);
     assert.deepEqual(recorded.item.type === "agentMessage" && [recorded.item.text, recorded.item.phase], ["**on it**", "commentary"]);
   }
 });

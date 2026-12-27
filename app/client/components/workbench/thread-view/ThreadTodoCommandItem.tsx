@@ -38,7 +38,7 @@ function readAddedTodoId(output: string) {
 }
 
 function todoTitle(text: string) {
-  return workbenchThreadTodoTitle(text) ?? text.split("\n")[0]!;
+  return workbenchThreadTodoTitle(text) ?? text.split("\n")[0];
 }
 
 function TodoId({ id }: { id: number }) {

@@ -13,10 +13,10 @@ import { rateLimitWindow, rateLimitWindowKind } from "../rate-limit-windows";
 const DEFAULT_LIMIT_ID = "codex";
 
 const wireWindow = z.object({
-  usedPercent: z.number().finite(),
-  windowDurationMins: z.number().finite().positive().nullable(),
+  usedPercent: z.number(),
+  windowDurationMins: z.number().positive().nullable(),
   /** Epoch seconds. */
-  resetsAt: z.number().finite().nullable(),
+  resetsAt: z.number().nullable(),
 }).nullable().catch(null);
 
 const wireSnapshot = z.object({

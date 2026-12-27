@@ -110,7 +110,7 @@ export function expandTranscriptFields(
   const page: HistoryField[] = [];
   let budget = 12000;
   for (; index < fields.length; index++) {
-    const field = fields[index]!;
+    const field = fields[index];
     if (typeof field.value !== "string") {
       page.push(field);
       budget -= String(field.value).length;

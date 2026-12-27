@@ -278,6 +278,7 @@ export default function WorkbenchFolderPicker ({ dispatch, state, daemonId }: {
                     hover:bg-surface-hover hover:text-text
                     ${selected ? "opacity-100" : "opacity-100 md:opacity-0 md:group-hover/folder:opacity-100"}
                   `}
+                  // dxlint-ignore es-no-unnecessary-type-assertion:non-null -- tsc needs it, dxlint #779
                   onClick={() => navigate({ type: "open", folder: row.folder! })}
                 ><BackArrowIcon size={14} className="rotate-180" /></button> : null}
               </div>

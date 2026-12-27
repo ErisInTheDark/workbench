@@ -139,26 +139,26 @@ export interface StatsState {
   readonly workspaceProject: StatsProjectGroup | null;
   readonly ready: boolean;
   /** A row's project name; pass the row's daemon when it has one. */
-  projectName(projectId: string, daemonId?: string | null): string;
+  projectName: (projectId: string, daemonId?: string | null) => string;
   /** Rows from no daemon (unmerged) or the attached one live here, so their files and threads open locally. */
-  isLocal(daemonId: string | null | undefined): boolean;
+  isLocal: (daemonId: string | null | undefined) => boolean;
   /** The attached daemon's folder of a row's project, for actions that run here; null when this machine lacks it. */
-  localProject(projectId: string, daemonId: string | null | undefined): string | null;
+  localProject: (projectId: string, daemonId: string | null | undefined) => string | null;
   /** The logical project another machine's row belongs to, for opening it by id; null for local rows. */
-  remoteLogicalProject(projectId: string, daemonId: string | null | undefined): string | null;
-  threadRoute(thread: StatsThreadLocation): WorkbenchRoute;
-  setMode(mode: "selected" | "all"): void;
-  setRange(range: WorkbenchStatsRange): void;
-  setPricing(pricing: StatsPricing): void;
+  remoteLogicalProject: (projectId: string, daemonId: string | null | undefined) => string | null;
+  threadRoute: (thread: StatsThreadLocation) => WorkbenchRoute;
+  setMode: (mode: "selected" | "all") => void;
+  setRange: (range: WorkbenchStatsRange) => void;
+  setPricing: (pricing: StatsPricing) => void;
   pickPeriod(startedAt: number, extend: boolean): void;
-  clearPeriod(): void;
+  clearPeriod: () => void;
   focusProject(project: StatsProjectLocation | null): void;
   setProvider(provider: WorkbenchHarness | null): void;
   setModel(provider: WorkbenchHarness, model: string | null): void;
   setTokenTypes(tokenTypes: StatsTokenType[]): void;
   setMetric(metric: StatsActivityMetric): void;
-  setWorkspaceProject(id: string): void;
-  addressFeedback(projectId: string, references: readonly WorkbenchThreadAddressedFeedback[]): void;
+  setWorkspaceProject: (id: string) => void;
+  addressFeedback: (projectId: string, references: readonly WorkbenchThreadAddressedFeedback[]) => void;
 }
 
 interface Entry {

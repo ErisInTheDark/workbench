@@ -617,11 +617,11 @@ test("a stalled startup step names its node and phase once, then reports when it
     stall.resolve();
     await new Promise<void>(resolve => { setImmediate(resolve); });
     assert.equal(errors.length, 1);
-    assert.match(errors[0]!, /startup server:value: start waiting after .* \(opening the store\)/u);
+    assert.match(errors[0], /startup server:value: start waiting after .* \(opening the store\)/u);
     released.resolve();
     await starting;
     assert.equal(errors.length, 2);
-    assert.match(errors[1]!, /startup server:value: start ok in/u);
+    assert.match(errors[1], /startup server:value: start ok in/u);
   } finally {
     released.resolve();
     await starting;

@@ -96,10 +96,10 @@ test("messages sent during compaction are held, then delivered once as one merge
   await f.resolved;
   assert.equal(delivered.length, 1);
   const [merged] = delivered;
-  assert.deepEqual(merged!.input.map(part => part.type === "text" ? part.text : part.type), ["one", "two"]);
-  assert.deepEqual(merged!.context, { workflowIds: ["default"] }, "admission activates skills from the merged input");
+  assert.deepEqual(merged.input.map(part => part.type === "text" ? part.text : part.type), ["one", "two"]);
+  assert.deepEqual(merged.context, { workflowIds: ["default"] }, "admission activates skills from the merged input");
   // Every held copy names the merged message, so clients hide them once it lands.
-  assert.ok(f.steers.every(steer => steer.clientUserMessageId === merged!.clientMessageId));
+  assert.ok(f.steers.every(steer => steer.clientUserMessageId === merged.clientMessageId));
   assert.deepEqual(f.steers.slice(2).map(steer => [steer.entryKey, steer.status]), [["compaction:first", "dismissed"], ["compaction:second", "dismissed"]]);
 });
 
@@ -214,7 +214,7 @@ test("failed compaction leaves queued messages undelivered instead of sending th
   await assert.rejects(operation, /native failure/u);
   await f.resolved;
   assert.deepEqual(f.steers.map(steer => steer.status), ["pending", "failed"]);
-  assert.match(f.steers[1]!.error ?? "", /compaction failed/iu);
+  assert.match(f.steers[1].error ?? "", /compaction failed/iu);
 });
 
 test("a stopped compaction leaves queued messages undelivered for resend, without an error", async () => {
@@ -242,7 +242,7 @@ test("failed delivery after compaction leaves queued messages undelivered with t
   await operation;
   await f.resolved;
   assert.deepEqual(f.steers.map(steer => steer.status), ["pending", "failed"]);
-  assert.equal(f.steers[1]!.error, "provider unavailable");
+  assert.equal(f.steers[1].error, "provider unavailable");
 });
 
 test("the hidden compaction turn runs inside the compaction's admission, fencing other input and showing it compacting", async () => {
@@ -357,9 +357,9 @@ test("a generation retiring mid-compaction hands its queue to the current one wi
   await operation;
   assert.equal(f.handoffs.length, 1);
   const [handoff] = f.handoffs;
-  assert.deepEqual(handoff!.messages.map(queued => queued.clientMessageId), ["first", "second"]);
-  assert.equal(handoff!.compacted, true, "the adopter must not compact again");
-  assert.equal(handoff!.queueId, f.steers[0]!.clientUserMessageId, "held copies keep naming the delivery");
+  assert.deepEqual(handoff.messages.map(queued => queued.clientMessageId), ["first", "second"]);
+  assert.equal(handoff.compacted, true, "the adopter must not compact again");
+  assert.equal(handoff.queueId, f.steers[0].clientUserMessageId, "held copies keep naming the delivery");
   assert.deepEqual(f.steers.map(steer => steer.status), ["pending", "pending"]);
 });
 

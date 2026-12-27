@@ -92,7 +92,7 @@ export function areInlineMarksEqual(left: InlineMark, right: InlineMark) {
 
 export function areInlineMarkListsEqual(left: readonly InlineMark[], right: readonly InlineMark[]) {
   return left.length === right.length
-    && left.every((mark, index) => areInlineMarksEqual(mark, right[index]!));
+    && left.every((mark, index) => areInlineMarksEqual(mark, right[index]));
 }
 
 export function normalizeInlineMarks(marks: readonly InlineMark[]) {
@@ -181,7 +181,7 @@ export function flattenInlineContent(nodes: Iterable<Node>, marks: InlineMark[] 
 function settleAtomMarks(leaves: InlineLeaf[]) {
   const neighbourMarks = (from: number, step: 1 | -1) => {
     for (let index = from + step; index >= 0 && index < leaves.length; index += step) {
-      const leaf = leaves[index]!;
+      const leaf = leaves[index];
       if (leaf.type === "text" || leaf.type === "break") return leaf.marks;
     }
     return [];
@@ -276,7 +276,7 @@ function appendCanonicalInlineLeaf(container: HTMLElement, leaf: InlineLeaf, ato
     }
 
     for (let index = marks.length - 1; index >= 0; index -= 1) {
-      const wrapper = createInlineMarkElement(marks[index]!);
+      const wrapper = createInlineMarkElement(marks[index]);
       wrapper.append(contentNode);
       contentNode = wrapper;
     }
@@ -305,7 +305,7 @@ function getDeepestMatchingMarkedRun(node: Node | null, marks: InlineMark[]) {
     }
 
     const currentMark = getInlineMarkForElement(current);
-    if (!currentMark || !areInlineMarksEqual(currentMark, marks[index]!)) {
+    if (!currentMark || !areInlineMarksEqual(currentMark, marks[index])) {
       return null;
     }
 
@@ -329,7 +329,7 @@ function hasEqualChildNodes(left: Node, right: Node) {
   const rightChildren = right.childNodes;
   if (leftChildren.length !== rightChildren.length) return false;
   for (let index = 0; index < leftChildren.length; index += 1) {
-    if (!leftChildren[index]!.isEqualNode(rightChildren[index]!)) return false;
+    if (!leftChildren[index].isEqualNode(rightChildren[index])) return false;
   }
   return true;
 }
@@ -426,8 +426,8 @@ function normalizeInlineLeavesForMarkupSignature(leaves: InlineLeaf[], trimTrail
   const mergedLeaves = normalizeInlineLeavesForSerialization(leaves);
   // Whitespace just before a line break never renders, so it is not structure either.
   for (let index = mergedLeaves.length - 2; index >= 0; index -= 1) {
-    const leaf = mergedLeaves[index]!;
-    if (leaf.type === "text" && mergedLeaves[index + 1]!.type === "break") {
+    const leaf = mergedLeaves[index];
+    if (leaf.type === "text" && mergedLeaves[index + 1].type === "break") {
       leaf.text = leaf.text.replace(/[ \t\u00a0]+$/g, "");
       if (!leaf.text) {
         mergedLeaves.splice(index, 1);
@@ -502,7 +502,7 @@ function serializeInlineLeafForMarkupSignature(leaf: InlineLeaf) {
     : `text(${JSON.stringify(leaf.text.replaceAll(" ", " "))})`;
 
   for (let index = leaf.marks.length - 1; index >= 0; index -= 1) {
-    content = wrapMarkupSignatureContent(content, leaf.marks[index]!);
+    content = wrapMarkupSignatureContent(content, leaf.marks[index]);
   }
 
   return content;

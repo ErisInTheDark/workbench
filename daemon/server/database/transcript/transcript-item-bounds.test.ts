@@ -79,7 +79,7 @@ test("the stored-text release repairs older oversized results to exactly what se
     const projected = projectWorkbenchTranscript(new WorkbenchTranscriptRepository(database).read({ threadId, turnLimit: 1 })!);
     assert.ok(projected.success);
     // Settlement assigns public item ids, so the results are told apart by their text.
-    const texts = projected.data.turns[0]!.items.map(resultText);
+    const texts = projected.data.turns[0].items.map(resultText);
     const repaired = texts.find(text => text.startsWith("HEAD")) ?? "";
     const settled = resultText(boundTranscriptItem(huge));
     // Compared by summary, so a failure never prints megabytes.

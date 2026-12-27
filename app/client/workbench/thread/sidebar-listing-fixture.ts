@@ -42,6 +42,7 @@ export function sidebarThread(index: number, overrides: {
 }
 
 export function sidebarKey(entry: WorkbenchThreadSidebarRow) {
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   return getWorkbenchHomeThreadKey(LOGICAL_PROJECT, entry) as string;
 }
 

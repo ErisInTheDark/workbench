@@ -85,11 +85,11 @@ test("memory pressure holds back a second command but never the only one, and a 
   assert.deepEqual(f.started, ["first"], "one expensive command always runs, even under pressure");
   assert.match(f.lines.join("\n"), /expensive second waiting \(for memory: 2\.0\/28GB free\)/u);
   assert.equal(f.rechecks.length, 1);
-  f.rechecks[0]!();
+  f.rechecks[0]();
   await Promise.resolve();
   assert.deepEqual(f.started, ["first"], "still under pressure");
   f.memory.free = 10 * GB;
-  f.rechecks[0]!();
+  f.rechecks[0]();
   await Promise.resolve();
   assert.deepEqual(f.started, ["first", "second"]);
   assert.equal(f.rechecks.length, 0, "no recheck runs once nothing waits");

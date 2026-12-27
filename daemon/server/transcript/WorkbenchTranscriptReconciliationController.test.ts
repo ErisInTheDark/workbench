@@ -93,7 +93,7 @@ test("opening coalesces expired-turn recovery, newest first, stopping after the 
     ...ports,
     isThreadObserved: () => observed,
     transcripts: { catalog: async threadId => ({
-      ...await ports.transcripts.catalog(threadId)!,
+      ...await ports.transcripts.catalog(threadId),
       expiredTurnPayloads: [...expired].map(turnId => ({ turnId, expiredAt: 5 })),
     } as WorkbenchTranscriptSnapshot) },
     readRecoveryGaps: async () => [],
@@ -141,7 +141,7 @@ test("observed recovery leaves failed turns retryable without blocking other exp
   const owner = new WorkbenchTranscriptReconciliationController({
     ...ports,
     transcripts: { catalog: async threadId => ({
-      ...await ports.transcripts.catalog(threadId)!,
+      ...await ports.transcripts.catalog(threadId),
       expiredTurnPayloads: [...expired].map(turnId => ({ turnId, expiredAt: 5 })),
     } as WorkbenchTranscriptSnapshot) },
     readRecoveryGaps: async () => [],
@@ -179,7 +179,7 @@ test("leaving while observed recovery waits behind another thread prevents its p
     ...ports,
     isThreadObserved: () => observed,
     transcripts: { catalog: async threadId => ({
-      ...await ports.transcripts.catalog(threadId)!,
+      ...await ports.transcripts.catalog(threadId),
       expiredTurnPayloads: [{ turnId: turn.id, expiredAt: 5 }],
     } as WorkbenchTranscriptSnapshot) },
     readRecoveryGaps: async threadId => {
@@ -276,9 +276,9 @@ test("failed windows retain useful bounded diagnostics and do not strand queued 
   await failure;
   assert.deepEqual(await next, { turnIds: ["saved"], exhausted: true });
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0]!, /boundary omitted/);
-  assert.doesNotMatch(warnings[0]!, /private-credential|[\r\n]/);
-  assert.ok(warnings[0]!.length < 1_000);
+  assert.match(warnings[0], /boundary omitted/);
+  assert.doesNotMatch(warnings[0], /private-credential|[\r\n]/);
+  assert.ok(warnings[0].length < 1_000);
   await owner.dispose();
 });
 
@@ -295,7 +295,7 @@ test(`retirement drains ${observed ? "observed restoration" : "manual recovery"}
   const owner = new WorkbenchTranscriptReconciliationController({
     ...ports,
     transcripts: { catalog: async threadId => ({
-      ...await ports.transcripts.catalog(threadId)!,
+      ...await ports.transcripts.catalog(threadId),
       expiredTurnPayloads: [{ turnId: "turn", expiredAt: 5 }],
     } as WorkbenchTranscriptSnapshot) },
     readRecoveryGaps: async () => [],
@@ -375,7 +375,7 @@ test("opening a thread re-reads each open-gap anchor once, and a failing re-read
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(recovered.sort(), ["anchored", "failing"], "each anchored turn is re-read once per lifetime");
     assert.equal(warnings.length, 1);
-    assert.match(warnings[0]!, /exact reconcile failed: rollout unavailable/);
+    assert.match(warnings[0], /exact reconcile failed: rollout unavailable/);
   } finally { await owner.dispose(); }
 });
 

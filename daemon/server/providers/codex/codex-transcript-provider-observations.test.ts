@@ -114,21 +114,21 @@ test("live and snapshot observations reject unsupported image references before 
       { type: "image" as const, fileId: "private-file" },
     ],
   };
-  thread.turns[0]!.items = [thread.turns[0]!.items[0]!, item];
+  thread.turns[0].items = [thread.turns[0].items[0], item];
   for (const action of [
     () => createCodexTranscriptProviderItemObservation({
-      item, lifecycle: "completed", observedAt: 1000, threadId: thread.id, turnId: thread.turns[0]!.id,
+      item, lifecycle: "completed", observedAt: 1000, threadId: thread.id, turnId: thread.turns[0].id,
     }),
     () => createCodexTranscriptProviderItemLifecycleObservation({
-      item, method: "item/completed", observedAt: 1000, threadId: thread.id, turnId: thread.turns[0]!.id,
+      item, method: "item/completed", observedAt: 1000, threadId: thread.id, turnId: thread.turns[0].id,
     }),
     () => createCodexTranscriptProviderThreadObservations(thread, context),
     () => createCodexTranscriptProviderThreadScopeObservation(thread, context),
-    () => createCodexTranscriptProviderTurnScopeObservation({ threadId: thread.id, turn: thread.turns[0]!, context }),
+    () => createCodexTranscriptProviderTurnScopeObservation({ threadId: thread.id, turn: thread.turns[0], context }),
   ]) {
     assert.throws(action, error => error instanceof Error && !error.message.includes("private-file"));
   }
-  assert.equal(thread.turns[0]!.items[1], item);
+  assert.equal(thread.turns[0].items[1], item);
 });
 
 test("turn usage helpers preserve explicit turn identity and final token categories", () => {
@@ -241,13 +241,13 @@ test("one provider snapshot becomes direct ordered thread, turn, and item facts"
 
 test("provider turn admission rejects an already-millisecond timestamp", () => {
   const thread = providerThread();
-  thread.turns[0] = { ...thread.turns[0]!, startedAt: 1_790_113_687_000 };
+  thread.turns[0] = { ...thread.turns[0], startedAt: 1_790_113_687_000 };
   assert.throws(() => createCodexTranscriptProviderThreadObservations(thread, context), /timestamp/i);
 });
 
 test("complete provider snapshots keep carried items with their first turn", () => {
   const thread = providerThread();
-  const carried = thread.turns[0]!.items[0]!;
+  const carried = thread.turns[0].items[0];
   thread.turns.push({
     completedAt: 9,
     durationMs: 2_000,
@@ -276,12 +276,12 @@ test("complete provider scopes normalize positional snapshot aliases before admi
   const thread = providerThread();
   const userContent = [{ text: "hello", text_elements: [], type: "text" as const }];
   const reasoningSummary = ["thinking"];
-  thread.turns[0]!.items = [
+  thread.turns[0].items = [
     { clientId: null, content: userContent, id: "user-canonical", type: "userMessage" },
     { clientId: null, content: userContent, id: "item-1", type: "userMessage" },
     { content: [], id: "rs-canonical", summary: reasoningSummary, type: "reasoning" },
     { content: [], id: "item-2", summary: reasoningSummary, type: "reasoning" },
-    thread.turns[0]!.items[0]!,
+    thread.turns[0].items[0],
   ];
 
   const scope = createCodexTranscriptProviderThreadScopeObservation(thread, context);
@@ -295,7 +295,7 @@ test("complete provider scopes normalize positional snapshot aliases before admi
 });
 
 test("one completed provider turn becomes one normalized replacement scope", () => {
-  const turn = providerThread().turns[0]!;
+  const turn = providerThread().turns[0];
   const scope = createCodexTranscriptProviderTurnScopeObservation({
     context,
     threadId: "thread",

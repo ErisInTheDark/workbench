@@ -37,9 +37,9 @@ test("an approved sign-in yields the runtime and control keys after pending poll
   const signIn = await startOpenDesignSignIn(options(fetcher));
   assert.deepEqual([signIn.url, signIn.userCode, signIn.expiresAt], [DEVICE.activationUrl, "ABCD-EFGH", Date.parse(DEVICE.expiresAt)]);
   assert.deepEqual(await signIn.approval, { runtimeKey: "sk-amr-r", controlKey: "vela_ctrl_c", email: "me@example.com", uid: "u1" });
-  assert.deepEqual(sent[0]!.body, { cliVersion: "0.1.4", host: "desk", profile: "prod" });
-  assert.ok(sent[1]!.url.endsWith("/device-authorizations/dev%201/token"));
-  assert.deepEqual(sent[1]!.body, { deviceSecret: "secret" });
+  assert.deepEqual(sent[0].body, { cliVersion: "0.1.4", host: "desk", profile: "prod" });
+  assert.ok(sent[1].url.endsWith("/device-authorizations/dev%201/token"));
+  assert.deepEqual(sent[1].body, { deviceSecret: "secret" });
 });
 
 test("a denied or vanished sign-in ends with an error instead of polling on", async () => {

@@ -189,5 +189,5 @@ test("retention failures surface at the owner", async () => {
     console.error = original;
   }
   assert.equal(messages.length, 1);
-  assert.match(stripTerminalStyle(messages[0]!),/^ DB retention failed\n DB retention Error: retention exploded/u);
+  assert.match(stripTerminalStyle(messages[0]),/^ DB retention failed\n DB retention Error: retention exploded/u);
 });

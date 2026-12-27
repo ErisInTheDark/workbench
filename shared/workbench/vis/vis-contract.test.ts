@@ -21,7 +21,7 @@ test("a dragged reference stays one token whatever its id holds", () => {
 
 function read(controls: Record<string, string>) {
   const [open, locked = ""] = formatVisControls({ controls, live: true, path: "a.tsx" }).split("Locked by the user");
-  return { open: open!, locked };
+  return { open: open, locked };
 }
 
 test("a locked question is listed with its pick, apart from the open ones", () => {
@@ -44,7 +44,7 @@ test("a question locked on its untouched default is still listed", () => {
 });
 
 const story = (questions: Array<{ id: string; values: string[] }>) => ({
-  id: "s", title: "s", view: null, states: [], questions: questions.map(question => ({ ...question, label: question.id, picked: question.values[0]! })),
+  id: "s", title: "s", view: null, states: [], questions: questions.map(question => ({ ...question, label: question.id, picked: question.values[0] })),
 });
 
 test("a read drops every stored control the full page never read, a baked question's lock and marks included", () => {

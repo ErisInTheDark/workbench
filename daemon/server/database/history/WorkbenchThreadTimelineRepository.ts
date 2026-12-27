@@ -9,7 +9,6 @@ import type Database from "better-sqlite3";
 import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository.ts";
 import { z } from "workbench-shared/schema";
 import { readWorkbenchDeferredCall } from "workbench-shared/workbench/mcp/mcp-server-settings";
-import type { WorkbenchHarness } from "workbench-shared/types";
 import { THREAD_STATE_TOOL } from "workbench-shared/workbench/thread/workflow-modes";
 import { conformToZodSchema } from "workbench-shared/workbench/zod-schema-conformer";
 import { cumulativeUsage, type WorkbenchCumulativeTokenUsage } from "workbench-shared/workbench/stats/workbench-stats-usage";
@@ -263,7 +262,7 @@ export default class WorkbenchThreadTimelineRepository {
       expiredTurns: (this.database.prepare(
         "SELECT COUNT(*) AS count FROM thread_turn_payload_retention r JOIN thread_turns t ON t.id = r.turn_id WHERE t.thread_id = ?",
       ).get(threadId) as { count: number }).count,
-      harness: thread.harness_id as WorkbenchHarness | null,
+      harness: thread.harness_id,
       modelWait: range.until === null && (range.window ?? 0) === 0 ? this.#modelWait(threadId) : null,
       responses: this.#responses(turns),
       threadId,
@@ -569,7 +568,7 @@ export default class WorkbenchThreadTimelineRepository {
   /** Usage for the turns this window actually shows, with their real end, so cost lands where each turn ended. */
   #turns(items: readonly ItemRow[], now: number): ThreadTimelineTurn[] {
     if (!items.length) return [];
-    return this.#turnRange(items[0]!.thread_id, items[0]!.turn_index, items.at(-1)!.turn_index, now);
+    return this.#turnRange(items[0].thread_id, items[0].turn_index, items.at(-1)!.turn_index, now);
   }
 
   /** Recorded timing and usage of every model response in these turns, oldest request first. */
@@ -616,7 +615,7 @@ export default class WorkbenchThreadTimelineRepository {
       endedAt: row.ended_at,
       model: row.model,
       modelIsMixed: Boolean(row.model_is_mixed),
-      provider: row.harness_id as WorkbenchHarness,
+      provider: row.harness_id,
       session: row.native_thread_id,
       turnId: row.turn_id,
       turnIndex: row.turn_index,

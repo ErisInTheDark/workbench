@@ -96,7 +96,7 @@ export async function verifyNativeSidecarArtifact(
   const bytes = await fs.readFile(executable);
   if (createHash("sha256").update(bytes).digest("hex") !== artifact.sha256) throw new Error(`The ${label} executable does not match its manifest.`);
   if (await nativeSidecarSourceHash(source) !== artifact.sourceHash) {
-    const message = `${label[0]!.toUpperCase()}${label.slice(1)} sources changed; rebuild the bundled executable with pnpm ${buildScript}.`;
+    const message = `${label[0].toUpperCase()}${label.slice(1)} sources changed; rebuild the bundled executable with pnpm ${buildScript}.`;
     if (!onSourceDrift) throw new Error(message);
     onSourceDrift(message);
   }

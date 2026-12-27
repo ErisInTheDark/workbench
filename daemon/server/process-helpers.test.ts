@@ -45,11 +45,11 @@ test("lowering an agent's priority after it already exited is quiet; other failu
   const fake = (code: string) => () => {
     throw Object.assign(new Error(`set failed ${code}`), { code: "ERR_SYSTEM_ERROR", info: { code } });
   };
-  lowerAgentProcessPriority({ pid: 4242 } as ChildProcess, entry => warnings.push(plainProcessLog(entry)), fake("ESRCH"));
+  lowerAgentProcessPriority({ pid: 4242 }, entry => warnings.push(plainProcessLog(entry)), fake("ESRCH"));
   assert.equal(warnings.length, 0);
-  lowerAgentProcessPriority({ pid: 4242 } as ChildProcess, entry => warnings.push(plainProcessLog(entry)), fake("EACCES"));
+  lowerAgentProcessPriority({ pid: 4242 }, entry => warnings.push(plainProcessLog(entry)), fake("EACCES"));
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0]!, /pid 4242.*set failed EACCES/u);
+  assert.match(warnings[0], /pid 4242.*set failed EACCES/u);
 });
 
 test("Windows retirement closes an owned child and its descendant", {

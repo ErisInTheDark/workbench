@@ -160,7 +160,7 @@ test("agent messages join or open a run; the parent's messages and MCP events st
   assert.deepEqual(mixed.map(block => [block.kind, block.kind === "agentMessageSequence" && block.fromParent === true]), [
     ["activityRun", false], ["agentMessageSequence", true],
   ]);
-  assert.deepEqual(getRenderableBlockItems(mixed[1]!).map(item => item.id), ["steer", "more"]);
+  assert.deepEqual(getRenderableBlockItems(mixed[1]).map(item => item.id), ["steer", "more"]);
 });
 
 test("messages to the parent stay their own rows, wherever they are sent", () => {

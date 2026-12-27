@@ -260,9 +260,9 @@ function readLayout(graph: HeapSnapshotGraph) {
   if (!layout.nodeCount) throw new Error("Heap snapshot has no nodes.");
   const firstEdge = new Uint32Array(layout.nodeCount + 1);
   for (let node = 0; node < layout.nodeCount; node += 1) {
-    firstEdge[node + 1] = firstEdge[node]! + nodes[node * nodeWidth + layout.nodeEdgeCount]!;
+    firstEdge[node + 1] = firstEdge[node] + nodes[node * nodeWidth + layout.nodeEdgeCount];
   }
-  if (firstEdge[layout.nodeCount]! * edgeWidth > edges.length) throw new Error("Heap snapshot edge table is shorter than its nodes claim.");
+  if (firstEdge[layout.nodeCount] * edgeWidth > edges.length) throw new Error("Heap snapshot edge table is shorter than its nodes claim.");
   return { ...layout, firstEdge, weakEdgeType: layout.edgeTypes.indexOf("weak") };
 }
 
@@ -272,12 +272,12 @@ type Layout = ReturnType<typeof readLayout>;
 function strongEdgeTarget(graph: HeapSnapshotGraph, layout: Layout, edge: number) {
   const offset = edge * layout.edgeWidth;
   if (graph.edges[offset + layout.edgeType] === layout.weakEdgeType) return -1;
-  const target = Math.floor(graph.edges[offset + layout.edgeTo]! / layout.nodeWidth);
+  const target = Math.floor(graph.edges[offset + layout.edgeTo] / layout.nodeWidth);
   return target < layout.nodeCount ? target : -1;
 }
 
 function strongEdgeTargets(graph: HeapSnapshotGraph, layout: Layout, node: number, visit: (target: number, edge: number) => void) {
-  for (let edge = layout.firstEdge[node]!; edge < layout.firstEdge[node + 1]!; edge += 1) {
+  for (let edge = layout.firstEdge[node]; edge < layout.firstEdge[node + 1]; edge += 1) {
     const target = strongEdgeTarget(graph, layout, edge);
     if (target >= 0) visit(target, edge);
   }
@@ -295,9 +295,9 @@ function postOrder(graph: HeapSnapshotGraph, layout: Layout) {
   while (stack.length) {
     const node = stack.at(-1)!;
     let descended = false;
-    while (cursor[node]! < layout.firstEdge[node + 1]!) {
-      const target = strongEdgeTarget(graph, layout, cursor[node]!);
-      cursor[node]! += 1;
+    while (cursor[node] < layout.firstEdge[node + 1]) {
+      const target = strongEdgeTarget(graph, layout, cursor[node]);
+      cursor[node] += 1;
       if (target < 0 || visited[target]) continue;
       visited[target] = 1;
       cursor[target] = layout.firstEdge[target]!;
@@ -319,16 +319,16 @@ function immediateDominators(graph: HeapSnapshotGraph, layout: Layout, order: re
   const predecessorStart = new Uint32Array(reachable + 1);
   for (const node of order) {
     strongEdgeTargets(graph, layout, node, (target) => {
-      if (position[target]! >= 0) predecessorStart[position[target]! + 1]! += 1;
+      if (position[target] >= 0) predecessorStart[position[target] + 1] += 1;
     });
   }
-  for (let index = 0; index < reachable; index += 1) predecessorStart[index + 1]! += predecessorStart[index]!;
-  const predecessors = new Uint32Array(predecessorStart[reachable]!);
+  for (let index = 0; index < reachable; index += 1) predecessorStart[index + 1] += predecessorStart[index];
+  const predecessors = new Uint32Array(predecessorStart[reachable]);
   const fill = predecessorStart.slice(0, reachable);
   for (const node of order) {
     strongEdgeTargets(graph, layout, node, (target) => {
-      const at = position[target]!;
-      if (at >= 0) predecessors[fill[at]!++] = position[node]!;
+      const at = position[target];
+      if (at >= 0) predecessors[fill[at]++] = position[node]!;
     });
   }
   const root = reachable - 1;
@@ -347,8 +347,8 @@ function immediateDominators(graph: HeapSnapshotGraph, layout: Layout, order: re
     changed = false;
     for (let at = root - 1; at >= 0; at -= 1) {
       let candidate = -1;
-      for (let index = predecessorStart[at]!; index < predecessorStart[at + 1]!; index += 1) {
-        const predecessor = predecessors[index]!;
+      for (let index = predecessorStart[at]; index < predecessorStart[at + 1]; index += 1) {
+        const predecessor = predecessors[index];
         if (dominator[predecessor] === -1) continue;
         candidate = candidate === -1 ? predecessor : intersect(predecessor, candidate);
       }
@@ -365,16 +365,16 @@ const SYNTHETIC_CLASS = "(synthetic)";
 
 /** DOM wrapper names embed their markup, class lists and line breaks included; whitespace never tells classes apart. */
 function nodeClass(graph: HeapSnapshotGraph, layout: Layout, node: number) {
-  const type = layout.nodeTypes[graph.nodes[node * layout.nodeWidth + layout.nodeType]!] ?? "unknown";
+  const type = layout.nodeTypes[graph.nodes[node * layout.nodeWidth + layout.nodeType]] ?? "unknown";
   return type === "object" || type === "native"
-    ? (graph.strings[graph.nodes[node * layout.nodeWidth + layout.nodeName]!] ?? "(unknown)").replace(/\s+/gu, " ").trim()
+    ? (graph.strings[graph.nodes[node * layout.nodeWidth + layout.nodeName]] ?? "(unknown)").replace(/\s+/gu, " ").trim()
     : `(${type})`;
 }
 
 function edgeLabel(graph: HeapSnapshotGraph, layout: Layout, edge: number) {
   const offset = edge * layout.edgeWidth;
-  const type = layout.edgeTypes[graph.edges[offset + layout.edgeType]!];
-  const name = graph.edges[offset + layout.edgeName]!;
+  const type = layout.edgeTypes[graph.edges[offset + layout.edgeType]];
+  const name = graph.edges[offset + layout.edgeName];
   return type === "element" || type === "hidden" ? `[${name}]` : `.${graph.strings[name] ?? name}`;
 }
 
@@ -388,7 +388,7 @@ function shortestPathParents(graph: HeapSnapshotGraph, layout: Layout) {
   queue[tail++] = 0;
   parent[0] = 0;
   while (head < tail) {
-    const node = queue[head++]!;
+    const node = queue[head++];
     strongEdgeTargets(graph, layout, node, (target, edge) => {
       if (parent[target] !== -1) return;
       parent[target] = node;
@@ -407,7 +407,7 @@ function retainerPath(graph: HeapSnapshotGraph, layout: Layout, parents: ReturnT
   const first = Math.max(0, hops.findIndex((hop) => nodeClass(graph, layout, hop) !== SYNTHETIC_CLASS));
   const start = hops[first];
   if (start === undefined) return "(root)";
-  const labels = hops.slice(first + 1).map((hop) => edgeLabel(graph, layout, parents.parentEdge[hop]!));
+  const labels = hops.slice(first + 1).map((hop) => edgeLabel(graph, layout, parents.parentEdge[hop]));
   const shown = labels.length > MAX_PATH_HOPS
     ? [...labels.slice(0, MAX_PATH_HOPS / 2), "...", ...labels.slice(-MAX_PATH_HOPS / 2)]
     : labels;
@@ -416,14 +416,14 @@ function retainerPath(graph: HeapSnapshotGraph, layout: Layout, parents: ReturnT
 
 export function summarizeHeapSnapshot(graph: HeapSnapshotGraph): HeapSnapshotSummary {
   const layout = readLayout(graph);
-  const selfSize = (node: number) => graph.nodes[node * layout.nodeWidth + layout.nodeSelfSize]!;
+  const selfSize = (node: number) => graph.nodes[node * layout.nodeWidth + layout.nodeSelfSize];
   const { order, position } = postOrder(graph, layout);
   const dominator = immediateDominators(graph, layout, order, position);
 
   const retained = new Float64Array(order.length);
-  for (let at = 0; at < order.length; at += 1) retained[at] = selfSize(order[at]!);
+  for (let at = 0; at < order.length; at += 1) retained[at] = selfSize(order[at]);
   for (let at = 0; at < order.length - 1; at += 1) {
-    if (dominator[at]! >= 0) retained[dominator[at]!]! += retained[at]!;
+    if (dominator[at] >= 0) retained[dominator[at]] += retained[at];
   }
 
   const classIds = new Map<string, number>();
@@ -438,7 +438,7 @@ export function summarizeHeapSnapshot(graph: HeapSnapshotGraph): HeapSnapshotSum
       classIds.set(name, id);
     }
     nodeClassId[node] = id;
-    const type = layout.nodeTypes[graph.nodes[node * layout.nodeWidth + layout.nodeType]!] ?? "unknown";
+    const type = layout.nodeTypes[graph.nodes[node * layout.nodeWidth + layout.nodeType]] ?? "unknown";
     const entry = types.get(type) ?? { bytes: 0, count: 0 };
     entry.bytes += selfSize(node);
     entry.count += 1;
@@ -452,8 +452,8 @@ export function summarizeHeapSnapshot(graph: HeapSnapshotGraph): HeapSnapshotSum
   const classRetained = new Float64Array(names.length);
   const largest = new Int32Array(names.length).fill(-1);
   for (let node = 0; node < layout.nodeCount; node += 1) {
-    count[nodeClassId[node]!]! += 1;
-    shallow[nodeClassId[node]!]! += selfSize(node);
+    count[nodeClassId[node]] += 1;
+    shallow[nodeClassId[node]] += selfSize(node);
   }
   // A class's retained bytes count only its outermost instances in the dominator tree, so nesting is not double counted.
   const children = dominatorChildren(dominator);
@@ -461,20 +461,20 @@ export function summarizeHeapSnapshot(graph: HeapSnapshotGraph): HeapSnapshotSum
   const stack: Array<{ at: number; exit: boolean }> = [{ at: order.length - 1, exit: false }];
   while (stack.length) {
     const { at, exit } = stack.pop()!;
-    const id = nodeClassId[order[at]!]!;
+    const id = nodeClassId[order[at]];
     if (exit) {
-      open[id]! -= 1;
+      open[id] -= 1;
       continue;
     }
-    if (open[id] === 0) classRetained[id]! += retained[at]!;
-    if (largest[id] === -1 || retained[at]! > retained[position[largest[id]!]!]!) largest[id] = order[at]!;
-    open[id]! += 1;
+    if (open[id] === 0) classRetained[id] += retained[at];
+    if (largest[id] === -1 || retained[at] > retained[position[largest[id]]]) largest[id] = order[at]!;
+    open[id] += 1;
     stack.push({ at, exit: true });
-    for (let index = children.start[at]!; index < children.start[at + 1]!; index += 1) stack.push({ at: children.list[index]!, exit: false });
+    for (let index = children.start[at]; index < children.start[at + 1]; index += 1) stack.push({ at: children.list[index], exit: false });
   }
 
   const constructors = names
-    .map((name, id) => ({ count: count[id]!, id, name, retainedBytes: classRetained[id]!, shallowBytes: shallow[id]! }))
+    .map((name, id) => ({ count: count[id], id, name, retainedBytes: classRetained[id], shallowBytes: shallow[id] }))
     .filter(({ name }) => name !== SYNTHETIC_CLASS)
     .sort((left, right) => right.retainedBytes - left.retainedBytes)
     .slice(0, TOP_CONSTRUCTORS);
@@ -484,7 +484,7 @@ export function summarizeHeapSnapshot(graph: HeapSnapshotGraph): HeapSnapshotSum
     nodeCount: layout.nodeCount,
     retainers: constructors.slice(0, RETAINER_PATHS)
       .filter(({ id }) => largest[id] !== -1)
-      .map(({ id, name }) => ({ name, path: retainerPath(graph, layout, parents, largest[id]!) })),
+      .map(({ id, name }) => ({ name, path: retainerPath(graph, layout, parents, largest[id]) })),
     totalBytes,
     types: [...types].map(([type, entry]) => ({ type, ...entry })).sort((left, right) => right.bytes - left.bytes),
     unreachableCount: layout.nodeCount - order.length,
@@ -495,10 +495,10 @@ export function summarizeHeapSnapshot(graph: HeapSnapshotGraph): HeapSnapshotSum
 function dominatorChildren(dominator: Int32Array) {
   const root = dominator.length - 1;
   const start = new Uint32Array(dominator.length + 1);
-  for (let at = 0; at < root; at += 1) if (dominator[at]! >= 0) start[dominator[at]! + 1]! += 1;
-  for (let at = 0; at < dominator.length; at += 1) start[at + 1]! += start[at]!;
-  const list = new Uint32Array(start[dominator.length]!);
+  for (let at = 0; at < root; at += 1) if (dominator[at] >= 0) start[dominator[at] + 1] += 1;
+  for (let at = 0; at < dominator.length; at += 1) start[at + 1] += start[at];
+  const list = new Uint32Array(start[dominator.length]);
   const fill = start.slice(0, dominator.length);
-  for (let at = 0; at < root; at += 1) if (dominator[at]! >= 0) list[fill[dominator[at]!]!++] = at;
+  for (let at = 0; at < root; at += 1) if (dominator[at] >= 0) list[fill[dominator[at]]++] = at;
   return { list, start };
 }

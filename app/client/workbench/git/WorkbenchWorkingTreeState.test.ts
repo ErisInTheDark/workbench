@@ -121,10 +121,10 @@ test("effect reactivation fences retired reads and starts a fresh single reader"
   state.dispose();
   state.activate();
   const current = state.refresh();
-  reads[0]!({ errors: [], repositories: [] });
+  reads[0]({ errors: [], repositories: [] });
   await retired;
   assert.equal(reads.length, 2);
-  reads[1]!(repositoryData());
+  reads[1](repositoryData());
   await current;
   assert.equal(state.repository?.rootId, "r");
   state.dispose();

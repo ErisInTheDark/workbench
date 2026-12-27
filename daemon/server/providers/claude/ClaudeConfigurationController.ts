@@ -174,7 +174,7 @@ export default class ClaudeConfigurationController {
     let next = 0;
     const work = async () => {
       while (next < models.length) {
-        const model = models[next++]!;
+        const model = models[next++];
         try {
           found.push(await this.capability(model));
         } catch (error) {

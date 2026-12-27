@@ -248,7 +248,7 @@ function WorkbenchInlineFormatController(
       return null;
     }
 
-    const childMarks = getMarksFromInlineWrapper(childElements[0]!, { requireEmpty });
+    const childMarks = getMarksFromInlineWrapper(childElements[0], { requireEmpty });
     return childMarks ? normalizeInlineMarks([mark, ...childMarks]) : null;
   }
 
@@ -267,7 +267,7 @@ function WorkbenchInlineFormatController(
     let deepestWrapper: HTMLElement = wrapper;
     while (true) {
       const childElements = Array.from(deepestWrapper.children).filter((child): child is HTMLElement => child instanceof HTMLElement);
-      if (childElements.length !== 1 || !getMarksFromInlineWrapper(childElements[0]!, { requireEmpty: false })) {
+      if (childElements.length !== 1 || !getMarksFromInlineWrapper(childElements[0], { requireEmpty: false })) {
         break;
       }
 
@@ -809,7 +809,7 @@ function WorkbenchInlineFormatController(
     const remove = semantic.length > 0 && semantic.every((leaf) => leaf.type === "text" && leaf.marks.some((mark) => areInlineMarksEqual(mark, target)));
     options.syncEditorAfterStructuralChange(() => {
       containers.forEach((container, index) => {
-        rebuildInlineRunContainer(container, normalizeInlineLeaves(leaves[index]!.map((leaf): InlineLeaf => leaf.type !== "text" ? leaf : {
+        rebuildInlineRunContainer(container, normalizeInlineLeaves(leaves[index].map((leaf): InlineLeaf => leaf.type !== "text" ? leaf : {
           ...leaf,
           marks: remove
             ? leaf.marks.filter((mark) => !areInlineMarksEqual(mark, target))

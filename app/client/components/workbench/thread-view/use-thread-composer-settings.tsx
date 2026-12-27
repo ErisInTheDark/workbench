@@ -155,7 +155,7 @@ export default function useThreadComposerSettings({
   const applyDirectSettingsChange = (nextSettings: WorkbenchComposerSettings, applyCustomChange: () => void) => {
     if (slot && onSlotSettingsChange) {
       onSlotSettingsChange(nextSettings);
-      composerProfileController.selectCustom(slot, nextSettings);
+      void composerProfileController.selectCustom(slot, nextSettings);
       return;
     }
     applyCustomChange();

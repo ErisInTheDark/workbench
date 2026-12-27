@@ -245,7 +245,7 @@ test("commenting with a collapsed caret adds a comment line after the block", ()
   assert.equal(await panel.save(), "one\n<!-- needs work -->\n\ntwo\n");
 
   const [thread] = panel.panel.comments.getSnapshot().threads;
-  panel.panel.comments.resolve(thread!.id);
+  panel.panel.comments.resolve(thread.id);
   assert.equal(await panel.save(), "one\n\ntwo\n");
 }));
 
@@ -264,8 +264,8 @@ test("comment threads keep their authors and exact source", () => withPanel("tex
 test("editing a note's author or body rewrites only that note, and an emptied body keeps it", () => withPanel("one\n<!-- @chiri: first --><!-- second -->\n", async panel => {
   panel.panel.comments.refresh();
   const [thread] = panel.panel.comments.getSnapshot().threads;
-  panel.panel.comments.editComment(thread!.id, 1, { author: "Lily Pad", body: "second" });
+  panel.panel.comments.editComment(thread.id, 1, { author: "Lily Pad", body: "second" });
   assert.equal(await panel.save(), "one\n<!-- @chiri: first -->\n<!-- [Lily Pad]: second -->\n");
-  panel.panel.comments.editComment(thread!.id, 0, { author: "chiri", body: "  " });
+  panel.panel.comments.editComment(thread.id, 0, { author: "chiri", body: "  " });
   assert.equal(await panel.save(), "one\n<!-- @chiri: first -->\n<!-- [Lily Pad]: second -->\n");
 }));

@@ -363,8 +363,8 @@ test("cold native thread lookup admits exact metadata before public request rout
     assert.notEqual(identity.threadId, "unobserved");
     assert.equal((routed.request.params as { threadId: string }).threadId, "unobserved");
     assert.equal(requests.length, 1);
-    assert.equal(requests[0]!.method, "thread/read");
-    assert.equal((requests[0]!.params as { includeTurns: boolean }).includeTurns, false);
+    assert.equal(requests[0].method, "thread/read");
+    assert.equal((requests[0].params as { includeTurns: boolean }).includeTurns, false);
     await harnesses.resolveThreadIdentity({ harness: "codex", threadId: identity.threadId });
     assert.equal(requests.length, 1);
     assert.equal((database.prepare("SELECT COUNT(*) AS count FROM thread_items").get() as { count: number }).count, 0);
@@ -408,7 +408,7 @@ test("repeated provider catalogues admit only new identity evidence without hidi
     assert.equal(fixture.admissions(), initialAdmissions, "Unchanged catalogues must not queue database admission");
 
     message.clientId = "new-client";
-    thread.workbenchTurnHistory[0]!.itemTimeline = [{
+    thread.workbenchTurnHistory[0].itemTimeline = [{
       itemId: message.id, aliases: ["retained-message"], firstSeenAt: 1, lastSeenAt: 2, startedAt: 1, completedAt: 2,
     }];
     await admit();
@@ -464,7 +464,7 @@ for (const route of ["catalogue", "event", "recorder"] as const) {
         nativeLocation: native.nativeLocation, nativeThreadId: native.nativeThreadId, nativeTurnId: native.nativeTurnId,
         state: "completed", createdAt: 1, startedAt: 1, endedAt: 2, durationMs: 1,
       }, {
-        kind: "item", threadId: parent.threadId, turnId: turn.turnId, publicItemId: recorded!.itemId,
+        kind: "item", threadId: parent.threadId, turnId: turn.turnId, publicItemId: recorded.itemId,
         lifecycle: "completed", observedAt: 3, item: toWorkbenchCodexItem({ ...message, id: "item-1" }),
       }]);
       const before = database.prepare("SELECT * FROM thread_items").all();
@@ -584,10 +584,10 @@ test("provider event batches admit starts before deltas without storing pending 
     ];
     await admitProviderNotifications(owners, native, events);
     const mapped = events.map((event) => mapProviderNotification(owners, native, event));
-    assert.equal((mapped[0]!.params as { threadId: string }).threadId, parent.threadId);
-    assert.equal((mapped[1]!.params as { item: ThreadItem }).item.id, (mapped[2]!.params as { itemId: string }).itemId);
+    assert.equal((mapped[0].params as { threadId: string }).threadId, parent.threadId);
+    assert.equal((mapped[1].params as { item: ThreadItem }).item.id, (mapped[2].params as { itemId: string }).itemId);
     const writes = database.prepare("SELECT total_changes() AS count").get();
-    await admitProviderNotifications(owners, native, [events[2]!]);
+    await admitProviderNotifications(owners, native, [events[2]]);
     assert.deepEqual(database.prepare("SELECT total_changes() AS count").get(), writes);
   } finally {
     owners.items.dispose();
@@ -676,16 +676,10 @@ test("socket reload preserves canonical publications without resolving their ide
     OPEN: 1, readyState: 1, close() {}, on() {}, once() {},
     send(data, callback) { emitted.push(JSON.parse(String(data))); now += 500; callback?.(); },
   };
-  const harnesses = new WorkbenchHarnessController({
-    identities: owners.threads,
-    providers: {
-      get: () => { throw new Error("Canonical publications must not call the provider"); },
-    },
-  });
   const create = (initialState?: ReturnType<WorkbenchWebSocketRequestController["detachForReload"]>) => (
     new WorkbenchWebSocketRequestController({
       reportDelivery: (delivery) => controller.completeDelivery(delivery),
-      harnesses, identities: owners, initialState,
+      identities: owners, initialState,
       now: () => now,
       setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout>, clearTimeout() {},
       reload: { getReloadDirtSnapshot: () => ({ dirtyScopes: [], error: null, pendingScopes: [] }), subscribeReloadDirt: () => () => {} },
@@ -768,7 +762,7 @@ test("provider item admission preserves opaque content and enables synchronous p
       { type: "userMessage", id: "workbench:steer-history:failed:native-parent:request",
         clientId: null, content: [{ type: "text", text: "retained steer", text_elements: [] }] },
     ];
-    assert.throws(() => mapProviderThreadItem(owners, native, source[0]!), /not been admitted/iu);
+    assert.throws(() => mapProviderThreadItem(owners, native, source[0]), /not been admitted/iu);
     const projected = await admitProviderThreadItems(owners, native, source);
     assert.equal(fixture.admissions(), 1);
     assert.equal(new Set(projected.map((item) => item.id)).size, source.length);
@@ -934,7 +928,7 @@ test("thread metadata maps known parents without admitting unsupported fork ance
     if (withHistory.method !== "thread/started") throw new Error("Expected thread metadata");
     assert.deepEqual(readWorkbenchTurnHistory(withHistory.params.thread), [{
       ...history[0], turnId: childTurn.turnId, itemIds: [childItem!.id],
-      itemTimeline: [{ ...history[0]!.itemTimeline![0], itemId: childItem!.id }],
+      itemTimeline: [{ ...history[0].itemTimeline![0], itemId: childItem!.id }],
     }]);
   } finally {
     fixture.owners.items.dispose();
@@ -1038,10 +1032,10 @@ for (const evidence of ["provisional", "retained-collision", "client-only"] as c
         method: "workbench/thread/page/read", params: { threadId: native.nativeThreadId, cursor: null },
       }, { id: 1, result: { thread: providerThread, steerEntries: [entry, failed], questionnaireEntries: [], browseResultEntries: [] } });
       const result = response.result as { thread: Thread; steerEntries: Array<{ itemId: string; canonicalItemId: string | null }> };
-      assert.equal(result.steerEntries[0]!.itemId, message!.id);
+      assert.equal(result.steerEntries[0].itemId, message!.id);
       assert.deepEqual(readWorkbenchTurnHistory(result.thread)![0]!.itemIds, [message!.id]);
-      assert.equal(result.steerEntries[0]!.canonicalItemId, entry.canonicalItemId === null ? null : message!.id);
-      assert.notEqual(result.steerEntries[1]!.itemId, message!.id, "Unsent history remains a separate durable fact");
+      assert.equal(result.steerEntries[0].canonicalItemId, entry.canonicalItemId === null ? null : message!.id);
+      assert.notEqual(result.steerEntries[1].itemId, message!.id, "Unsent history remains a separate durable fact");
       if (retainedWrongId) {
         assert.ok(database.prepare("SELECT id FROM workbench_transcript_item_identities WHERE id = ?").get(retainedWrongId),
           "Projection must not delete unrelated identity rows to hide the collision");
@@ -1049,7 +1043,7 @@ for (const evidence of ["provisional", "retained-collision", "client-only"] as c
       await admitNativeTranscriptObservations(owners, [{ kind: "steer", entry, observedAt: 2 }]);
       assert.equal(mapNativeTranscriptObservation(owners, native, { kind: "steer", entry, observedAt: 2 }).kind, "steer");
       assert.deepEqual(new Set((database.prepare("SELECT id FROM workbench_transcript_item_identities").all() as Array<{ id: string }>).map(({ id }) => id)),
-        new Set([message!.id, result.steerEntries[1]!.itemId, ...(retainedWrongId ? [retainedWrongId] : [])]));
+        new Set([message!.id, result.steerEntries[1].itemId, ...(retainedWrongId ? [retainedWrongId] : [])]));
     } finally { owners.items.dispose(); owners.threads.dispose(); database.close(); }
   });
 }

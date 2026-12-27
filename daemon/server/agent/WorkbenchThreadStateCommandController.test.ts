@@ -34,7 +34,7 @@ function fixture(ledger: WorkflowLedgerEntry[] = [], {
   titleFails = false, title = "Title", listed = [] as readonly string[], admitFails = false, backupFails = false, backedUp = true,
   openQuestionnaires = [] as readonly WorkbenchBackgroundQuestionnaire[],
   agent = { namedBy: "self", name: "lumi" } as WorkbenchThreadAgentName,
-  claim = (candidates: readonly string[], _currentName: string | null): WorkbenchThreadAgentNameClaim => ({ kind: "named", name: candidates[0]! }),
+  claim = (candidates: readonly string[], _currentName: string | null): WorkbenchThreadAgentNameClaim => ({ kind: "named", name: candidates[0] }),
 } = {}) {
   const applied: string[] = [];
   const controller = new WorkbenchThreadStateCommandController({

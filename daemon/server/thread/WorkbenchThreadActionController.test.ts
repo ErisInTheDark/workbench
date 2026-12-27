@@ -248,11 +248,11 @@ test("a user ending a vis from its card records a Workbench vis end item in the 
   assert.deepEqual(await f.controller.handle("thread/vis/end", { threadId: "native-thread", sessionId }), { ok: true });
   assert.equal(f.recorded.length, 1);
   const [observation] = f.recorded as Array<{ kind: string; threadId: string; turnId: string; lifecycle: string; item: Record<string, unknown> }>;
-  assert.equal(observation!.kind, "item");
-  assert.equal(observation!.threadId, "wb-thread");
-  assert.equal(observation!.turnId, "wb-turn-latest");
-  assert.equal(observation!.lifecycle, "completed");
-  assert.deepEqual({ ...observation!.item, id: "" }, { type: "visEnd", id: "", sessionId, path: "mock.tsx" });
+  assert.equal(observation.kind, "item");
+  assert.equal(observation.threadId, "wb-thread");
+  assert.equal(observation.turnId, "wb-turn-latest");
+  assert.equal(observation.lifecycle, "completed");
+  assert.deepEqual({ ...observation.item, id: "" }, { type: "visEnd", id: "", sessionId, path: "mock.tsx" });
 
   f.owners.vis.endById = async () => { throw new Error("That vis session is no longer live."); };
   await assert.rejects(f.controller.handle("thread/vis/end", { threadId: "wb-thread", sessionId }), /no longer live/);
@@ -437,7 +437,7 @@ test("a held message that fails routing fails its hold, never its already-answer
     threadId: "wb-thread", clientMessageId: "message", intent: "continue",
     input: [{ type: "text", text: "/review", text_elements: [] }], context: { activatedSkillPaths: ["C:/gone/stale/SKILL.md"] },
   });
-  await assert.rejects(f.admitted[0]!.route(), WorkbenchSkillActivationMismatchError);
+  await assert.rejects(f.admitted[0].route(), WorkbenchSkillActivationMismatchError);
 });
 
 test("a badge-less send bounces on any cause due when it arrives, published or not, and never while a questionnaire takes it as a virtual steer", async () => {
@@ -566,7 +566,7 @@ test("stop without a questionnaire still marks the thread stopped after interrup
   const f = fixture();
   await f.controller.handle("thread/stop", { threadId: "wb-thread", turnId: "wb-turn", intent: "stop" });
   assert.deepEqual(f.stopOrder, ["interrupt", "settle", "mutation"]);
-  assert.ok("method" in f.mutations[0]!);
+  assert.ok("method" in f.mutations[0]);
   assert.equal(f.mutations[0].method, "workbench/thread-state/stop");
   assert.equal("requestKey" in f.mutations[0], false);
   assert.deepEqual(f.halts, ["wb-thread:userStopped:interrupt,settle,mutation"], "the user's stop halts subagents once it is stopped");
@@ -596,7 +596,7 @@ test("compact opens compaction first, then holds a sidebar thread's waiting ques
   const f = compactFixture(threadWaitingOnQuestion);
   await f.controller.handle("thread/compact", { threadId: "wb-thread" });
   assert.deepEqual(f.stopOrder, ["compact", "mutation"]);
-  assert.ok("requestKey" in f.mutations[0]!);
+  assert.ok("requestKey" in f.mutations[0]);
   assert.equal(f.mutations[0].requestKey, "live-question");
 });
 
@@ -638,7 +638,7 @@ test("messages a compaction kept for a waiting questionnaire become virtual stee
   assert.deepEqual(kept, ["user"]);
   const holds = f.recorded as Array<{ entry: { entryKey: string; status: string; input: unknown } }>;
   assert.deepEqual(holds.map(hold => [hold.entry.entryKey.startsWith(HELD_STEER_ENTRY_PREFIXES.agentHold), hold.entry.status]), [[true, "pending"]]);
-  assert.equal(readWorkbenchAgentMessageInput(holds[0]!.entry.input as never)?.message, "done");
+  assert.equal(readWorkbenchAgentMessageInput(holds[0].entry.input as never)?.message, "done");
 });
 
 function agentStopFixture(turnStatus: "inProgress" | "interrupted") {
@@ -658,7 +658,7 @@ test("parent-agent stop interrupts the live turn, then dismisses the questionnai
   await f.controller.stopThread(WorkbenchThreadIdSchema.parse("wb-thread"));
   assert.deepEqual(f.interrupts, ["wb-thread"]);
   assert.deepEqual(f.stopOrder, ["interrupt", "settle", "mutation"]);
-  assert.ok("requestKey" in f.mutations[0]!);
+  assert.ok("requestKey" in f.mutations[0]);
   assert.equal(f.mutations[0].requestKey, "waiting-question");
   assert.deepEqual(f.halts, ["wb-thread:parentStopped:interrupt,settle,mutation"]);
 });
@@ -734,10 +734,10 @@ test("a new turn receives the thread's undelivered agent messages oldest first, 
   ] as never;
   await f.controller.resendUndeliveredAgentMessages("wb-thread", "new-turn");
   const sent = f.messages as Array<{ intent: string; expectedTurnId: string; input: Array<{ text: string }>; clientMessageId: string }>;
-  assert.deepEqual(sent.map(message => [message.intent, message.expectedTurnId, message.input[0]!.text.includes("note earlier")]), [
+  assert.deepEqual(sent.map(message => [message.intent, message.expectedTurnId, message.input[0].text.includes("note earlier")]), [
     ["steer", "new-turn", true], ["steer", "new-turn", false],
   ]);
-  assert.ok(sent[1]!.input[0]!.text.includes("note later"));
+  assert.ok(sent[1].input[0].text.includes("note later"));
   assert.ok(sent.every(message => message.clientMessageId !== "old-client"));
   assert.deepEqual((f.recorded as Array<{ publicItemId: string; entry: { status: string } }>)
     .map(entry => [entry.publicItemId, entry.entry.status]), [["earlier", "dismissed"], ["later", "dismissed"]]);
@@ -767,10 +767,10 @@ test("a held agent message is recorded pending on the latest turn, needs the use
   await f.controller.holdAgentMessage("wb-thread", { message: "review is done", senderName: "Rose", senderThreadId: "child" });
   const [held] = f.recorded as Array<{ kind: string; entry: { entryKey: string; status: string; turnId: string; input: Array<{ text: string }> } }>;
   assert.equal(held?.kind, "steer");
-  assert.equal(held!.entry.status, "pending");
-  assert.equal(held!.entry.turnId, "ended-turn");
-  assert.ok(held!.entry.entryKey.startsWith(HELD_STEER_ENTRY_PREFIXES.agentHold));
-  assert.deepEqual(readWorkbenchAgentMessageInput(held!.entry.input as never)?.message, "review is done");
+  assert.equal(held.entry.status, "pending");
+  assert.equal(held.entry.turnId, "ended-turn");
+  assert.ok(held.entry.entryKey.startsWith(HELD_STEER_ENTRY_PREFIXES.agentHold));
+  assert.deepEqual(readWorkbenchAgentMessageInput(held.entry.input as never)?.message, "review is done");
   assert.deepEqual(attention, ["project:wb-thread"]);
 
   const next = fixture();
@@ -781,7 +781,7 @@ test("a held agent message is recorded pending on the latest turn, needs the use
   ] as never;
   await next.controller.resendUndeliveredAgentMessages("wb-thread", "new-turn");
   assert.deepEqual((next.messages as Array<{ intent: string; input: Array<{ text: string }> }>)
-    .map(message => [message.intent, message.input[0]!.text.includes("note waiting")]), [["steer", true]]);
+    .map(message => [message.intent, message.input[0].text.includes("note waiting")]), [["steer", true]]);
   assert.deepEqual((next.recorded as Array<{ publicItemId: string; entry: { status: string } }>)
     .map(entry => [entry.publicItemId, entry.entry.status]), [["waiting", "dismissed"]]);
 });
@@ -817,11 +817,11 @@ test("a reaction-only answer is admitted as the user's steer under its key, and 
 test("a reaction-only answer to a thread with no running turn adopts its admission hold as a reaction hold for the next input, never starting a turn", async () => {
   const { f, input } = reactionFixture(false);
   await f.inbox.liveSteer("wb-thread", { clientMessageId: "workbench-mcp:ask", input }, { otherwise: "hold" });
-  await f.admitted[0]!.route();
+  await f.admitted[0].route();
   assert.deepEqual(f.messages, []);
   const [held] = f.recorded as Array<{ publicItemId: string; entry: { entryKey: string; status: string } }>;
-  assert.deepEqual([held!.publicItemId, held!.entry.status], ["item:admission:workbench-mcp:ask", "pending"], "one bubble stays pending");
-  assert.ok(held!.entry.entryKey.startsWith(HELD_STEER_ENTRY_PREFIXES.reactionHold));
+  assert.deepEqual([held.publicItemId, held.entry.status], ["item:admission:workbench-mcp:ask", "pending"], "one bubble stays pending");
+  assert.ok(held.entry.entryKey.startsWith(HELD_STEER_ENTRY_PREFIXES.reactionHold));
   const opened = await f.controller.withHeldAgentMessages("wb-thread", [{ type: "text", text: "next", text_elements: [] }],
     async carried => ({ result: carried, delivered: true }));
   assert.deepEqual(opened.map(part => part.type === "text" && isWorkbenchQuietAnswerInput([part])), [true, false]);
@@ -952,8 +952,8 @@ test("an agent message to a compacting thread joins its queue as agent-message i
   const sent = { message: "audit pass ready", senderName: "parent agent", senderThreadId: "parent" };
   assert.deepEqual(await f.inbox.agentTurn("wb-thread", { cwd: "C:/project", message: sent }, { holdFor: "user" }), { kind: "queued" });
   assert.equal(within.length, 1);
-  assert.equal(within[0]!.admission, ticket);
-  assert.equal(readWorkbenchAgentMessageInput(within[0]!.input as never)?.message, "audit pass ready");
+  assert.equal(within[0].admission, ticket);
+  assert.equal(readWorkbenchAgentMessageInput(within[0].input as never)?.message, "audit pass ready");
 });
 
 test("overlapping turn starts resend each stranded agent message once", async () => {

@@ -13,7 +13,7 @@ function upstream(chunks: string[]) {
   let hang!: () => void;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
-      if (index < chunks.length) controller.enqueue(encoder.encode(chunks[index++]!));
+      if (index < chunks.length) controller.enqueue(encoder.encode(chunks[index++]));
       else await new Promise<void>(resolve => { hang = resolve; });
     },
     cancel(reason) { cancelled = reason; hang?.(); },

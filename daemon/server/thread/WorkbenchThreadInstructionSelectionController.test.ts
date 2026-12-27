@@ -92,5 +92,5 @@ test("a failed record only warns, since its message already landed", async () =>
   const { owner, warnings } = fixture("thread", { failWrites: true });
   await owner.record(threadId, { workflowIds: ["review"] });
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0]!, /disk full/u);
+  assert.match(warnings[0], /disk full/u);
 });

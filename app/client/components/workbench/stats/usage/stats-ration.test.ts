@@ -19,7 +19,7 @@ test("what is left now is split across the time left, with the partial current s
   assert.deepEqual(steps(parts), [15, 30, 45]);
   assert.deepEqual(parts.map(({ kind }) => kind), ["mark", "share", "mark", "share", "mark", "share", "mark", "share", "mark"]);
   assert.deepEqual(shares(parts).map(({ sharePercent }) => round(sharePercent)), [15, 15, 15, 5]);
-  assert.equal(marks(parts)[0]!.edge, "reset");
+  assert.equal(marks(parts)[0].edge, "reset");
   assert.equal(marks(parts).at(-1)!.edge, "now");
   assert.equal(marks(parts).at(-1)!.leftPercent, 50);
 });

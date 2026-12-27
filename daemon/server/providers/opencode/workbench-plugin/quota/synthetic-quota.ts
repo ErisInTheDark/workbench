@@ -13,8 +13,8 @@ import type { OpenCodeProviderCredential } from "./provider-credential";
 const quotaResponseSchema = z.object({
   planWeeklyLimit: z.object({
     nextRegenAt: z.iso.datetime(),
-    percentRemaining: z.number().finite(),
-    nextRegenPercent: z.number().finite().positive(),
+    percentRemaining: z.number(),
+    nextRegenPercent: z.number().positive(),
   }),
 });
 

@@ -24,7 +24,7 @@ export function parseGitClaimArguments(args: readonly string[], plan = false) {
   const messages: string[] = [];
   let operands: readonly string[] = [];
   for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]!;
+    const arg = args[index];
     if (arg === "--") {
       operands = args.slice(index + 1);
       break;

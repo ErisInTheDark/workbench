@@ -86,7 +86,7 @@ function readOfferedApprovalDecision(request: WorkbenchUserInputRequest, respons
     const labels = new Set(question.options.map(option => option.label));
     return getAnswerValues(response, question.id).filter(answer => labels.has(answer));
   });
-  return selections.length === 1 ? selections[0]! : null;
+  return selections.length === 1 ? selections[0] : null;
 }
 
 export function getWorkbenchApprovalSupplementalSteerText(

@@ -259,8 +259,8 @@ test("hoisting a whole file moves its entire change to the first proposal touchi
 test("a proposal splits into parts by paths, and parts that overlap or leave files out are refused", async () => {
   const { run, shape, state } = await branch("ledger");
   const layers = (parts: string[][]) => [
-    { title: "first files", proposals: [{ from: [state.first], paths: parts[0]!, title: "first file", description: "" }] },
-    { title: "first shared", proposals: [{ from: [state.first], paths: parts[1]!, title: "first shared", description: "" }] },
+    { title: "first files", proposals: [{ from: [state.first], paths: parts[0], title: "first file", description: "" }] },
+    { title: "first shared", proposals: [{ from: [state.first], paths: parts[1], title: "first shared", description: "" }] },
     { title: "rest", proposals: [{ from: "rest" as const, title: "rest", description: "" }] },
   ];
   await assert.rejects(run({ operation: "start", from: null, plan: { onConflict: "pause", pinned: [], drop: [], layers: layers([["first.txt"], ["first.txt"]]) } }),

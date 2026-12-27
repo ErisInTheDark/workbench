@@ -26,22 +26,6 @@ import { getWorkbenchAgentCommandToolName } from "../lib/workbench/commands/work
 import WorkbenchThreadInstructionSelectionController from "../thread/WorkbenchThreadInstructionSelectionController";
 import type { WorkbenchInstructionSelection, WorkbenchMessageContext } from "workbench-shared/workbench/provider/provider-input";
 
-/** Compaction stands in as the fake provider's `compactNow`, so tests see when it runs relative to admissions. */
-const compaction = {
-  compactInsideAdmission: async <T>(
-    _threadId: string,
-    provider: { threads: object },
-    _ticket: unknown,
-    options: { signal?: AbortSignal; then?: () => Promise<T> } = {},
-  ) => {
-    await (provider.threads as { compactNow(): Promise<void> }).compactNow();
-    return await options.then?.();
-  },
-  enqueue: async () => false,
-  adopt: async () => {},
-  retireStranded: async () => {},
-};
-
 function trackIn(owner: WorkbenchMessageWaitController) {
   return async (threadId: string, message: WorkbenchAgentMessage) => {
     const admission = owner.admitting(threadId, message);
@@ -621,7 +605,7 @@ test("a hidden turn checks currency after earlier admissions in its lane and sta
   assert.equal(await hiddenTurn(async () => current), "started");
   assert.deepEqual(submitted.at(-1), { intent: "newTurn", context: { workflowIds: ["review"] } });
   assert.deepEqual(admissions.map(received => received.kind), ["started", "started"]);
-  assert.equal(admissions[1]!.firstMessagePreview, undefined);
+  assert.equal(admissions[1].firstMessagePreview, undefined);
   await admission.dispose();
 });
 
@@ -653,7 +637,7 @@ test("tool capture finishes through the replacement owner with the original pinn
       spilled: unused,
     } });
     await f.host.reload(["server:codex/def"]);
-    await capture.finish(pinned!, { content: [{ type: "text", text: "late output" }] });
+    await capture.finish(pinned, { content: [{ type: "text", text: "late output" }] });
     assert.equal(finished, true);
   } finally { await f.host.dispose(); }
 });

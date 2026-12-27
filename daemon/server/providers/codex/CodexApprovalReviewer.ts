@@ -73,10 +73,10 @@ export interface CodexApprovalReviewerOptions {
 type Waiter = { text: string | null; resolve(text: string): void; reject(error: Error): void };
 
 const notification = z.object({ method: z.string(), params: z.record(z.string(), z.unknown()).optional() });
-const itemCompleted = z.object({ threadId: z.string(), item: z.object({ type: z.string(), text: z.string().optional() }).passthrough() });
+const itemCompleted = z.object({ threadId: z.string(), item: z.object({ type: z.string(), text: z.string().optional() }).loose() });
 const turnCompleted = z.object({
   threadId: z.string(),
-  turn: z.object({ status: z.string(), error: z.object({ message: z.string() }).passthrough().nullish() }).passthrough(),
+  turn: z.object({ status: z.string(), error: z.object({ message: z.string() }).loose().nullish() }).loose(),
 });
 
 export default class CodexApprovalReviewer {

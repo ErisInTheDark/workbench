@@ -90,13 +90,13 @@ function reasoningSnapshot(
   rows.itemIdentities.push({ id: publicId, thread_id: "thread" });
   rows.threadItemReasoning.push({ item_id: 1, item_type: "reasoning", state: reasoning });
   rows.threadReasoningSections.push(...sections.map((text, section_index) => ({ item_id: 1, section_index, text })));
-  return { ...snapshot, rows, turns: [{ ...snapshot.turns[0]!, ended_at: null, state: turn }] };
+  return { ...snapshot, rows, turns: [{ ...snapshot.turns[0], ended_at: null, state: turn }] };
 }
 
 function project(snapshot: WorkbenchTranscriptSnapshot) {
   const projected = projectWorkbenchTranscript(snapshot);
   assert.ok(projected.success, JSON.stringify("issues" in projected ? projected.issues : null));
-  return projected.data.turns[0]!.items[0]!;
+  return projected.data.turns[0].items[0];
 }
 
 test("settled tool output over the size limit leaves delivery for every tool kind, keeping arguments and structured results", () => {

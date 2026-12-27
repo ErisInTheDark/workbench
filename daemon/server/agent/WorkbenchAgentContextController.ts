@@ -72,7 +72,7 @@ export default class WorkbenchAgentContextController {
     signal.throwIfAborted();
     const held = this.#held.get(target.threadId) ?? [];
     while (held.length) {
-      if (await this.deliver(target, held[0]!, signal, inject) !== "admitted") break;
+      if (await this.deliver(target, held[0], signal, inject) !== "admitted") break;
       held.shift();
     }
     if (!held.length) this.#held.delete(target.threadId);

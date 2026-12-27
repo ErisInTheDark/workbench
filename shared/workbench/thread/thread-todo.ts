@@ -49,7 +49,7 @@ const TITLE_SEPARATOR = " — ";
 
 /** Agents are instructed to write todos as `Short simple title — medium-length context`; only the first line counts. */
 export function workbenchThreadTodoTitle(text: string): string | null {
-  const firstLine = text.split("\n")[0]!;
+  const firstLine = text.split("\n")[0];
   const index = firstLine.indexOf(TITLE_SEPARATOR);
   if (index < 0) return null;
   const title = firstLine.slice(0, index).trim();

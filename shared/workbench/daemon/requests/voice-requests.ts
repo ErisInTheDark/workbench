@@ -16,7 +16,7 @@ export const voiceDaemonRequests = {
     route: "installation",
     result: z.object({ data: z.array(z.object({
       name: z.string(), path: z.string(), description: z.string(),
-    }).passthrough()) }),
+    }).loose()) }),
   }),
   "voice/prepare": defineDaemonRequest<object, { ok: true }>()({ route: "installation", result: ok }),
   "voice/start": defineDaemonRequest<VoiceStart, { ok: true }>()({ route: "installation", result: ok }),

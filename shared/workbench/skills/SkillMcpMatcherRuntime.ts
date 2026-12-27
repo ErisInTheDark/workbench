@@ -215,7 +215,7 @@ export default class SkillMcpMatcherRuntime implements SkillMcpMatchers {
   }
 
   #load(index: number): Extract<BundleState, { kind: "ready" | "broken" }> {
-    const state = this.#states[index]!;
+    const state = this.#states[index];
     if (state.kind !== "unloaded") return state;
     const runtime = this.#module.newRuntime();
     runtime.setMemoryLimit(SKILL_MCP_MATCHER_LIMITS.memoryBytes);

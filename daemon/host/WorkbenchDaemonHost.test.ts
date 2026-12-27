@@ -415,10 +415,10 @@ test("daemon failures empty the exited run and relaunch in-host with backoff tha
   assert.equal(host.snapshot().state, "failed");
   assert.match(host.snapshot().failure ?? "", /before readiness/u);
 
-  clock.advance(retries[0]!);
+  clock.advance(retries[0]);
   await spawned.promise;
   await nextFailure(children[1]!, 7);
-  assert.ok(retries[1]! > retries[0]!, "consecutive failures back off further");
+  assert.ok(retries[1] > retries[0], "consecutive failures back off further");
 
   assert.equal(host.retryNow(), true, "an explicit retry skips the remaining backoff");
   await spawned.promise;

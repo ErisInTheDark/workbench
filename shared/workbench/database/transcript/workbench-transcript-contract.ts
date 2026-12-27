@@ -826,8 +826,9 @@ function normalizeLegacyTranscriptRows(
 ): Record<string, unknown> {
   const sourceRows = rows.itemSourceAliases;
   if (!Array.isArray(sourceRows)) return rows;
+  const items: readonly unknown[] = sourceRows;
   let repaired = false;
-  const itemSourceAliases = sourceRows.map((row, index) => {
+  const itemSourceAliases = items.map((row, index) => {
     if (!isRecord(row) || typeof row.source_id !== "string" || "reference" in row) return row;
     repaired = true;
     repairedPaths.push(["rows", "itemSourceAliases", index, "source_id"]);

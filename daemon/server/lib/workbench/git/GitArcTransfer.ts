@@ -53,7 +53,7 @@ const IncomingProposalSchema = z.object({
   proposalId: z.string().regex(/^[A-Za-z0-9._-]+$/u),
   status: z.literal("proposed"),
   title: z.string(),
-}).passthrough();
+}).loose();
 
 function sorted(paths: Iterable<string>) {
   return [...new Set(paths)].sort((left, right) => left.localeCompare(right));

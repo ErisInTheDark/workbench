@@ -34,7 +34,7 @@ export const SKILL_COMPONENT_LIMITS = {
 
 const componentName = z.string().regex(/^[A-Z][A-Za-z0-9_]*$/u);
 const jsonValue: z.ZodType<JsonValue> = z.lazy(() => z.union([
-  z.null(), z.boolean(), z.number().finite(), z.string(), z.array(jsonValue), z.record(z.string(), jsonValue),
+  z.null(), z.boolean(), z.number(), z.string(), z.array(jsonValue), z.record(z.string(), jsonValue),
 ]));
 
 export const SkillComponentBundleSchema = z.object({

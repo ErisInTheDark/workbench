@@ -36,7 +36,7 @@ const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/u;
 /** Underlines directly under a text line, which is how a setext heading is written. */
 function countSetextHeadings(lines: readonly string[]) {
   return lines.filter((line, index) => index > 0 && SETEXT_UNDERLINE.test(line)
-    && /\S/u.test(lines[index - 1]!) && !LIST_LINE.test(lines[index - 1]!) && !/^ {0,3}(?:#|>|[-*_]{3})/u.test(lines[index - 1]!))
+    && /\S/u.test(lines[index - 1]) && !LIST_LINE.test(lines[index - 1]) && !/^ {0,3}(?:#|>|[-*_]{3})/u.test(lines[index - 1]))
     .length;
 }
 
@@ -50,7 +50,7 @@ function detectListIndent(lines: readonly string[]) {
       if (line.trim()) previousIndent = null;
       continue;
     }
-    const indent = match[1]!.length;
+    const indent = match[1].length;
     if (previousIndent !== null && indent > previousIndent) {
       steps.set(indent - previousIndent, (steps.get(indent - previousIndent) ?? 0) + 1);
     }

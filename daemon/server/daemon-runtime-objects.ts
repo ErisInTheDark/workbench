@@ -141,7 +141,7 @@ export interface DaemonTranscriptRegistration {
   subscribe(subscription: {
     id: string;
     request: { threadId: string; turnIds?: string[]; turnLimit: number };
-    publish(snapshot: WorkbenchTranscriptSnapshot | null): void | Promise<void>;
+    publish: (snapshot: WorkbenchTranscriptSnapshot | null) => void | Promise<void>;
     publishStream?(update: TranscriptStreamUpdate): void;
     moments?: boolean;
   }): Promise<void>;

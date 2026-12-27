@@ -127,7 +127,7 @@ function renderFields(fields: HistoryField[], preview: boolean, cwd?: string) {
     let shared = 0;
     while (shared < parents.length && shared < previous.length && parents[shared] === previous[shared]) shared++;
     for (let index = shared; index < parents.length; index++) {
-      lines.push(`${"  ".repeat(index + 1)}${label(parents[index]!)}:`);
+      lines.push(`${"  ".repeat(index + 1)}${label(parents[index])}:`);
     }
     const depth = "  ".repeat(field.path.length);
     const [first, ...rest] = fieldLines(field, preview, cwd);

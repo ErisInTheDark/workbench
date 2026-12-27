@@ -18,7 +18,7 @@ test("every command input reduces to an object schema, so no tool silently lists
 });
 
 test("asking commands confirm an away user through the shared tool field, never the request-body key", () => {
-  const bodyKey = Object.keys(ConfirmBlockUntilUserAvailabilityBodyField)[0]!;
+  const bodyKey = Object.keys(ConfirmBlockUntilUserAvailabilityBodyField)[0];
   const misnamed = listWorkbenchAgentCommands([], "agent")
     .filter(command => command.inputSchema instanceof z.ZodObject && bodyKey in command.inputSchema.shape)
     .map(command => command.words.join(" "));

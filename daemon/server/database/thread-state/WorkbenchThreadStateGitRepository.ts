@@ -238,7 +238,7 @@ export default class WorkbenchThreadStateGitRepository {
     if (summaries.length !== 1) throw new Error("Git observation has no unique summary.");
     const members = entries.filter((entry) => entry.entry_kind === "member");
     this.requireOrdered(members.map((entry) => entry.entry_index));
-    return { summary: summaries[0]!, members };
+    return { summary: summaries[0], members };
   }
 
   // Caches written before arcs carried member refs also hold member paths and proposals; refs ignore them.

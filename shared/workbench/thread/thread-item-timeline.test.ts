@@ -41,7 +41,7 @@ test("repeated item lookups do not rescan a long unchanged timeline", () => {
   const timeline = new Proxy(entries, {
     get(target, property, receiver) {
       if (typeof property === "string" && /^\d+$/u.test(property)) reads += 1;
-      return Reflect.get(target, property, receiver);
+      return Reflect.get(target, property, receiver) as unknown;
     },
   });
   for (let index = 0; index < 100; index += 1) {

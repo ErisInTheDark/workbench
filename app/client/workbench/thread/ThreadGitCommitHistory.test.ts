@@ -59,16 +59,16 @@ test("a thread's refs are read once per revision, kept while a newer revision lo
   void history.loadRefs("thread", "1");
   assert.equal(answers.length, 1, "views sharing a revision share its read");
   assert.deepEqual(history.getRefs("thread"), { status: "loading" });
-  answers[0]!.resolve([key("a")]);
+  answers[0].resolve([key("a")]);
   await first;
   assert.deepEqual(history.getRefs("thread"), { status: "ready", refs: [key("a")] });
 
   const stale = history.loadRefs("thread", "2");
   const fresh = history.loadRefs("thread", "3");
   assert.deepEqual(history.getRefs("thread"), { status: "ready", refs: [key("a")] }, "the old list shows while newer ones load");
-  answers[2]!.resolve([key("a"), key("b"), key("c")]);
+  answers[2].resolve([key("a"), key("b"), key("c")]);
   await fresh;
-  answers[1]!.resolve([key("a"), key("b")]);
+  answers[1].resolve([key("a"), key("b")]);
   await stale;
   assert.deepEqual(history.getRefs("thread"), { status: "ready", refs: [key("a"), key("b"), key("c")] });
 });

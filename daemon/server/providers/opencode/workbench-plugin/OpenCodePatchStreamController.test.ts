@@ -55,7 +55,7 @@ test("malformed preview frames warn once and still forward native bytes", async 
   await owner.httpResponse(input);
   assert.equal(await input.response.text(), text);
   assert.equal(warnings.length, 1);
-  assert.equal(warnings[0]!.includes("secret-malformed-data"), false);
+  assert.equal(warnings[0].includes("secret-malformed-data"), false);
   assert.deepEqual(observations.map(event => event.kind), ["request", "withdraw"]);
   await owner.dispose();
 });

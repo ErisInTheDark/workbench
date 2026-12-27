@@ -58,7 +58,7 @@ export function diffWords(before: string, after: string) {
   const inserted = right.map(() => true);
 
   let prefix = 0;
-  while (prefix < left.length && prefix < right.length && left[prefix]!.text === right[prefix]!.text) {
+  while (prefix < left.length && prefix < right.length && left[prefix].text === right[prefix].text) {
     deleted[prefix] = false;
     inserted[prefix] = false;
     prefix += 1;
@@ -68,7 +68,7 @@ export function diffWords(before: string, after: string) {
   while (
     suffix < left.length - prefix
     && suffix < right.length - prefix
-    && left[left.length - 1 - suffix]!.text === right[right.length - 1 - suffix]!.text
+    && left[left.length - 1 - suffix].text === right[right.length - 1 - suffix].text
   ) {
     deleted[left.length - 1 - suffix] = false;
     inserted[right.length - 1 - suffix] = false;
@@ -82,21 +82,21 @@ export function diffWords(before: string, after: string) {
     const lengths = new Uint32Array((middleLeft.length + 1) * columns);
     for (let row = middleLeft.length - 1; row >= 0; row -= 1) {
       for (let column = middleRight.length - 1; column >= 0; column -= 1) {
-        lengths[row * columns + column] = middleLeft[row]!.text === middleRight[column]!.text
-          ? lengths[(row + 1) * columns + column + 1]! + 1
-          : Math.max(lengths[(row + 1) * columns + column]!, lengths[row * columns + column + 1]!);
+        lengths[row * columns + column] = middleLeft[row].text === middleRight[column].text
+          ? lengths[(row + 1) * columns + column + 1] + 1
+          : Math.max(lengths[(row + 1) * columns + column], lengths[row * columns + column + 1]);
       }
     }
 
     let row = 0;
     let column = 0;
     while (row < middleLeft.length && column < middleRight.length) {
-      if (middleLeft[row]!.text === middleRight[column]!.text) {
+      if (middleLeft[row].text === middleRight[column].text) {
         deleted[prefix + row] = false;
         inserted[prefix + column] = false;
         row += 1;
         column += 1;
-      } else if (lengths[(row + 1) * columns + column]! >= lengths[row * columns + column + 1]!) {
+      } else if (lengths[(row + 1) * columns + column] >= lengths[row * columns + column + 1]) {
         row += 1;
       } else {
         column += 1;

@@ -12,7 +12,7 @@ const questions = createElement(Fragment, null,
 );
 
 test("closed questions show each current pick and no other answer", () => {
-  const store: ControlStateStore = { get: id => ({ frame: "dashed" } as Record<string, unknown>)[id], set: () => {}, subscribe: () => () => {} };
+  const store: ControlStateStore = { get: id => ({ frame: "dashed" })[id], set: () => {}, subscribe: () => () => {} };
   const html = renderToStaticMarkup(createElement(ControlStateContext.Provider, { value: store }, createElement(QuestionGroup, { children: questions, mode: "line" })));
   assert.match(html, /dashed outline/u);
   assert.match(html, /start open/u, "an unpicked question shows its first answer");

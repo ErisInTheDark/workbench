@@ -259,7 +259,7 @@ export default class WorkbenchThreadIdentityRepository {
       const owners = imported.get(key(binding));
       if (!owners?.size) continue;
       if (owners.size !== 1) throw new Error("Native thread identity has conflicting imported Workbench owners.");
-      const owner = this.resolveInTransaction({ threadId: ThreadReferenceSchema.parse(owners.values().next().value!) })!;
+      const owner = this.resolveInTransaction({ threadId: ThreadReferenceSchema.parse(owners.values().next().value) })!;
       if (owner.threadId === binding.thread_id) {
         this.database.prepare("DELETE FROM workbench_pending_import_threads WHERE thread_id = ?").run(binding.thread_id);
         continue;
@@ -332,7 +332,7 @@ export default class WorkbenchThreadIdentityRepository {
   }
 
   observeTurns(inputs: readonly WorkbenchTurnIdentityMetadata[]): WorkbenchTurnIdentityRecord[] {
-    if (inputs.length === 1 && inputs[0]!.turnIndex === undefined) return [this.observeTurn(inputs[0]!)];
+    if (inputs.length === 1 && inputs[0].turnIndex === undefined) return [this.observeTurn(inputs[0])];
     return this.database.transaction(() => {
       const known = inputs.map((input) => input.nativeTurnId === null ? this.turnRow(input.turnId) : this.nativeTurnRow(input));
       if (known.every(Boolean)) return inputs.map((input) => this.observeTurn(input));
@@ -344,7 +344,7 @@ export default class WorkbenchThreadIdentityRepository {
       const successors = new Map<string, { input: WorkbenchTurnIdentityMetadata; row: TurnRow }>();
       const following = inputs.map((): { input: WorkbenchTurnIdentityMetadata; row: TurnRow } | undefined => undefined);
       for (let index = inputs.length - 1; index >= 0; index -= 1) {
-        const input = inputs[index]!;
+        const input = inputs[index];
         const scope = JSON.stringify([input.threadId, input.harnessId, this.locationKey(input.nativeLocation), input.nativeThreadId]);
         following[index] = successors.get(scope);
         if (known[index]) successors.set(scope, { input, row: known[index]! });

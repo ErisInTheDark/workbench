@@ -12,6 +12,6 @@ export default async function loadProcessViewControls(
   options: WorkbenchProcessViewControlsOptions,
 ): Promise<ProcessViewControls> {
   const { require: tsxRequire } = await import("tsx/cjs/api");
-  const controls: typeof import("./WorkbenchProcessViewControls.ts") = tsxRequire("./WorkbenchProcessViewControls.ts", import.meta.url);
+  const controls = tsxRequire("./WorkbenchProcessViewControls.ts", import.meta.url) as typeof import("./WorkbenchProcessViewControls.ts");
   return await controls.default(options);
 }

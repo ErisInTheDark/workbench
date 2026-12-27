@@ -588,7 +588,7 @@ export default class WorkbenchPresentationRepository {
       const owners = successors.all({ shell }) as string[];
       if (owners.length === 1) {
         revision ??= this.nextRevision();
-        this.mergeProject(shell, owners[0]!, revision);
+        this.mergeProject(shell, owners[0], revision);
       } else if (!referenced.get({ shell })) {
         revision ??= this.nextRevision();
         db.prepare("DELETE FROM presentation_projects WHERE id = ?").run(shell);

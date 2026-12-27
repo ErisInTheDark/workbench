@@ -58,7 +58,7 @@ export function rationParts(window: { durationMinutes: number | null; leftPercen
       edge: index === 0 ? "reset" : index === moments.length - 1 ? "now" : null,
     };
     if (!index) return [mark];
-    const later = moments[index - 1]!;
+    const later = moments[index - 1];
     return [{
       kind: "share", from: at, to: later,
       sharePercent: leftAt(at) - leftAt(later), idealPercent: idealAt(at) - idealAt(later),

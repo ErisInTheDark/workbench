@@ -78,7 +78,7 @@ test("read trims long content while keeping item metadata available", () => {
   const { db, read } = fixture();
   try {
     db.prepare("UPDATE thread_item_assistant_messages SET text = ? WHERE item_id = 3").run("message ".repeat(300));
-    const fields = read({ action: "read", query: null, threads: ["wb-one"], limit: 1 }).rows[0]!.fields;
+    const fields = read({ action: "read", query: null, threads: ["wb-one"], limit: 1 }).rows[0].fields;
     assert.ok(fields.some(field => field.value === "commentary"));
     assert.ok(fields.some(field => typeof field.value === "string"
       && field.value.startsWith("message ") && field.value.length < 200 && field.length! > field.value.length));
@@ -268,7 +268,7 @@ test("a spilled tool result counts what it recorded and what its model received,
     db.prepare(`INSERT INTO thread_callable_mcp_result_content(item_id, source_revision, content_index, content_kind, text)
       VALUES (20, 0, 0, 'text', ?)`).run("x".repeat(50_000));
     db.prepare("INSERT INTO thread_callable_result_spills(item_id, saved_path, delivered_chars) VALUES (20, 'C:/spill/output.txt', 9000)").run();
-    const row = read({ action: "read", query: null, threads: ["wb-one"], limit: 1 }).rows[0]!;
+    const row = read({ action: "read", query: null, threads: ["wb-one"], limit: 1 }).rows[0];
     assert.deepEqual(row.counts, { outputChars: 50_000, deliveredChars: 9_000 });
     assert.ok(row.fields.some(field => field.path[0] === "spilledTo" && field.value === "C:/spill/output.txt"));
   } finally { db.close(); }

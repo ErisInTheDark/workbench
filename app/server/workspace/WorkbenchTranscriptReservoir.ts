@@ -290,7 +290,7 @@ export default class WorkbenchTranscriptReservoir {
 
   #schedule(source: SourceState) {
     if (source.inFlight || this.#sources.get(source.daemonId) !== source) return;
-    const threadId = source.intents.values().next().value as string | undefined;
+    const threadId = source.intents.values().next().value;
     if (!threadId) return;
     source.intents.delete(threadId);
     if (!this.#hasPendingDemand(source, threadId)) {

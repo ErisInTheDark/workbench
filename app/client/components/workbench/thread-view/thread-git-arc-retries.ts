@@ -57,7 +57,7 @@ function readArcItem(item: ThreadItem): ArcCall | null {
 /** One Git arc call standing alone as a block. */
 function readArcCall(block: ThreadRenderableBlock): ArcCall | null {
   if (block.kind === "item") return block.item.type === "mcpToolCall" ? readArcItem(block.item) : null;
-  return block.kind === "commandSequence" && block.items.length === 1 ? readArcItem(block.items[0]!) : null;
+  return block.kind === "commandSequence" && block.items.length === 1 ? readArcItem(block.items[0]) : null;
 }
 
 /** A standalone retryable call and the retry family it belongs to. */
@@ -89,7 +89,7 @@ function splitAtFailedContinue(run: ActivityRunBlock): { head: ActivityRunBlock 
   const segment = run.segments[segmentIndex];
   if (segment?.kind !== "commands") return null;
   const at = segment.items.findIndex(isFailedContinue);
-  const itemIndex = run.items.indexOf(segment.items[at]!);
+  const itemIndex = run.items.indexOf(segment.items[at]);
   const headSegments = [...run.segments.slice(0, segmentIndex), ...(at ? [{ ...segment, items: segment.items.slice(0, at) }] : [])];
   return {
     head: headSegments.length ? { items: run.items.slice(0, itemIndex), kind: "activityRun", segments: headSegments } : null,
@@ -122,7 +122,7 @@ function foldRetries(blocks: readonly ThreadRenderableBlock[]): ThreadRenderable
   const folded: ThreadRenderableBlock[] = [];
   let index = 0;
   while (index < blocks.length) {
-    const block = blocks[index]!;
+    const block = blocks[index];
     const split = block.kind === "activityRun" ? splitAtFailedContinue(block) : null;
     const family = split ? "start" : failedFamily(block);
     if (!family) {
@@ -131,7 +131,7 @@ function foldRetries(blocks: readonly ThreadRenderableBlock[]): ThreadRenderable
       continue;
     }
     let end = index + 1;
-    while (end < blocks.length && isAbsorbable(blocks[end]!, family)) end += 1;
+    while (end < blocks.length && isAbsorbable(blocks[end], family)) end += 1;
     const success = blocks[end];
     const retry = success ? readRetryAttempt(success) : null;
     if (!success || retry?.family !== family || retry.outcome !== "completed") {
@@ -173,7 +173,7 @@ function withLeadIn(run: ActivityRunBlock, card: ThreadRenderableBlock): ThreadR
 function foldLeadIns(blocks: readonly ThreadRenderableBlock[]): ThreadRenderableBlock[] {
   const folded: ThreadRenderableBlock[] = [];
   for (let index = 0; index < blocks.length; index += 1) {
-    const block = blocks[index]!;
+    const block = blocks[index];
     const next = blocks[index + 1];
     if (next && isArcOnlyRun(block) && isCompletedProposal(next)) {
       folded.push(withLeadIn(block, next));

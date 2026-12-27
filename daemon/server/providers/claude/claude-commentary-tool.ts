@@ -20,7 +20,7 @@ function decodeString(source: string, start: number): { value: string; end: numb
   let index = start + 1;
   const hex = (at: number) => /^[0-9a-fA-F]{4}$/.test(source.slice(at, at + 4)) ? Number.parseInt(source.slice(at, at + 4), 16) : null;
   while (index < source.length) {
-    const char = source[index]!;
+    const char = source[index];
     if (char === '"') return { value, end: index + 1 };
     if (char !== "\\") {
       // Hold back a trailing high surrogate until its pair arrives.
@@ -67,7 +67,7 @@ function skipValue(source: string, start: number): number | null {
   if (first === "{" || first === "[") {
     let depth = 0;
     while (index < source.length) {
-      const char = source[index]!;
+      const char = source[index];
       if (char === '"') {
         const { end } = decodeString(source, index);
         if (end === null) return null;
@@ -84,7 +84,7 @@ function skipValue(source: string, start: number): number | null {
     return null;
   }
   // Numbers and literals end at the next delimiter, which must already have arrived.
-  while (index < source.length && !/[\s,}\]]/.test(source[index]!)) index += 1;
+  while (index < source.length && !/[\s,}\]]/.test(source[index])) index += 1;
   return index < source.length ? index : null;
 }
 
@@ -94,7 +94,7 @@ function skipValue(source: string, start: number): number | null {
  */
 export function readStreamedCommentaryText(partialJson: string): string {
   const skipSpace = (at: number) => {
-    while (at < partialJson.length && /\s/.test(partialJson[at]!)) at += 1;
+    while (at < partialJson.length && /\s/.test(partialJson[at])) at += 1;
     return at;
   };
   let index = skipSpace(0);

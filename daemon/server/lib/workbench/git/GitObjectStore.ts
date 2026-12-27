@@ -97,7 +97,7 @@ function looseHeader(inflated: Buffer) {
   const end = inflated.indexOf(0);
   if (end < 0) return null;
   const match = /^([a-z]+) (\d+)$/u.exec(inflated.toString("latin1", 0, end));
-  if (!match || !OBJECT_TYPES.has(match[1]!)) return null;
+  if (!match || !OBJECT_TYPES.has(match[1])) return null;
   return { type: match[1] as ObjectType, size: Number(match[2]), bodyStart: end + 1 };
 }
 
@@ -144,8 +144,8 @@ export default class GitObjectStore {
     const revision = colon < 0 ? expression : expression.slice(0, colon);
     const parsed = /^([^^~]+)((?:\^\{(?:commit|tree)\}|\^\d*|~\d*)*)$/u.exec(revision);
     if (!parsed) throw new GitUnsupportedExpressionError(`Git expression ${JSON.stringify(expression)} needs Git's revision parser.`);
-    let id = await this.#resolveName(parsed[1]!);
-    for (const step of parsed[2]!.matchAll(/\^\{(commit|tree)\}|\^(\d*)|~(\d*)/gu)) {
+    let id = await this.#resolveName(parsed[1]);
+    for (const step of parsed[2].matchAll(/\^\{(commit|tree)\}|\^(\d*)|~(\d*)/gu)) {
       if (!id) return null;
       if (step[1]) id = await this.#peel(id, step[1] as "commit" | "tree");
       else if (step[2] !== undefined) {
@@ -391,7 +391,7 @@ export default class GitObjectStore {
       if (base) break;
       const entry = await this.#entry(pack, offset);
       if (entry.type !== OFS_DELTA && entry.type !== REF_DELTA) {
-        base = { type: PACK_TYPES[entry.type]!, data: await this.#inflateEntry(pack, offset, entry) };
+        base = { type: PACK_TYPES[entry.type], data: await this.#inflateEntry(pack, offset, entry) };
         this.#rememberBase(pack, offset, base);
         break;
       }
@@ -404,7 +404,7 @@ export default class GitObjectStore {
     for (let link = chain.length - 1; link >= 0; link -= 1) {
       // Each link copies and patches the whole object; a long chain of a large file is seconds of synchronous work.
       await yieldEventLoopSlice();
-      const { pack: linkPack, offset: linkOffset, entry } = chain[link]!;
+      const { pack: linkPack, offset: linkOffset, entry } = chain[link];
       base = { type: base.type, data: applyGitDelta(base.data, await this.#inflateEntry(linkPack, linkOffset, entry)) };
       this.#rememberBase(linkPack, linkOffset, base);
     }
@@ -419,7 +419,7 @@ export default class GitObjectStore {
 
   async #packedInfo(startPack: Pack, startOffset: number): Promise<ObjectInfo> {
     const first = await this.#entry(startPack, startOffset);
-    if (first.type !== OFS_DELTA && first.type !== REF_DELTA) return { type: PACK_TYPES[first.type]!, size: first.size };
+    if (first.type !== OFS_DELTA && first.type !== REF_DELTA) return { type: PACK_TYPES[first.type], size: first.size };
     const { dataEnd } = await this.#file(startPack);
     const end = Math.min(first.dataStart + HEADER_INFLATE_BYTES, startPack.index.entryEnd(startOffset, dataEnd));
     const size = gitDeltaTargetSize(zlib.inflateSync(await this.#bytes(startPack, first.dataStart, end), SYNC_INFLATE));
@@ -432,7 +432,7 @@ export default class GitObjectStore {
       if (cached) return { type: cached.type, size };
       pack = next.pack;
       entry = await this.#entry(pack, next.offset);
-      if (entry.type !== OFS_DELTA && entry.type !== REF_DELTA) return { type: PACK_TYPES[entry.type]!, size };
+      if (entry.type !== OFS_DELTA && entry.type !== REF_DELTA) return { type: PACK_TYPES[entry.type], size };
     }
     throw new Error(`Git pack ${startPack.packFile} has a delta chain that never ends.`);
   }

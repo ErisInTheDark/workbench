@@ -100,7 +100,7 @@ export default function ThreadReactionPicker({ disabled = false, onChange, onSen
         >
           {group.map(id => chip(id, true))}
         </div>
-      ) : chip(group[0]!, false))}
+      ) : chip(group[0], false))}
     </div>
   );
 }

@@ -35,7 +35,7 @@ export default class CooperativeRebuildQueue {
       commit: entry.commit,
       key: entry.key,
       onError: entry.onError,
-      run: entry.run as (budget: CooperativeWorkBudget) => Promise<unknown>,
+      run: entry.run,
       sliceMs: entry.sliceMs,
     };
 

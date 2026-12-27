@@ -119,7 +119,7 @@ function Burndown({ card, control, fold, now, parent }: {
   const y = (left: number) => 100 - left;
   const readings = limitBurndownPoints([...history, { at: now, usedPercent: window.usedPercent }].filter(({ at }) => at >= startsAt));
   const points = readings.map(({ at, usedPercent }) => `${x(at)},${y(100 - usedPercent)}`).join(" ");
-  const area = readings.length ? `${x(readings[0]!.at)},100 ${points} ${x(now)},100` : "";
+  const area = readings.length ? `${x(readings[0].at)},100 ${points} ${x(now)},100` : "";
   const pace = refilling ? null : windowPace(window, now);
   // Each gradient resolves currentColor where it is defined, so every chart needs its own.
   const fade = `limit-burndown-${useId().replace(/[^\w-]/gu, "")}`;
@@ -196,7 +196,7 @@ function innerMarks(card: LimitCardWindow, inner: readonly LimitCardWindow[], no
     const take = WorkbenchRateLimitWindow.openShare(child.window, card.window);
     return { key: child.window.key, from: left - take, width: take, className: `rounded-r-full ${toneOf(child, now, card).bar}` };
   });
-  const note = inner.map((child, index) => `${child.window.label} may take ${formatPercent(marks[index]!.width)}`).join(", ");
+  const note = inner.map((child, index) => `${child.window.label} may take ${formatPercent(marks[index].width)}`).join(", ");
   return { marks, note: note || undefined };
 }
 

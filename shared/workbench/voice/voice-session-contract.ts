@@ -31,7 +31,7 @@ export function createVoiceConfiguration(settings: VoiceModelSelection | null): 
     serviceTier: null, contextWindowTokens: null,
   } } : null };
 }
-const sessionId = z.string().uuid();
+const sessionId = z.uuid();
 export const VoiceStartSchema = z.object({
   sessionId, text: z.string().max(1_000_000), recordAudio: z.boolean().default(false),
 }).strict();

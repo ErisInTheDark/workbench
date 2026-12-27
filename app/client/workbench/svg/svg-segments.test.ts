@@ -15,7 +15,7 @@ function only(markup: string) {
   const text = `<svg>${markup}</svg>`;
   const document = parseSvgSource(text);
   assert.ok(document.ok);
-  return { text, element: document.elements[1]! };
+  return { text, element: document.elements[1] };
 }
 
 test("segment ranges slice back to their own source text for relative, implicit, H/V, arc and polyline forms", () => {
@@ -57,9 +57,9 @@ test("dragging a rounded corner's centre resizes it on the half grid while stayi
   const { element } = only(`<path d="M2 12V4a2 2 0 0 1 2-2h8"/>`);
   const shape = getSvgShape(element)!;
   assert.ok(shape.handles.some(handle => handle.id === "r2"));
-  const resized = parseSvgPathData(shape.move("r2", { x: 5.1, y: 5.1 })[0]!.value)!;
-  assert.deepEqual(resized[1]!.points.at(-1), { x: 2, y: 5 });
-  assert.deepEqual(resized[2]!.arc?.slice(0, 2), [3, 3]);
-  assert.deepEqual(resized[2]!.points.at(-1), { x: 5, y: 2 });
-  assert.deepEqual(resized[3]!.points.at(-1), { x: 12, y: 2 });
+  const resized = parseSvgPathData(shape.move("r2", { x: 5.1, y: 5.1 })[0].value)!;
+  assert.deepEqual(resized[1].points.at(-1), { x: 2, y: 5 });
+  assert.deepEqual(resized[2].arc?.slice(0, 2), [3, 3]);
+  assert.deepEqual(resized[2].points.at(-1), { x: 5, y: 2 });
+  assert.deepEqual(resized[3].points.at(-1), { x: 12, y: 2 });
 });

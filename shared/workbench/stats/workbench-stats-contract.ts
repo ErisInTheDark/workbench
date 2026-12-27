@@ -18,8 +18,8 @@ import { WorkbenchStatsFeedbackSchema } from "./workbench-stats-feedback-contrac
 import { WorkbenchStatsRunsSchema } from "./workbench-stats-runs-contract.ts";
 import { WorkbenchStatsToolsSchema } from "./workbench-stats-tools-contract.ts";
 
-const finiteNonNegative = z.number().finite().nonnegative();
-const timestamp = z.number().finite().nonnegative();
+const finiteNonNegative = z.number().nonnegative();
+const timestamp = z.number().nonnegative();
 const boundedText = z.string().max(500);
 const count = z.number().int().nonnegative();
 const modelName = z.string().min(1).max(200);

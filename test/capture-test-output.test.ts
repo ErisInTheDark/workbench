@@ -11,7 +11,7 @@ import { captureTestOutput } from "./capture-test-output.mts";
 test("capture forwards unmatched bytes and preserves write completion", async context => {
   const stream = new PassThrough();
   const forwarded: Buffer[] = [];
-  stream.on("data", chunk => forwarded.push(chunk));
+  stream.on("data", (chunk: Buffer) => forwarded.push(chunk));
   const records = captureTestOutput(context, stream, text => text === "expected");
   let callbacks = 0;
   assert.equal(stream.write("expected", () => { callbacks++; }), true);

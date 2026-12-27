@@ -319,7 +319,7 @@ const CanonicalNeedsAttentionLifecycleSchema = z.discriminatedUnion("reason", [
   /** The live turn waits only on a task slice the user must run. */
   z.object({
     kind: z.literal("needsAttention"), reason: z.literal("taskSlice"), settled: z.literal(false),
-    sliceId: z.string().uuid(), turnId: z.string().min(1).brand<"WorkbenchTurnId">(),
+    sliceId: z.uuid(), turnId: z.string().min(1).brand<"WorkbenchTurnId">(),
   }).strict(),
   /** The live turn's Git push or fetch has waited long enough that a credential window likely needs the user. */
   z.object({
@@ -375,7 +375,7 @@ export type WorkbenchThreadLifecycle = z.infer<typeof WorkbenchThreadLifecycleSc
 /** A proposal's message and change totals as Git currently records them; per-file changes load with the proposal. */
 const WorkbenchGitArcProposalSummarySchema = z.object({
   /** ISO acceptance time of a committed proposal; absent while proposed or when unrecorded. */
-  committedAt: z.string().datetime().optional(),
+  committedAt: z.iso.datetime().optional(),
   committedSha: z.string().regex(/^[a-f0-9]{40,64}$/u).nullable(),
   description: z.string(),
   mode: z.enum(["amend", "commit"]),
@@ -398,7 +398,7 @@ export type WorkbenchGitArcProposalState = z.infer<typeof WorkbenchGitArcProposa
 
 export const WorkbenchThreadGitCommitSchema = z.object({
   /** ISO commit time; absent until recorded or backfilled from Git. */
-  committedAt: z.string().datetime().optional(),
+  committedAt: z.iso.datetime().optional(),
   commitSha: z.string().regex(/^[a-f0-9]{40,64}$/u),
   description: z.string(),
   historyIndex: z.number().int().nonnegative(),

@@ -8,8 +8,8 @@ type Question = VisGradeReport["questions"][number];
 
 function question(id: string, changes: Record<string, string[]>, overrides: Partial<Question> = {}): Question {
   const values = Object.keys(changes);
-  const signatures = Object.fromEntries(values.map(value => [value, changes[value]!.length ? `sig-${value}` : "sig-pick"]));
-  return { id, kind: "choice", values, picked: values[0]!, read: true, probe: { changes, signatures }, ...overrides };
+  const signatures = Object.fromEntries(values.map(value => [value, changes[value].length ? `sig-${value}` : "sig-pick"]));
+  return { id, kind: "choice", values, picked: values[0], read: true, probe: { changes, signatures }, ...overrides };
 }
 
 function report(questions: Question[], stages = ["desktop", "phone"]): VisGradeReport {

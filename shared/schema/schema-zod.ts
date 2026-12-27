@@ -43,7 +43,7 @@ function withChecks(schema: RealSchema, checks: readonly SchemaCheck[] = []): Re
     switch (check.kind) {
       case "lower": current = current.toLowerCase() as Chainable; break;
       case "upper": current = current.toUpperCase() as Chainable; break;
-      case "zod": current = current.check(...(leafSchema(check)._zod.def.checks ?? []) as never[]) as Chainable; break;
+      case "zod": current = current.check(...(leafSchema(check)._zod.def.checks ?? []) as never[]); break;
       case "int": case "trim": current = current[check.kind]() as Chainable; break;
       default: current = current[check.kind](check.value as never, check.params as never) as Chainable;
     }
@@ -72,7 +72,7 @@ function build(node: SchemaNode): RealSchema {
     case "object": {
       const schema = realZod.object(shapeOf(node.shape!));
       const moded = node.mode === "strict" ? schema.strict()
-        : node.mode === "passthrough" ? schema.passthrough()
+        : node.mode === "passthrough" ? schema.loose()
           : node.mode === "catchall" ? schema.catchall(toZod(node.catchallType!)) : schema;
       return withChecks(moded, node.checks);
     }
@@ -86,9 +86,9 @@ function build(node: SchemaNode): RealSchema {
     case "optional": return withChecks(toZod(node.inner!).optional(), node.checks);
     case "nullable": return withChecks(toZod(node.inner!).nullable(), node.checks);
     case "nonoptional": return withChecks(toZod(node.inner!).nonoptional(), node.checks);
-    case "default": return withChecks(toZod(node.inner!).default(node.defaultValue as never), node.checks);
+    case "default": return withChecks(toZod(node.inner!).default(node.defaultValue), node.checks);
     case "prefault": return withChecks(toZod(node.inner!).prefault(node.defaultValue as never), node.checks);
-    case "catch": return withChecks(toZod(node.inner!).catch(node.catchValue as never), node.checks);
+    case "catch": return withChecks(toZod(node.inner!).catch(node.catchValue), node.checks);
     case "readonly": return toZod(node.inner!).readonly();
     case "custom": return realZod.custom(node.fn as never, node.params as never);
     case "transform": return realZod.transform(node.fn as (value: unknown) => unknown);

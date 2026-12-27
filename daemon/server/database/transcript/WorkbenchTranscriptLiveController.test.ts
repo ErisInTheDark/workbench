@@ -108,7 +108,7 @@ test("tool previews survive unrelated activity and viewers but never reopen sett
     const next = viewer();
     live.open("next", repository.read({ threadId: "thread", turnLimit: 1 }), next.publish);
     assert.deepEqual(next.events.filter(event => event.kind === "toolPatch").map(event => event.itemId), [itemId("second")]);
-    const projected = next.read().turns[0]!.items.find(item => item.id === itemId("first"));
+    const projected = next.read().turns[0].items.find(item => item.id === itemId("first"));
     assert.ok(projected?.type === "dynamicToolCall" && projected.status === "failed");
   } finally {
     live.dispose();
@@ -123,7 +123,7 @@ test("streaming before selection and between selections retains the full prefix 
     live.acceptText(delta(" second"));
     const first = viewer();
     live.open("view", repository.read({ threadId: "thread", turnLimit: 1 }), first.publish);
-    const item = first.read().turns[0]!.items[0]!;
+    const item = first.read().turns[0].items[0];
     assert.equal(item.type, "reasoning");
     if (item.type === "reasoning") assert.deepEqual(item.summary, ["first second"]);
     live.close("view");
@@ -132,7 +132,7 @@ test("streaming before selection and between selections retains the full prefix 
     assert.equal(first.events.length, eventCount);
     const replacement = viewer();
     live.open("view", repository.read({ threadId: "thread", turnLimit: 1 }), replacement.publish);
-    const latest = replacement.read().turns[0]!.items[0]!;
+    const latest = replacement.read().turns[0].items[0];
     if (latest.type === "reasoning") assert.deepEqual(latest.summary, ["first second third"]);
     assert.equal(database.prepare<[], { text: string }>("SELECT text FROM thread_reasoning_sections").get()?.text, "first");
   } finally {
@@ -151,7 +151,7 @@ test("text publishes only a field update and durable completion supersedes the t
     live.acceptText(delta(" streamed"));
     assert.deepEqual(active.events.map(event => event.kind), ["text"]);
     record("canonical final", "completed");
-    const completed = active.read().turns[0]!.items[0]!;
+    const completed = active.read().turns[0].items[0];
     if (completed.type === "reasoning") assert.deepEqual(completed.summary, ["canonical final"]);
     const reopened = viewer();
     live.open("view", repository.read({ threadId: "thread", turnLimit: 1 }), reopened.publish);
@@ -195,7 +195,7 @@ test("text streamed while a baseline read is in flight reaches the view without 
     live.acceptText(delta(" suffix"));
     held.release();
     await held.subscribed;
-    const item = held.active.read().turns[0]!.items[0]!;
+    const item = held.active.read().turns[0].items[0];
     if (item.type === "reasoning") assert.deepEqual(item.summary, ["prefix suffix"]);
     held.subscriptions.settle(["thread"]);
     record("completed", "completed");
@@ -218,7 +218,7 @@ test("a settlement committed during the baseline read replays into the opening v
     record("canonical final", "completed");
     held.release();
     await held.subscribed;
-    const item = held.active.read().turns[0]!.items[0]!;
+    const item = held.active.read().turns[0].items[0];
     assert.equal(item.type, "reasoning");
     if (item.type === "reasoning") assert.deepEqual(item.summary, ["canonical final"]);
     assert.equal(held.reads(), 1);
@@ -289,7 +289,7 @@ test("a fresh live owner seeds its prefix from the baseline before later deltas 
     restarted.close("view");
     const next = viewer();
     restarted.open("view", repository.read({ threadId: "thread", turnLimit: 1 }), next.publish);
-    const item = next.read().turns[0]!.items[0]!;
+    const item = next.read().turns[0].items[0];
     if (item.type === "reasoning") assert.deepEqual(item.summary, ["durable prefix suffix"]);
   } finally {
     restarted.dispose();
@@ -319,7 +319,7 @@ test(`pre-admission patches stream ${openBeforePatch ? "to an attached viewer" :
     record("historical baseline refresh");
     assert.deepEqual(patches().at(-1), grown, "A snapshot is not new activity");
     live.close("view");
-    const finalPreview = { ...grown, changes: [{ ...grown.changes[0]!, diff: "+first\n+more" }, grown.changes[1]!] };
+    const finalPreview = { ...grown, changes: [{ ...grown.changes[0], diff: "+first\n+more" }, grown.changes[1]] };
     live.acceptLiveUpdate(finalPreview);
     open();
     assert.deepEqual(patches().at(-1), finalPreview, "Reopening must replay the full latest preview");
@@ -464,16 +464,16 @@ test("live patches survive selection changes without durable writes and completi
     });
     const active = viewer();
     live.open("view", repository.read({ threadId: "thread", turnLimit: 1 }), active.publish);
-    const item = active.read().turns[0]!.items[0]!;
+    const item = active.read().turns[0].items[0];
     assert.equal(item.type, "fileChange");
     if (item.type === "fileChange") assert.equal(item.changes.length, 1);
     assert.equal(database.prepare<[], { count: number }>("SELECT count(*) AS count FROM thread_file_changes").get()!.count, 0);
     recordPatch(false, true);
-    const refreshed = active.read().turns[0]!.items[0]!;
+    const refreshed = active.read().turns[0].items[0];
     assert.ok(refreshed.type === "fileChange");
     assert.equal(refreshed.changes.length, 1, "A historical refresh must not erase a newer live patch");
     recordPatch(true);
-    const final = active.read().turns[0]!.items[0]!;
+    const final = active.read().turns[0].items[0];
     if (final.type === "fileChange") assert.deepEqual(final.changes, []);
   } finally {
     live.dispose();
@@ -489,11 +489,11 @@ test("a cold owner joins pre-baseline deltas to the durable prefix exactly once"
     restarted.acceptText(delta(" suffix"));
     const active = viewer();
     restarted.open("view", repository.read({ threadId: "thread", turnLimit: 1 }), active.publish);
-    const item = active.read().turns[0]!.items[0]!;
+    const item = active.read().turns[0].items[0];
     assert.equal(item.type, "reasoning");
     if (item.type === "reasoning") assert.deepEqual(item.summary, ["durable suffix"]);
     restarted.open("view", repository.read({ threadId: "thread", turnLimit: 1 }), active.publish);
-    const reopened = active.read().turns[0]!.items[0]!;
+    const reopened = active.read().turns[0].items[0];
     if (reopened.type === "reasoning") assert.deepEqual(reopened.summary, ["durable suffix"]);
   } finally {
     restarted.dispose();
@@ -567,7 +567,7 @@ test("a new reasoning section is not appended again by later structural publicat
         memoryCitation: null, delivery: null, questions: null,
       }, lifecycle: "streaming", observedAt: 3,
     }]).changes!);
-    const item = active.read().turns[0]!.items[0]!;
+    const item = active.read().turns[0].items[0];
     assert.equal(item.type, "reasoning");
     if (item.type === "reasoning") assert.deepEqual(item.summary, ["first section", "second section"]);
   } finally {
@@ -589,10 +589,10 @@ test("provider rereads extend active text without erasing deltas admitted after 
     live.open("view", repository.read({ threadId: "thread", turnLimit: 1 }), active.publish);
     live.acceptText(delta(" suffix"));
     reread("prefix");
-    const retained = active.read().turns[0]!.items[0]!;
+    const retained = active.read().turns[0].items[0];
     if (retained.type === "reasoning") assert.deepEqual(retained.summary, ["prefix suffix"]);
     reread("prefix suffix recovered");
-    const recovered = active.read().turns[0]!.items[0]!;
+    const recovered = active.read().turns[0].items[0];
     if (recovered.type === "reasoning") assert.deepEqual(recovered.summary, ["prefix suffix recovered"]);
   } finally {
     live.dispose();

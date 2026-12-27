@@ -8,7 +8,7 @@ import type { ApprovalReviewerModel } from "workbench-shared/workbench/approval-
 
 export const REVIEWER_CATALOGUE_MAX_AGE_MS = 10 * 60_000;
 
-const CatalogueSchema = z.object({ data: z.array(z.object({ id: z.string() }).passthrough()) }).passthrough();
+const CatalogueSchema = z.object({ data: z.array(z.object({ id: z.string() }).loose()) }).loose();
 
 export default class ReviewerModelCatalogue {
   readonly #listings = new Map<string, { listedAt: number; ids: Promise<readonly string[]> }>();

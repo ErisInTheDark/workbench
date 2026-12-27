@@ -39,7 +39,7 @@ export class MarkdownRevealCursor {
 
   #segmentIndexAt(offset: number) {
     let found = -1;
-    for (let index = 0; index < this.#segments.length && this.#segments[index]!.start <= offset; index += 1) found = index;
+    for (let index = 0; index < this.#segments.length && this.#segments[index].start <= offset; index += 1) found = index;
     return found;
   }
 

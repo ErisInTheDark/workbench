@@ -112,7 +112,7 @@ export function readComposerReferenceMessage(text: string): { references: Compos
   const references: ComposerReference[] = [];
   let index = 0;
   for (;;) {
-    while (index < lines.length && !lines[index]!.trim()) index += 1;
+    while (index < lines.length && !lines[index].trim()) index += 1;
     const tagName = OPENING.exec(lines[index] ?? "")?.[1];
     if (!tagName) break;
     const closing = lines.indexOf(`</${tagName}>`, index + 1);

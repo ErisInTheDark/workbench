@@ -283,7 +283,7 @@ function span(from: number | null, to: number | null) {
 function percentiles(values: readonly number[]) {
   if (!values.length) return null;
   const sorted = [...values].sort((left, right) => left - right);
-  const at = (fraction: number) => sorted[Math.max(0, Math.ceil(fraction * sorted.length) - 1)]!;
+  const at = (fraction: number) => sorted[Math.max(0, Math.ceil(fraction * sorted.length) - 1)];
   return { p50Ms: at(0.5), p90Ms: at(0.9) };
 }
 
@@ -374,15 +374,15 @@ export function analyseThreadTimeline(facts: ThreadTimelineFacts): ThreadTimelin
   const phaseAt = (at: number) => {
     let index = 0;
     for (let candidate = 0; candidate < phases.length; candidate += 1) {
-      if (phases[candidate]!.startedAt > at) break;
+      if (phases[candidate].startedAt > at) break;
       index = candidate;
     }
-    return phases[index]!;
+    return phases[index];
   };
   /** Splits one real interval across the phases it passes through, so no time is counted twice or hidden. */
   const allocate = (start: number, end: number, add: (phase: ThreadTimelinePhase, from: number, to: number) => void) => {
     for (let index = 0; index < phases.length; index += 1) {
-      const phase = phases[index]!;
+      const phase = phases[index];
       const from = Math.max(start, phase.startedAt);
       const to = Math.min(end, phases[index + 1]?.startedAt ?? wallEnd);
       if (to > from) add(phase, from, to);
@@ -522,13 +522,13 @@ function readWaste(
   let run: ThreadTimelineStep[] = [];
   const flushRun = () => {
     if (run.length >= BURST_STEPS) {
-      waste.push({ endedAt: run.at(-1)!.endedAt, kind: "burst", startedAt: run[0]!.startedAt, steps: run.length });
+      waste.push({ endedAt: run.at(-1)!.endedAt, kind: "burst", startedAt: run[0].startedAt, steps: run.length });
     }
     run = [];
   };
   for (const step of steps) {
     const singleRead = step.modelResponse !== null
-      && step.calls.length === 1 && step.calls[0]!.activity === "read";
+      && step.calls.length === 1 && step.calls[0].activity === "read";
     if (singleRead) run.push(step);
     else flushRun();
   }

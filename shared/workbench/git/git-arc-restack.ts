@@ -61,7 +61,7 @@ export function parseGitArcRestackText(output: string): GitArcRestackResult | nu
   const lines = String(output ?? "").split(/\r?\n/u);
   const start = lines.findIndex(line => /^arc restack \S+$/u.test(line));
   if (start < 0) return null;
-  const tip = lines[start]!.slice("arc restack ".length);
+  const tip = lines[start].slice("arc restack ".length);
   const result: Record<string, unknown> = { stackTip: tip === "none" ? null : tip };
   let index = start + 1;
   const take = (value: string) => {
@@ -72,7 +72,7 @@ export function parseGitArcRestackText(output: string): GitArcRestackResult | nu
   };
   try {
     while (index < lines.length) {
-      const line = lines[index++]!;
+      const line = lines[index++];
       if (line === "end restack") return GitArcRestackResultSchema.parse(result);
       if (line === DRY_RUN_LINE) {
         result.dryRun = true;

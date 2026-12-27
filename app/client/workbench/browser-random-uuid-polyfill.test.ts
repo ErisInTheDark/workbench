@@ -20,6 +20,7 @@ test("the random UUID polyfill preserves the native browser implementation", () 
 
   installBrowserRandomUuidPolyfill(cryptoSource);
 
+  // dxlint-ignore es-unbound-method -- compares identity
   assert.equal(cryptoSource.randomUUID, nativeRandomUuid);
 });
 

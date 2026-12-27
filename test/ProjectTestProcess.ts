@@ -54,7 +54,7 @@ export default class ProjectTestProcess {
           ? `test process exceeded ${options.timeoutMs}ms` : "test run cancelled"}; retiring owned pid ${child.pid ?? "unstarted"}.`);
         void (options.retire ?? killProcessTreeAsync)(child.pid).then(
           () => finish({ exitCode: reason === "cancelled" ? 130 : 1, signal: null }),
-          cause => finish({ exitCode: 1, signal: null }, new Error(
+          (cause: unknown) => finish({ exitCode: 1, signal: null }, new Error(
             `Could not retire test process ${this.file} (pid ${child.pid ?? "unstarted"}).`, { cause })),
         );
       };

@@ -114,7 +114,7 @@ export default class GitArcFileReplay {
       for (let source = 0; source < sources.length && source <= this.#earliest; source++) {
         const before = new Map(this.#current);
         await this.#round(source);
-        this.state.set(new Map(sources[source]!.map(({ file }) => [file, this.#current.get(file)!] as const)
+        this.state.set(new Map(sources[source].map(({ file }) => [file, this.#current.get(file)!] as const)
           .filter(([file, after]) => !sameEntry(after, before.get(file)!))));
       }
     } else {

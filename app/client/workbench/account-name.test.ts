@@ -6,7 +6,7 @@ import { AccountName } from "./account-name";
 test("account masks distinguish different starts without exposing full identities", () => {
   const labels = ["chiri@example.test", "claude@example.test"];
   const names = labels.map(label => AccountName.mask(label, labels.filter(other => other !== label)));
-  assert.notEqual(names[0]!.short, names[1]!.short);
+  assert.notEqual(names[0].short, names[1].short);
   for (const [index, name] of names.entries()) {
     assert.equal(name.full, labels[index]);
     assert.equal(name.short.includes("@"), false);

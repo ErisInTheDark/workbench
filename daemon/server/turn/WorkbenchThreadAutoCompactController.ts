@@ -317,7 +317,7 @@ export default class WorkbenchThreadAutoCompactController {
     this.lifetime.signal.throwIfAborted();
     const deliverQueued = (merged: QueuedThreadMessage, ticket: WorkbenchThreadAdmissionTicket) => deliver(merged, { admission: ticket });
     const waiting = [...handoff.messages];
-    while (waiting.length && await this.compaction.enqueue(threadId, waiting[0]!, deliverQueued)) waiting.shift();
+    while (waiting.length && await this.compaction.enqueue(threadId, waiting[0], deliverQueued)) waiting.shift();
     if (!waiting.length) return;
     const remaining = { ...handoff, messages: waiting };
     await this.admission.run(threadId, async ticket => {

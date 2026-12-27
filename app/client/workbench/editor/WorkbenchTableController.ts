@@ -143,7 +143,7 @@ function sharedFormats(cells: readonly HTMLElement[]) {
 /** Pasted text as a grid when it holds tabs or several lines; null for a single plain line. */
 export function parseCellGrid(text: string) {
   const lines = text.replace(/\r\n?/gu, "\n").replace(/\n$/u, "").split("\n");
-  if (lines.length < 2 && !lines[0]!.includes("\t")) return null;
+  if (lines.length < 2 && !lines[0].includes("\t")) return null;
   return lines.map((line) => line.split("\t"));
 }
 

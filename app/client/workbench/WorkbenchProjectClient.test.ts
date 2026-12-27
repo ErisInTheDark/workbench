@@ -25,7 +25,7 @@ test("catalogue aliases preserve the selected tree and expansion without writing
     assert.equal(client.getSnapshot().currentProjectId, projectId);
     assert.deepEqual(client.getSnapshot().expandedDirectories, ["src"]);
     assert.equal(client.getSnapshot().tree[0]?.name, "README.md");
-    assert.equal(clientStateController.records("expandedDirectory")[0]!.projectId, "old");
+    assert.equal(clientStateController.records("expandedDirectory")[0].projectId, "old");
     client.accept({ projectId, revision: 0, snapshot: createSnapshot(projectId, "canonical.txt"), updateKind: "project" });
     assert.equal(client.getSnapshot().tree[0]?.name, "canonical.txt");
   } finally { client.dispose(); clientStateController.dispose(); }
@@ -243,7 +243,7 @@ test("project catalog conformance is display-only and never becomes a transport 
   assert.deepEqual(calls, []);
   assert.deepEqual(fetchHarness.requests, ["/api/projects"]);
   assert.equal(diagnostics.length, 1);
-  assert.match(diagnostics[0]!, /Repaired Workbench project catalog response/u);
+  assert.match(diagnostics[0], /Repaired Workbench project catalog response/u);
   client.dispose();
 });
 
@@ -255,7 +255,7 @@ test("route identity accepts a pushed tree before catalog enrichment and can rol
   assert.equal(client.getSnapshot().isLoading, true);
 
   client.accept({ projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("alpha"), revision: 0, snapshot: createSnapshot("alpha", "instant.ts"), updateKind: "project" });
-  client.installCatalog({ data: [createProject("alpha")], rootPath: "C:/projects" });
+  void client.installCatalog({ data: [createProject("alpha")], rootPath: "C:/projects" });
   assert.equal(client.getSnapshot().tree[0]?.name, "instant.ts");
   assert.equal(client.getSnapshot().isLoading, false);
   assert.equal(client.getSnapshot().projects[0]?.id, "alpha");

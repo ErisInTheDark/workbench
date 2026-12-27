@@ -181,7 +181,7 @@ test("hidden registered and observed folders leave every projection and only rem
     unsettledThreads: [{ activityAt: 1, status: "working" as const, title: threadId,
       provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse(threadId) }],
   }] });
-  const summary = projectLogicalSummaries([project!], new Map([[first, working("desktop")], [second, working("laptop")]]), snapshot)
+  const summary = projectLogicalSummaries([project], new Map([[first, working("desktop")], [second, working("laptop")]]), snapshot)
     .get(remoteId);
   assert.equal(summary?.counts.working, 1);
   assert.deepEqual(summary?.unsettledThreads.map(item => item.location.daemonId), [first]);
@@ -197,7 +197,7 @@ test("a local project's name stays separate from its shortest daemon folder addr
     }],
     defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
   };
-  const project = projectLogicalProjects(snapshot, new Map([[first, [catalog("C:/git/app/bak")]]]))[0]!;
+  const project = projectLogicalProjects(snapshot, new Map([[first, [catalog("C:/git/app/bak")]]]))[0];
   assert.equal(project.displayName, "bak");
   assert.equal(project.locations[0]?.displayPath, "bak");
 });
@@ -301,7 +301,7 @@ test("one-daemon worktree locations use distinct short names without a redundant
       rootPath: "/home/workbench",
     }],
   };
-  const qualified = projectLogicalProjects(secondHost, new Map())[0]!;
+  const qualified = projectLogicalProjects(secondHost, new Map())[0];
   assert.deepEqual(qualified.locations.map(location => location.displayPath), [
     "laptop:/workbench", "tower-of-floof:/workbench", "tower-of-floof:/+convex-lab",
   ]);
@@ -317,7 +317,7 @@ test("duplicate worktree names keep an unambiguous folder address", () => {
     })),
     defaults: [], drafts: [], members: [], divergences: [], sourceMappings: [],
   };
-  const paths = projectLogicalProjects(snapshot, new Map())[0]!.locations.map(location => location.displayPath);
+  const paths = projectLogicalProjects(snapshot, new Map())[0].locations.map(location => location.displayPath);
   assert.equal(new Set(paths).size, 2);
   assert(paths.every(path => path?.includes("+lab")));
 });
@@ -374,11 +374,11 @@ test("launch suggestion follows the latest used target inside one logical projec
   };
   const project = projectLogicalProjects(snapshot, new Map([
     [first, [catalog("C:/repo")]], [second, [catalog("/home/repo")]],
-  ]))[0]!;
+  ]))[0];
   assert.deepEqual(preferredLogicalLaunchLocation(project, snapshot), secondTarget);
   const available = { ...snapshot, locations: snapshot.locations.slice(0, 1) };
   assert.deepEqual(preferredLogicalLaunchLocation(
-    projectLogicalProjects(available, new Map([[first, [catalog("C:/repo")]]]))[0]!, available,
+    projectLogicalProjects(available, new Map([[first, [catalog("C:/repo")]]]))[0], available,
   ), firstTarget);
 });
 
@@ -399,7 +399,7 @@ test("launch suggestions skip a registered folder that is unavailable", () => {
     recentLaunches: [{ target: offlineTarget, logicalProjectId: remoteId, revision: 10 }],
     members: [], divergences: [], sourceMappings: [],
   };
-  const single = projectLogicalProjects(snapshot, new Map([[first, [catalog("C:/repo")]]]))[0]!;
+  const single = projectLogicalProjects(snapshot, new Map([[first, [catalog("C:/repo")]]]))[0];
   assert.equal(single.locations.find(location => location.target.daemonId === second)?.project, null);
   assert.deepEqual(preferredLogicalLaunchLocation(single, snapshot), availableTarget);
 
@@ -538,7 +538,7 @@ test("app snoozes place and count rows on any daemon, waiting on targets elsewhe
   const entry = (id: string, status: "completed" | "needsAttentionActive") => ({
     activityAt: 1, status, title: id, provider: "codex" as const, threadId: WorkbenchThreadIdSchema.parse(id),
   });
-  const project = projectLogicalProjects(snapshot, new Map())[0]!;
+  const project = projectLogicalProjects(snapshot, new Map())[0];
   const summary = projectLogicalSummaries([project], new Map([
     [first, { projects: [{ projectId: concrete, revision: 1, lastThreadUpdateAt: 1,
       counts: { completed: 1, needsAttention: 0, needsAttentionActive: 1, proposedCommit: 0, stopped: 0, working: 0 },
@@ -552,7 +552,7 @@ test("app snoozes place and count rows on any daemon, waiting on targets elsewhe
     lifecycle: { kind: "completed" as const, reason: "providerInactive" as const, settled: false },
     metadata: { archived: false as const, pinned: false, snoozed: false },
   }] }] }]]), snapshot, new Map());
-  const waiting = rows[0]!.entry;
+  const waiting = rows[0].entry;
   assert.ok(waiting.entryKind === "thread");
   assert.equal(waiting.metadata.snoozed, true);
   assert.equal(waiting.waitingFor, "other");
@@ -716,7 +716,7 @@ test("merged project rows keep priority and lifecycle layers across daemon folde
 
   // A browser's settled page lists only that much history, and a parent's member row carries its subagent claims.
   const parentIndex = rows.findIndex(row => row.entry.title === "claimed");
-  const parent = rows[parentIndex]!;
+  const parent = rows[parentIndex];
   if (parent.entry.entryKind !== "thread") throw new Error("Expected the claimed parent thread.");
   const claims = [{
     threadId: WorkbenchThreadIdSchema.parse("child"), parentThreadId: parent.entry.threadId,
@@ -752,8 +752,8 @@ test("a pinned folder placed before a thread keeps its spot when that thread lea
     threadPins: ids,
     homeFolders: [{
       folderId: FolderIdSchema.parse("44444444-4444-4444-8444-444444444444"), title: "Pair",
-      keys: [getThreadDisplayThreadKey(ids[3]!), getThreadDisplayThreadKey(ids[4]!)], priority: "pinned",
-      beforeKey: getThreadDisplayThreadKey(ids[0]!),
+      keys: [getThreadDisplayThreadKey(ids[3]), getThreadDisplayThreadKey(ids[4])], priority: "pinned",
+      beforeKey: getThreadDisplayThreadKey(ids[0]),
     }],
   };
   const completed: WorkbenchThreadLifecycle = { kind: "completed", reason: "providerInactive", settled: false };
@@ -795,7 +795,7 @@ test("observed daemon facts show Home rows without becoming persisted launch tar
   const projects = projectLogicalProjects(snapshot, new Map([[first, [catalog("C:/repo")]]]), observed);
   assert.equal(projects[0]?.locations.length, 0);
   assert.equal(projects[0]?.observedLocations?.[0]?.project.id, concrete);
-  assert.equal(preferredLogicalLaunchLocation(projects[0]!, snapshot), null);
+  assert.equal(preferredLogicalLaunchLocation(projects[0], snapshot), null);
   const sidebars: ReadonlyMap<typeof first, WorkbenchProjectThreadSidebars> = new Map([[first, {
     projects: [{
       projectId: concrete, revision: 1, error: null, freshness: "fresh",

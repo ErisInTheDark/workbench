@@ -321,7 +321,7 @@ function renderEditorUnits(entries: readonly SourcedBlock[], options: MarkdownPa
   const units: string[] = [];
 
   for (let index = 0; index < entries.length; index += 1) {
-    const entry = entries[index]!;
+    const entry = entries[index];
     const { block } = entry;
     if (block.type === "break" || block.type === "list-break") {
       units.push(renderBlockHtml(block, options));
@@ -332,7 +332,7 @@ function renderEditorUnits(entries: readonly SourcedBlock[], options: MarkdownPa
       const lines: string[] = [];
       const sources: string[] = [];
       while (entries[index]?.block.type === "comment") {
-        const commentEntry = entries[index]!;
+        const commentEntry = entries[index];
         lines.push((commentEntry.block as Extract<ParsedBlock, { type: "comment" }>).text);
         sources.push(commentEntry.source ?? "");
         index += 1;
@@ -381,13 +381,13 @@ function matchKeys(head: readonly string[], current: readonly string[]) {
   const table = Array.from({ length: head.length + 1 }, () => new Uint32Array(current.length + 1));
   for (let i = head.length - 1; i >= 0; i -= 1) {
     for (let j = current.length - 1; j >= 0; j -= 1) {
-      table[i]![j] = head[i] === current[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!);
+      table[i][j] = head[i] === current[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
     }
   }
   const pairs: Array<[number, number]> = [];
   for (let i = 0, j = 0; i < head.length && j < current.length;) {
     if (head[i] === current[j]) { pairs.push([i, j]); i += 1; j += 1; }
-    else if (table[i + 1]![j]! >= table[i]![j + 1]!) i += 1;
+    else if (table[i + 1][j] >= table[i][j + 1]) i += 1;
     else j += 1;
   }
   return pairs;
@@ -443,7 +443,7 @@ export function markdownToHtmlAgainstHead(markdown: string, head: string, option
     let added: AddedBlock[] = [];
     let trailingBreaks: SourcedBlock[] = [];
     for (let index = currentAt; index < currentUntil; index += 1) {
-      const entry = current[index]!;
+      const entry = current[index];
       if (isBreakEntry(entry)) {
         // Breaks before a run's first block stay outside it; breaks inside it go with the block after them.
         if (added.length) trailingBreaks.push(entry);

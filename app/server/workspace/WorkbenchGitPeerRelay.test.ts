@@ -48,7 +48,7 @@ test("concurrent fetches of one branch join, and a sender with nothing new recor
   releaseHaves();
   assert.equal(await first, tip);
   assert.deepEqual(calls.map(call => call.url.pathname), ["/daemon/git-peer/haves", "/daemon/git-peer/bundle", "/daemon/git-peer/receive"]);
-  const receive = calls[2]!;
+  const receive = calls[2];
   assert.equal(new Headers(receive.init.headers).get(GIT_PEER_NO_BUNDLE_HEADER), "1");
   assert.equal(receive.init.body, undefined);
   assert.deepEqual(retained, []);
@@ -74,7 +74,7 @@ test("a clone streams the sender's bundle and manifest into the receiver, and a 
   });
   const result = await instance.clone(sender, { daemonId: desktop, parentPath: "/projects", name: "workbench" });
   assert.deepEqual(result, { accepted: false, reason: "exists" });
-  const receive = calls[1]!;
+  const receive = calls[1];
   assert.equal(receive.url.origin, "http://desktop.test");
   assert.equal(receive.url.pathname, "/daemon/git-peer/clone/receive");
   assert.deepEqual(Object.fromEntries([...receive.url.searchParams].filter(([key]) => key !== "wb-daemon")),

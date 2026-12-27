@@ -13,7 +13,7 @@ const WINDOWS_EXEC_ROOT_MARKER_SCRIPT = "[Console]::Error.WriteLine('<!--wb-exec
 /** Prefixes a Windows `pwsh … -Command <script>` with the marker statement; other commands run unchanged. */
 export function withExecRootMarker(argv: readonly string[], platform: NodeJS.Platform): string[] {
   if (platform !== "win32" || argv.length < 3) return [...argv];
-  const executable = argv[0]!.replace(/^.*[\\/]/u, "").toLowerCase();
+  const executable = argv[0].replace(/^.*[\\/]/u, "").toLowerCase();
   if ((executable !== "pwsh" && executable !== "pwsh.exe") || argv.at(-2)?.toLowerCase() !== "-command") return [...argv];
   return [...argv.slice(0, -1), `${WINDOWS_EXEC_ROOT_MARKER_SCRIPT} ${argv.at(-1)}`];
 }
@@ -31,7 +31,7 @@ export type ExecRootMarkerScan =
 
 export function readExecRootMarker(text: string): ExecRootMarkerScan {
   const match = MARKER.exec(text);
-  if (match) return { kind: "found", pid: Number(match[1]), startedAt: match[2]!, rest: text.slice(match[0].length) };
+  if (match) return { kind: "found", pid: Number(match[1]), startedAt: match[2], rest: text.slice(match[0].length) };
   const arriving = PREFIX.startsWith(text) || (text.startsWith(PREFIX) && PARTIAL.test(text.slice(PREFIX.length)));
   return arriving ? { kind: "incomplete" } : { kind: "absent" };
 }

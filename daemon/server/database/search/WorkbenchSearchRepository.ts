@@ -147,7 +147,7 @@ export default class WorkbenchSearchRepository {
       // Without one message holding every clause, the excerpt shows the message best for the most clauses.
       const votes = new Map<number, number>();
       const evidence = positives.map((_, index) => {
-        const match = threadId ? narrative.clauses[index]!.get(threadId) : undefined;
+        const match = threadId ? narrative.clauses[index].get(threadId) : undefined;
         const body = match ? searchBodyQuality(match.rank) : 0;
         if (match) votes.set(match.messageKey, (votes.get(match.messageKey) ?? 0) + 1 + body);
         return { body, name: nameEvidence[candidateIndex]![index]! };
@@ -194,7 +194,7 @@ export default class WorkbenchSearchRepository {
         needles.push(fragment);
         return this.narrative.matchThreads(expressions[index]);
       }
-      if (nameEvidence.some(evidence => evidence[index]! > 0) || clause.tokens.length !== 1) return matches;
+      if (nameEvidence.some(evidence => evidence[index] > 0) || clause.tokens.length !== 1) return matches;
       const nearby = searchCorrections(clause.value, [
         ...this.narrative.vocabularyNear(clause.value, { narrative: true }),
         ...included.flatMap(candidate => candidate.names.flatMap(name => name.tokens.map(term => ({ frequency: 1, term })))),
@@ -202,7 +202,7 @@ export default class WorkbenchSearchRepository {
       if (!nearby.length) return matches;
       const corrected = new Set(nearby);
       included.forEach((candidate, candidateIndex) => {
-        nameEvidence[candidateIndex]![index] = matchSearchName(clause, candidate.names, corrected);
+        nameEvidence[candidateIndex][index] = matchSearchName(clause, candidate.names, corrected);
       });
       needles.push(...nearby);
       expressions[index] = historyAnyOf(nearby);

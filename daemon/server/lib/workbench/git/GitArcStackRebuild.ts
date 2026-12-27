@@ -173,7 +173,7 @@ export default class GitArcStackRebuild {
 
   async #run(): Promise<GitArcStackPass> {
     const { chain, groups, oldTop, startIndex } = this.input;
-    const startLayer = groups[startIndex]!.layer;
+    const startLayer = groups[startIndex].layer;
     const startBase = startLayer ? startLayer.parent : oldTop;
     let below: { commit: Promise<string | null>; tree: string } = { commit: Promise.resolve(startBase), tree: await this.repository.resolveTree(startBase) };
     let baseChanged = false;
@@ -182,7 +182,7 @@ export default class GitArcStackRebuild {
     for (const { tipCommit } of chain.slice(0, startIndex)) this.pass.layerTips.add(tipCommit);
     try {
       for (let index = startIndex; index < groups.length; index++) {
-        const group = groups[index]!;
+        const group = groups[index];
         const onto = below;
         const results: GroupResult[] = [];
         const rebased = new Set<GroupResult>();

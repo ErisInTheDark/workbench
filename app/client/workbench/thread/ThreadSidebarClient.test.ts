@@ -62,9 +62,9 @@ test("owner rows stay source-qualified when no folder is selected for browsing",
       lifecycle: { kind: "needsAttention" as const, reason: "noActiveTurn" as const, settled: false as const } }],
   };
   const rows = [
-    { logicalProjectId: null, location: a, hostname: "local", rootPath: "/a", entry: sidebar.entries[0]! },
+    { logicalProjectId: null, location: a, hostname: "local", rootPath: "/a", entry: sidebar.entries[0] },
     { logicalProjectId: null, location: b, hostname: "remote", rootPath: "/b",
-      entry: { ...sidebar.entries[0]!, title: "B", identity: {
+      entry: { ...sidebar.entries[0], title: "B", identity: {
         harness: "codex" as const, threadId: WorkbenchThreadIdSchema.parse("b-thread"),
       } } },
   ];
@@ -73,7 +73,7 @@ test("owner rows stay source-qualified when no folder is selected for browsing",
   assert.deepEqual(client.getLocationSnapshot(a)?.entries.map(entry => entry.title), ["A"]);
   assert.deepEqual(client.getLocationSnapshot(b)?.entries.map(entry => entry.title), ["B"]);
   const firstA = client.getLocationSnapshot(a);
-  client.acceptFacts(null, [rows[0]!, { ...rows[1]!, entry: { ...rows[1]!.entry, title: "B updated" } }], projectsFor(a, b));
+  client.acceptFacts(null, [rows[0], { ...rows[1], entry: { ...rows[1].entry, title: "B updated" } }], projectsFor(a, b));
   assert.equal(client.getLocationSnapshot(a), firstA);
   assert.deepEqual(client.getLocationSnapshot(b)?.entries.map(entry => entry.title), ["B updated"]);
   await client.dispose();

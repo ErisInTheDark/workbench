@@ -339,7 +339,7 @@ export function normalizeThreadBlockTagBoundaries(markdown: string, options: Mar
   const isFencedLine = createCodeFenceTracker();
   const normalized: string[] = [];
   for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]!;
+    const line = lines[index];
     if (isFencedLine(line)) {
       normalized.push(line);
       continue;
@@ -350,8 +350,8 @@ export function normalizeThreadBlockTagBoundaries(markdown: string, options: Mar
     if (component && component.source.includes("\n")) {
       normalized.push(component.source);
       const consumed = component.source.split("\n").length;
-      for (let offset = 1; offset < consumed; offset += 1) isFencedLine(lines[index + offset]!);
-      const remainder = lines[index + consumed - 1]!.slice(
+      for (let offset = 1; offset < consumed; offset += 1) isFencedLine(lines[index + offset]);
+      const remainder = lines[index + consumed - 1].slice(
         component.source.length - component.source.lastIndexOf("\n") - 1,
       );
       if (remainder) normalized.push(normalizeThreadBlockTagLineBoundaries(remainder, Boolean(options.partial)));
@@ -689,7 +689,7 @@ function readMarkTag(markdown: string, index: number, partial: boolean) {
   if (nameEnd === -1) return null;
   const closeIndex = markdown.indexOf("</u>", nameEnd + 2);
   if (closeIndex === -1 && !partial) return null;
-  const name = markdown.slice(nameStart, nameEnd).replace(/&(amp|gt|lt|quot);/g, (_, entity: string) => ATTRIBUTE_ENTITIES[entity]!);
+  const name = markdown.slice(nameStart, nameEnd).replace(/&(amp|gt|lt|quot);/g, (_, entity: string) => ATTRIBUTE_ENTITIES[entity]);
   if (!name.trim() || name.includes("\n")) return null;
   return closeIndex === -1
     ? { closed: false, content: markdown.slice(nameEnd + 2), end: markdown.length, name }
@@ -1054,16 +1054,16 @@ function trimHeldFrontierLines(lines: string[], options: MarkdownParseOptions) {
   if (fences.isOpen()) return trimmed;
 
   let tableStart = trimmed.length;
-  while (tableStart > 0 && TABLE_ROW_LINE.test(trimmed[tableStart - 1]!)) tableStart -= 1;
+  while (tableStart > 0 && TABLE_ROW_LINE.test(trimmed[tableStart - 1])) tableStart -= 1;
   const delimiterIndex = tableStart + 1;
   const delimiterSettled = delimiterIndex < trimmed.length
     && !(frontierUnterminated && delimiterIndex === lines.length - 1)
-    && parseTableDelimiterRow(trimmed[delimiterIndex]!, options);
+    && parseTableDelimiterRow(trimmed[delimiterIndex], options);
   if (tableStart < trimmed.length && !delimiterSettled) trimmed.length = tableStart;
 
   let lastContent = trimmed.length - 1;
-  while (lastContent >= 0 && !trimmed[lastContent]!.trim()) lastContent -= 1;
-  if (lastContent >= 0 && THREAD_DETAILS_OPEN_LINE_PATTERN.test(trimmed[lastContent]!.trim())) trimmed.length = lastContent;
+  while (lastContent >= 0 && !trimmed[lastContent].trim()) lastContent -= 1;
+  if (lastContent >= 0 && THREAD_DETAILS_OPEN_LINE_PATTERN.test(trimmed[lastContent].trim())) trimmed.length = lastContent;
   return trimmed;
 }
 
@@ -1392,7 +1392,7 @@ function parseThreadNoticeBlock(lines: string[], startIndex: number, options: Ma
 /** Only an own-line closer ends the block; without one, settled text keeps reading the tags inline. */
 function parseThreadColorBlock(lines: string[], startIndex: number, options: MarkdownParseOptions) {
   if ((options.profile ?? "editor") !== "thread") return null;
-  const opener = readThreadColorBlockOpener(lines[startIndex]!);
+  const opener = readThreadColorBlockOpener(lines[startIndex]);
   if (!opener) return null;
 
   const colorEndingAt = (bodyEnd: number, end: number) => ({
@@ -1403,7 +1403,7 @@ function parseThreadColorBlock(lines: string[], startIndex: number, options: Mar
   let depth = 1;
   const isFencedLine = createCodeFenceTracker();
   for (let index = startIndex + 1; index < lines.length; index += 1) {
-    const line = lines[index]!;
+    const line = lines[index];
     if (isFencedLine(line)) continue;
     if (readThreadColorBlockOpener(line)) depth += 1;
     else if (isThreadColorBlockCloser(line) && --depth === 0) return colorEndingAt(index, index + 1);
@@ -1629,7 +1629,7 @@ function parseBlocksFromLines(
     if (!sources || !pending) return;
     const source = lines.slice(pending.start, index).join("\n").replace(/(?:\n[ \t]*)+$/u, "");
     for (let blockIndex = pending.count; blockIndex < blocks.length; blockIndex += 1) {
-      if (!isBreakBlock(blocks[blockIndex]!)) sources.set(blocks[blockIndex]!, { source, tight: pending.tight });
+      if (!isBreakBlock(blocks[blockIndex])) sources.set(blocks[blockIndex], { source, tight: pending.tight });
     }
     pending = null;
   };
@@ -1859,7 +1859,7 @@ function parseBlocksFromLines(
     const underline = isEditorProfile(options) ? lines[index]?.match(SETEXT_UNDERLINE) : null;
     if (underline) {
       index += 1;
-      blocks.push({ type: "heading", level: underline[1]!.startsWith("=") ? 1 : 2, text: joinHardBreakLines(paragraphLines) });
+      blocks.push({ type: "heading", level: underline[1].startsWith("=") ? 1 : 2, text: joinHardBreakLines(paragraphLines) });
       continue;
     }
     blocks.push({ type: "paragraph", text: isEditorProfile(options) ? joinHardBreakLines(paragraphLines) : paragraphLines.join("\n") });

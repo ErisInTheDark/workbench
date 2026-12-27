@@ -447,7 +447,7 @@ function parseTextFailure(output: string) {
   const lines = output.split(/\r?\n/u);
   const start = lines.findIndex((line) => /^arc failure \S+ \S+$/u.test(line));
   if (start < 0) return null;
-  const [, , action, code] = lines[start]!.split(" ");
+  const [, , action, code] = lines[start].split(" ");
   const result: Record<string, string | number | object | undefined> = { action, code, version: 1 };
   let index = start + 1;
   const count = (value: string) => {
@@ -456,14 +456,14 @@ function parseTextFailure(output: string) {
   };
   const row = (min: number, max = min) => {
     if (index >= lines.length) throw new Error("Truncated failure facts.");
-    const values = lines[index++]!.split("\t").map(readGitArcValue);
+    const values = lines[index++].split("\t").map(readGitArcValue);
     if (values.length < min || values.length > max) throw new Error("Invalid failure row.");
     return values;
   };
-  const list = (length: number) => Array.from({ length }, () => row(1)[0]!);
+  const list = (length: number) => Array.from({ length }, () => row(1)[0]);
   const seen = new Set<string>();
   while (index < lines.length) {
-    const line = lines[index++]!;
+    const line = lines[index++];
     if (line === "end failure") return GitArcFailureSchema.parse(result);
     const space = line.indexOf(" ");
     const key = space < 0 ? line : line.slice(0, space);
@@ -473,7 +473,7 @@ function parseTextFailure(output: string) {
     if (["paths", "snapshot", "dirty", "claimed"].includes(key)) {
       result[key === "snapshot" ? "snapshotPaths" : key === "dirty" ? "dirtyPaths" : key === "claimed" ? "claimedPaths" : key] = list(count(value));
     } else if (key === "rejection" || key === "workspace") {
-      result[key] = JSON.parse(value);
+      result[key] = JSON.parse(value) as string | number | object | undefined;
     } else if (["ref", "message", "diagnostic", "plan-ref", "head"].includes(key)) {
       result[key === "plan-ref" ? "planRef" : key === "head" ? "headMovement" : key] = readGitArcValue(value);
     } else if (key === "overlaps") {
@@ -485,11 +485,11 @@ function parseTextFailure(output: string) {
       result.conflicts = Array.from({ length: count(value) }, () => {
         const values = row(6, 8);
         // Provider-keyed receipts carried the owner's harness second.
-        const legacy = values.length === 8 || (values.length === 7 && !/^of \d+ total$/u.test(values[6]!));
+        const legacy = values.length === 8 || (values.length === 7 && !/^of \d+ total$/u.test(values[6]));
         const [checkpointCommit, intentName, lifecycle, threadId, title, length, total] = legacy
           ? [values[0], ...values.slice(2)]
           : values;
-        const overlaps = Array.from({ length: count(length!) }, () => {
+        const overlaps = Array.from({ length: count(length) }, () => {
           const [claimedPath, requestedPath] = row(2);
           return { claimedPath, requestedPath };
         });
@@ -502,12 +502,12 @@ function parseTextFailure(output: string) {
     } else if (key === "comparison") {
       const comparison = Array.from({ length: count(value) }, () => {
         const [kind, additions, deletions, path, binary] = row(4, 5);
-        if (!/^\+\d+$/u.test(additions!) || !/^-\d+$/u.test(deletions!) || (binary !== undefined && binary !== "binary")) {
+        if (!/^\+\d+$/u.test(additions) || !/^-\d+$/u.test(deletions) || (binary !== undefined && binary !== "binary")) {
           throw new Error("Invalid comparison row.");
         }
         return {
           kind: kind === "A" ? "add" : kind === "D" ? "delete" : kind === "U" ? "update" : kind,
-          additions: Number(additions!.slice(1)), deletions: Number(deletions!.slice(1)),
+          additions: Number(additions.slice(1)), deletions: Number(deletions.slice(1)),
           binary: binary === "binary", path,
         };
       });
@@ -517,7 +517,7 @@ function parseTextFailure(output: string) {
     } else if (key === "commits") {
       result.commits = Array.from({ length: count(value) }, () => {
         const [commit, subject, length] = row(3);
-        return { commit, subject, paths: list(count(length!)) };
+        return { commit, subject, paths: list(count(length)) };
       });
     } else if (key === "accepted") {
       result.proposals = Array.from({ length: count(value) }, () => {
@@ -541,7 +541,7 @@ export function parseGitArcFailureReceipt(output: string) {
       // The SDK validates before dispatch and serializes Zod issues, including custom params.
       const wrapper = /(?:^|\n)(?:MCP error -32602: )?Input validation error: Invalid arguments for tool [\w.-]+: ([\s\S]+)$/u.exec(output);
       if (!wrapper) return null;
-      const rejection = readGitArcValidationRejection(JSON.parse(wrapper[1]!));
+      const rejection = readGitArcValidationRejection(JSON.parse(wrapper[1]));
       return rejection ? GitArcFailureSchema.parse({
         action: "unknown", code: "rejection", rejection, diagnostic: boundedMessage(output), version: 1,
       }) : null;

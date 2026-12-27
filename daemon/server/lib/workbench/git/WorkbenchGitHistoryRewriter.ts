@@ -205,15 +205,15 @@ export default class WorkbenchGitHistoryRewriter {
     targetTree: suppliedTargetTree,
   }: WorkbenchGitAmendOptions) {
     const { commits, head, headRef, resolvedTargets } = await this.readLinearRange([target, ...identityTargets]);
-    const resolvedTarget = resolvedTargets[0]!;
+    const resolvedTarget = resolvedTargets[0];
     if (expectedHead && head !== this.repository.normalizeCommit(expectedHead)) {
       throw new Error("Repository HEAD changed after this amend proposal was created.");
     }
     // Every later commit descends from the oldest, so an unpushed oldest commit proves the whole range unpushed.
-    await new GitArcPublishState(this.repository).requireAmendableCommit(commits[0]!.commit);
+    await new GitArcPublishState(this.repository).requireAmendableCommit(commits[0].commit);
 
     const targetIndex = commits.findIndex(({ commit }) => commit === resolvedTarget);
-    const targetMetadata = commits[targetIndex]!.metadata;
+    const targetMetadata = commits[targetIndex].metadata;
     const livePaths = metadataOnly
       ? []
       : await this.repository.listWorktreeChangedPaths(head, paths);
@@ -232,7 +232,7 @@ export default class WorkbenchGitHistoryRewriter {
       const tree = index === targetIndex
         ? targetTree
         : index > targetIndex && treeChanged
-          ? await this.repository.mergeTree(metadata.parents[0]!, newParent!, commit)
+          ? await this.repository.mergeTree(metadata.parents[0], newParent!, commit)
           : metadata.tree;
       let commitMessage = index === targetIndex && message !== undefined ? `${message.trim()}\n` : metadata.message;
       if (selected.has(commit) && coAuthors !== undefined) commitMessage = replaceCoAuthorTrailers(commitMessage, coAuthors ?? []);

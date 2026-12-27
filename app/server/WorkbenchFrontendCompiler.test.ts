@@ -162,8 +162,8 @@ function compilerTools() {
         return child as unknown as ChildProcess;
       }
       void Promise.all([
-        writeFile(args[args.indexOf("--output") + 1]!, nextStylesheet),
-        writeFile(args[args.indexOf("--map") + 1]!, "{}"),
+        writeFile(args[args.indexOf("--output") + 1], nextStylesheet),
+        writeFile(args[args.indexOf("--map") + 1], "{}"),
       ]).then(() => { child.exitCode = 0; child.emit("exit", 0, null); }, error => child.emit("error", error));
       return child as unknown as ChildProcess;
     },

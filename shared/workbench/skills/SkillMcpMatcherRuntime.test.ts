@@ -69,14 +69,14 @@ test("a throwing matcher fails only its call and is reported once", () => {
   assert.equal(matchers.match(call)?.skillName, "devops");
   assert.equal(matchers.match({ ...call, arguments: { action: "queue" } }), null);
   assert.equal(failures.length, 1);
-  assert.match(failures[0]!.message, /threw: Error: nope/u);
+  assert.match(failures[0].message, /threw: Error: nope/u);
 });
 
 test("a runaway matcher stops answering instead of freezing its host", () => {
   const failures: SkillMcpMatchFailure[] = [];
   const matchers = runtime([bundle("loop", "() => { for (;;) {} }"), bundle("devops", listBuilds)], failures);
   assert.equal(matchers.match(call)?.skillName, "devops");
-  assert.match(failures[0]!.message, /Matcher stopped/u);
+  assert.match(failures[0].message, /Matcher stopped/u);
   const started = Date.now();
   assert.equal(matchers.match(call)?.skillName, "devops");
   assert.ok(Date.now() - started < 25, "a stopped matcher is skipped without running again");
@@ -87,7 +87,7 @@ test("a deeply recursing matcher fails only its skill instead of crashing its ho
   const matchers = runtime([bundle("deep", "() => { const deeper = depth => deeper(depth + 1); return deeper(0); }"), bundle("devops", listBuilds)], failures);
   assert.equal(matchers.match(call)?.skillName, "devops");
   assert.equal(failures.length, 1);
-  assert.match(failures[0]!.message, /Matcher stopped/u);
+  assert.match(failures[0].message, /Matcher stopped/u);
   matchers.dispose();
 });
 
@@ -96,7 +96,7 @@ test("output outside the presentation contract is rejected with its reason", () 
   const matchers = runtime([bundle("bad", `() => ({ verb: ["Listing", "Listed"], display: { card: "Not Valid" } })`)], failures);
   const report = matchers.report(call);
   assert.equal(report.match, null);
-  assert.match(report.failures[0]!.message, /Matcher output is invalid/u);
+  assert.match(report.failures[0].message, /Matcher output is invalid/u);
 });
 
 test("skills may draw their own icons, but only as path data in a numeric box", () => {
@@ -125,5 +125,5 @@ test("each skill's matchers read only their own memory", () => {
 
 test("a bundle without a matcher export reports a load failure", () => {
   const matchers = runtime([{ ...bundle("empty", ""), code: "var __wbSkillMcpMatchers = { default: 4 };" }]);
-  assert.match(matchers.report(call).failures[0]!.message, /failed to load: .*defineMcpMatcher/u);
+  assert.match(matchers.report(call).failures[0].message, /failed to load: .*defineMcpMatcher/u);
 });

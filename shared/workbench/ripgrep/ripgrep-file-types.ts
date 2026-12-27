@@ -38,6 +38,6 @@ export const RIPGREP_FILE_TYPES: Readonly<Record<string, readonly string[]>> = {
 export function formatRipgrepTypeList() {
   return Object.keys(RIPGREP_FILE_TYPES)
     .sort()
-    .map(name => `${name}: ${RIPGREP_FILE_TYPES[name]!.join(", ")}\n`)
+    .map(name => `${name}: ${RIPGREP_FILE_TYPES[name].join(", ")}\n`)
     .join("");
 }

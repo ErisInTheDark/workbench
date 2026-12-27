@@ -72,12 +72,6 @@ function createController(options: {
     voice: options.voice,
     clearTimeout: options.clock.clearTimeout,
     ...(options.daemonRequests ? { daemonRequests: options.daemonRequests } : {}),
-    harnesses: {
-      resolveHarness: value => {
-        if (value === "codex") return value;
-        throw new Error("Unknown Workbench harness.");
-      },
-    },
     initialState: options.initialState,
     now: () => options.clock.nowMs,
     quietTrafficBelowBytes: 0,
@@ -864,9 +858,9 @@ test("a superseded saved transcript subscription cannot publish stale content", 
     turns: [], loadedTurnIds: [], hasPreviousTurns: false, rows: {},
   });
   assert.ok(parsed.success);
-  await publications[0]!(parsed.data);
+  await publications[0](parsed.data);
   assert.equal(sent.filter(message => message.method === "workbench/transcript/updated").length, 0);
-  await publications[1]!(parsed.data);
+  await publications[1](parsed.data);
   assert.equal(sent.filter(message => message.method === "workbench/transcript/updated").length, 1);
   controller.dispose();
 });

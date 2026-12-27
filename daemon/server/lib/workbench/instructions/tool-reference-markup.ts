@@ -51,7 +51,7 @@ function scanLine(line: string, lineStart: number, tags: ScannedTag[]) {
         kind: "reference",
         start: lineStart + index,
         end: lineStart + index + match[0].length,
-        reference: { id: match[1]!, args },
+        reference: { id: match[1], args },
         argsValid: args === null || isJsonObjectText(args),
       });
       index += match[0].length;

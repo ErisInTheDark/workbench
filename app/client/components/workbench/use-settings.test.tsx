@@ -43,7 +43,7 @@ function fixture() {
     return query.kind === "projects" ? projectHandle : groupHandle;
   }
   const projectFacts = new ProjectFactsStore({ observe }, () => {});
-  let owner: ProjectLocationReference | null = locations[0]!;
+  let owner: ProjectLocationReference | null = locations[0];
   const mounted: Pick<NonNullable<WorkbenchClientController["mounted"]>,
     "projectFacts" | "threadOwnerFor" | "draftLocationFor" | "subscribeChanges"> = {
     projectFacts,
@@ -67,8 +67,8 @@ function fixture() {
 test("settings get/set/reset share the logical owner and preserve global inheritance", async () => {
   const f = fixture();
   const global = () => f.read(() => useSettings());
-  const alpha = () => f.read(() => useSettings.project(f.projects[0]!.id));
-  const beta = () => f.read(() => useSettings.project(f.projects[1]!.id));
+  const alpha = () => f.read(() => useSettings.project(f.projects[0].id));
+  const beta = () => f.read(() => useSettings.project(f.projects[1].id));
   await global().set("editorFontFamily", "mono");
   assert.equal(alpha().get("editorFontFamily"), "mono");
   await alpha().set("editorFontFamily", "serif");
@@ -87,27 +87,27 @@ test("settings get/set/reset share the logical owner and preserve global inherit
 test("file tabs keep their settings under unrelated, multiple and empty project selections", async () => {
   const f = fixture();
   await f.read(() => useSettings()).set("editorSpellCheck", true);
-  await f.read(() => useSettings.project(f.projects[0]!.id)).set("editorFontFamily", "serif");
-  await f.read(() => useSettings.project(f.projects[1]!.id)).set("editorFontFamily", "mono");
+  await f.read(() => useSettings.project(f.projects[0].id)).set("editorFontFamily", "serif");
+  await f.read(() => useSettings.project(f.projects[1].id)).set("editorFontFamily", "mono");
   const navigation = new WorkbenchProjectNavigation([], [], f.projects);
-  const file = createLogicalFileRoute(f.projects[0]!.id, f.locations[0]!, "notes.md");
+  const file = createLogicalFileRoute(f.projects[0].id, f.locations[0], "notes.md");
   for (const selection of ["/beta/@/", "/alpha/+/beta/@/", "/@/"]) {
     const href = navigation.href(file, navigation.readRoute(selection), "inherit");
     assert.ok(href);
     const reopened = navigation.readRoute(href);
     const settings = f.read(() => useSettings.forLocation(navigation.fileLocationFor(reopened)));
-    assert.equal(settings.projectId, f.projects[0]!.id);
+    assert.equal(settings.projectId, f.projects[0].id);
     assert.equal(settings.get("editorFontFamily"), "serif");
     await settings.set("editorSpellCheck", false);
   }
-  assert.equal(f.read(() => useSettings.project(f.projects[1]!.id)).get("editorSpellCheck"), true);
+  assert.equal(f.read(() => useSettings.project(f.projects[1].id)).get("editorSpellCheck"), true);
   f.projectFacts.dispose();
 });
 
 test("thread and draft settings follow their owner rather than launch fallback or another selection", async () => {
   const f = fixture();
   await f.read(() => useSettings()).set("composerSpellCheck", true);
-  await f.read(() => useSettings.project(f.projects[0]!.id)).set("composerSpellCheck", false);
+  await f.read(() => useSettings.project(f.projects[0].id)).set("composerSpellCheck", false);
   const threadId = ThreadReferenceSchema.parse("00000000-0000-4000-8000-000000000004");
   const childId = ThreadReferenceSchema.parse("00000000-0000-4000-8000-000000000006");
   const draftId = DraftIdSchema.parse("00000000-0000-4000-8000-000000000005");
@@ -119,28 +119,28 @@ test("thread and draft settings follow their owner rather than launch fallback o
     { kind: "draft" as const, draftId },
   ];
   for (const target of targets) {
-    const settings = f.read(() => useSettings.forThread(target, f.locations[1]!));
-    assert.equal(settings.projectId, f.projects[0]!.id);
+    const settings = f.read(() => useSettings.forThread(target, f.locations[1]));
+    assert.equal(settings.projectId, f.projects[0].id);
     assert.equal(settings.get("composerSpellCheck"), false);
     await settings.set("threadCodeBlockWrap", false);
   }
-  assert.equal(f.read(() => useSettings.project(f.projects[0]!.id)).overridden("threadCodeBlockWrap"), true);
-  assert.equal(f.read(() => useSettings.project(f.projects[1]!.id)).overridden("threadCodeBlockWrap"), false);
-  f.setOwner(f.locations[1]!);
-  assert.equal(f.read(() => useSettings.forThread(targets[0]!)).get("composerSpellCheck"), true);
-  assert.equal(f.read(() => useSettings.forThread({ kind: "new" }, f.locations[0]!)).projectId, f.projects[0]!.id);
+  assert.equal(f.read(() => useSettings.project(f.projects[0].id)).overridden("threadCodeBlockWrap"), true);
+  assert.equal(f.read(() => useSettings.project(f.projects[1].id)).overridden("threadCodeBlockWrap"), false);
+  f.setOwner(f.locations[1]);
+  assert.equal(f.read(() => useSettings.forThread(targets[0])).get("composerSpellCheck"), true);
+  assert.equal(f.read(() => useSettings.forThread({ kind: "new" }, f.locations[0])).projectId, f.projects[0].id);
   f.projectFacts.dispose();
 });
 
 test("unresolved owners cannot turn a project write into a global write", async () => {
   const f = fixture();
   f.setOwner(null);
-  const unknown = { ...f.locations[0]!, projectId: ProjectIdSchema.parse("unknown") };
+  const unknown = { ...f.locations[0], projectId: ProjectIdSchema.parse("unknown") };
   const settings = [
     f.read(() => useSettings.project(null)),
     f.read(() => useSettings.forLocation(unknown)),
     f.read(() => useSettings.forThread({ kind: "provider",
-      threadId: ThreadReferenceSchema.parse("00000000-0000-4000-8000-000000000004") }, f.locations[0]!)),
+      threadId: ThreadReferenceSchema.parse("00000000-0000-4000-8000-000000000004") }, f.locations[0])),
   ];
   for (const scope of settings) {
     assert.equal(scope.unavailable("editorFontFamily"), true);
@@ -153,10 +153,10 @@ test("unresolved owners cannot turn a project write into a global write", async 
 
 test("failed persistence rejects the setting action without changing the displayed preference", async () => {
   const f = fixture();
-  const settings = f.read(() => useSettings.project(f.projects[0]!.id));
+  const settings = f.read(() => useSettings.project(f.projects[0].id));
   const before = settings.get("editorFontFamily");
   f.state.put = async () => { throw new Error("storage unavailable"); };
   await assert.rejects(settings.set("editorFontFamily", "serif"), /storage unavailable/);
-  assert.equal(f.read(() => useSettings.project(f.projects[0]!.id)).get("editorFontFamily"), before);
+  assert.equal(f.read(() => useSettings.project(f.projects[0].id)).get("editorFontFamily"), before);
   f.projectFacts.dispose();
 });

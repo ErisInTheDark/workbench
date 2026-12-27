@@ -12,9 +12,9 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createSourceTrackedModule, rootLongLivedModules } from "./require-cache-generations.ts";
 
-function reachableModules(root: NodeModule) {
-  const reached = new Set<NodeModule>();
-  const visit = (current: NodeModule) => {
+function reachableModules(root: NodeJS.Module) {
+  const reached = new Set<NodeJS.Module>();
+  const visit = (current: NodeJS.Module) => {
     if (reached.has(current)) return;
     reached.add(current);
     current.children.forEach(visit);
@@ -42,7 +42,7 @@ test("source-tracked modules reload only after an edit and release the retired g
   // `host` stands in for the long-lived module that owns the tracked loader.
   write("host.cjs", "module.exports = { require, module };\n", 60_000);
   const outer = createRequire(path.join(directory, "entry.cjs"));
-  const host = outer("./host.cjs") as { require: NodeRequire; module: NodeModule };
+  const host = outer("./host.cjs") as { require: NodeJS.Require; module: NodeJS.Module };
   context.after(() => {
     for (const id of Object.keys(host.require.cache)) if (id.startsWith(directory)) delete host.require.cache[id];
   });
@@ -79,7 +79,7 @@ test("source-tracked reloads reuse long-lived modules the process loaded instead
   write("feature.cjs", "exports.version = 1;\n", 60_000);
   write("root.cjs", "exports.kept = require('./kept.cjs');\nexports.feature = require('./feature.cjs');\n", 60_000);
   write("host.cjs", "module.exports = { require };\n", 60_000);
-  const host = createRequire(path.join(directory, "entry.cjs"))("./host.cjs") as { require: NodeRequire };
+  const host = createRequire(path.join(directory, "entry.cjs"))("./host.cjs") as { require: NodeJS.Require };
   context.after(() => {
     for (const id of Object.keys(host.require.cache)) if (id.startsWith(directory)) delete host.require.cache[id];
   });
@@ -117,7 +117,7 @@ test("a module kept across reloads does not keep the retired module that first l
   write(path.join("node_modules", "pkg", "index.cjs"), "exports.ok = true;\n", 60_000);
   write("root.cjs", "require('./node_modules/pkg/index.cjs');\nexports.feature = require('./feature.cjs');\n", 60_000);
   write("host.cjs", "module.exports = { require };\n", 60_000);
-  const host = createRequire(path.join(directory, "entry.cjs"))("./host.cjs") as { require: NodeRequire };
+  const host = createRequire(path.join(directory, "entry.cjs"))("./host.cjs") as { require: NodeJS.Require };
   context.after(() => {
     for (const id of Object.keys(host.require.cache)) if (id.startsWith(directory)) delete host.require.cache[id];
   });

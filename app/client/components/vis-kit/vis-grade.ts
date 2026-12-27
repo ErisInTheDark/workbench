@@ -54,7 +54,7 @@ export function useVisGradeStage(name: string) {
 export function useVisGradeQuestion(id: string, question: GradeQuestion) {
   const key = JSON.stringify(question);
   useEffect(() => {
-    const entry: GradeQuestion = JSON.parse(key);
+    const entry = JSON.parse(key) as GradeQuestion;
     questions.set(id, [...questions.get(id) ?? [], entry]);
     return () => {
       const rest = (questions.get(id) ?? []).filter(other => other !== entry);
@@ -93,7 +93,7 @@ function nextFrame() {
 function documents() {
   const all = [document];
   for (let index = 0; index < all.length; index++) {
-    for (const frame of all[index]!.querySelectorAll("iframe")) {
+    for (const frame of all[index].querySelectorAll("iframe")) {
       try { if (frame.contentDocument) all.push(frame.contentDocument); }
       catch { /* A cross-origin frame cannot be watched or measured; it reads as whatever box it draws. */ }
     }

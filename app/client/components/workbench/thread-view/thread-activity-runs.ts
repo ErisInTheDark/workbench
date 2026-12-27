@@ -296,6 +296,7 @@ export function pushActivitySegment(segments: ActivitySegment[], segment: Activi
 function appendToPrevious(previous: ActivitySegment | undefined, piece: ActivitySegment) {
   if (!previous || previous.kind !== piece.kind || !RUN_SEGMENT_KINDS[piece.kind].merges || !("items" in previous) || !("items" in piece)) return false;
   // Same kind, so the item lists hold the same item type.
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   (previous.items as ListSegment["items"][number][]).push(...piece.items);
   return true;
 }

@@ -28,7 +28,7 @@ export function resolveWorkbenchSkillMention<Skill extends { aliases: readonly s
 ): Skill | null {
   const normalized = value.toLocaleLowerCase();
   const matches = skills.filter(skill => skill.aliases.some(alias => alias.toLocaleLowerCase() === normalized));
-  return matches.length === 1 ? matches[0]! : null;
+  return matches.length === 1 ? matches[0] : null;
 }
 
 /** Workbench blocks (composer references, questionnaire answers, skill transport) are not text the user typed. */
@@ -43,7 +43,7 @@ export function readWorkbenchSkillMentionPaths(texts: readonly string[], skills:
   const paths = new Set<string>();
   for (const text of texts) {
     for (const match of text.replace(/\r\n?/gu, "\n").replace(WORKBENCH_BLOCK_PATTERN, "").matchAll(/(?<!\S)\/(\S+)/gu)) {
-      const raw = match[1]!;
+      const raw = match[1];
       const skill = resolveWorkbenchSkillMention(raw, candidates)
         ?? resolveWorkbenchSkillMention(raw.replace(TRAILING_PUNCTUATION_PATTERN, ""), candidates);
       if (skill) paths.add(skill.path);

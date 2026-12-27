@@ -170,7 +170,7 @@ async function verifyOpenCodeSteerCuts(input: {
       if (cut) assert.equal(await cut, wire, "The steer must end the held reasoning response");
       const projection = await owner.waitTurn(turnId);
       assert.equal(projection.turns[0]?.id, turnId, "A cut must continue the same Workbench turn");
-      const items = projection.turns[0]!.items;
+      const items = projection.turns[0].items;
       const reasoningIndex = items.findIndex(item => item.type === "reasoning");
       const steerIndex = items.findIndex(item => item.type === "userMessage"
         && item.content.some(content => content.type === "text" && content.text.includes(steerProof)));
@@ -253,7 +253,7 @@ async function verifyCodexMachineArcs(input: {
     assert.deepEqual(outcomes.filter(entry => entry.itemId === patchItem.id).map(entry => entry.outcome), ["autoApproved"],
       "A patch inside approved claims must not ask again");
     const drive = path.parse(path.resolve(target)).root;
-    const slug = /^[a-z]:/iu.test(drive) ? drive[0]!.toLowerCase() : "root";
+    const slug = /^[a-z]:/iu.test(drive) ? drive[0].toLowerCase() : "root";
     const baseline = await IsolatedWorkbench.command("git", [
       "--git-dir", path.join(runtime.dataRootPath, "daemon", "machine-git", `${slug}.git`),
       "show", `HEAD:${path.relative(drive, path.resolve(target)).replace(/\\/gu, "/")}`,

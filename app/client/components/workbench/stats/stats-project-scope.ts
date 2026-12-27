@@ -67,7 +67,7 @@ export function resolveStatsProjectScope({ attachedDaemonId, logicalProjects, pr
   for (const project of logicalProjects) {
     names.set(project.id, label(project));
     const locations = [
-      ...project.locations.map(({ daemonId, name, target }) => ({ daemonId: daemonId as string, name, projectId: target.projectId as string })),
+      ...project.locations.map(({ daemonId, name, target }) => ({ daemonId: daemonId, name, projectId: target.projectId as string })),
       ...(project.observedLocations ?? []).map(({ daemonId, project: physical, projectId }) => ({ daemonId: daemonId as string, name: physical.name, projectId: projectId as string })),
     ];
     for (const location of locations) {

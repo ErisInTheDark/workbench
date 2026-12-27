@@ -21,7 +21,7 @@ test("compact streaming hunks count changes without inventing line numbers", () 
 });
 
 test("only complete numbered hunks can support file observations", () => {
-  const complete = parseUnifiedDiff("@@ -4,2 +4,2 @@\n anchor\n-old\n+new\n").hunks[0]!;
+  const complete = parseUnifiedDiff("@@ -4,2 +4,2 @@\n anchor\n-old\n+new\n").hunks[0];
   assert.equal(complete.complete, true);
   assert.deepEqual([complete.oldStart, complete.oldCount, complete.newStart, complete.newCount], [4, 2, 4, 2]);
   assert.equal(parseUnifiedDiff("@@ -4,2 +4,2 @@\n anchor\n-old\n").hunks[0]?.complete, false);

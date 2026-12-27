@@ -600,7 +600,7 @@ async function runBrowseMarkdownBrowseCommand(
       stdout: "",
     };
   }
-  return await runBrowseAgentCommand(context.execution, sequence.actions[0] as WorkbenchBrowseAgentAction, {
+  return await runBrowseAgentCommand(context.execution, sequence.actions[0], {
     actionIndex,
     projectExecution: context.projectExecution,
   });

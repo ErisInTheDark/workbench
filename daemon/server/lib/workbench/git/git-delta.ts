@@ -38,12 +38,12 @@ export function applyGitDelta(base: Buffer, delta: Buffer) {
   let position = reader.position;
   let written = 0;
   while (position < delta.length) {
-    const op = delta[position++]!;
+    const op = delta[position++];
     if (op & 0x80) {
       let offset = 0;
       let length = 0;
-      for (let bit = 0; bit < 4; bit += 1) if (op & (1 << bit)) offset += delta[position++]! * 2 ** (8 * bit);
-      for (let bit = 0; bit < 3; bit += 1) if (op & (0x10 << bit)) length += delta[position++]! * 2 ** (8 * bit);
+      for (let bit = 0; bit < 4; bit += 1) if (op & (1 << bit)) offset += delta[position++] * 2 ** (8 * bit);
+      for (let bit = 0; bit < 3; bit += 1) if (op & (0x10 << bit)) length += delta[position++] * 2 ** (8 * bit);
       if (!length) length = 0x10000;
       if (offset + length > base.length || written + length > target.length) throw new Error("Git delta copies out of range.");
       base.copy(target, written, offset, offset + length);

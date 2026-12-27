@@ -454,7 +454,7 @@ test("cold opencode reads hydrate active canonical turns before sidebar projecti
   hydrated = false;
   const listed = await owner.list({ cwd: "C:/repo", cursor: null, limit: 50, archived: false, background: true });
   assert.equal(listed.data.length, 1);
-  const listedEntry = project(listed.data[0]!);
+  const listedEntry = project(listed.data[0]);
   assert.ok(listedEntry?.entryKind === "thread");
   assert.equal(listedEntry.lifecycle.kind, "working");
 
@@ -676,7 +676,7 @@ test("fails a public read when no OpenCode binding exists", async () => {
         _requestKey: string,
         interrupt: () => Promise<boolean>,
       ) => interrupt(),
-    } as never,
+    },
     transcript: {} as never,
     reader: {} as never,
     signal: new AbortController().signal,
@@ -814,7 +814,7 @@ test("browse screenshot delivers the marked image as a steer into the live turn"
 
   assert.deepEqual(result, { kind: "steered", turnId });
   assert.equal(prompts.length, 1);
-  const prompt = prompts[0]!;
+  const prompt = prompts[0];
   assert.equal(prompt.delivery, "steer");
   assert.equal(prompt.text, createAgentScreenshotSteerText());
   assert.deepEqual(prompt.files, [{ uri: imageUrl, name: "#[attach:1]" }]);
@@ -845,7 +845,7 @@ test("browse screenshot sends nothing unless this session's own live turn is its
     }, {
       recordSteer: async () => undefined,
       record: async () => ({ threadId, latestTurnId: turnId }),
-    }, {}, lifecycle as never);
+    }, {}, lifecycle);
     await assert.rejects(owner.browse.screenshot({ threadId, turnId, imageUrl: "data:image/png;base64,AAAA" }), /turn/u, name);
     assert.deepEqual(prompts, [], `${name}: the session is never prompted, so no turn starts`);
   }
@@ -1014,7 +1014,7 @@ test("live usage reports each latest model step while preserving cumulative acco
     model: object | null;
     nativeLocation: string;
     modelContextWindow: number | null;
-    canCommit(): boolean;
+    canCommit: () => boolean;
   }> = [];
   const firstTotal = {
     cacheWriteInputTokens: 1, cachedInputTokens: 2, inputTokens: 13,
@@ -1063,7 +1063,7 @@ test("live usage reports each latest model step while preserving cumulative acco
     model: null,
     nativeLocation: "C:/repo",
     modelContextWindow: 200_000,
-    canCommit: recorded[0]!.canCommit,
+    canCommit: recorded[0].canCommit,
   });
   assert.equal(recorded[0]?.canCommit(), true);
   const secondUsage = await owner.recordUsage(nativeThreadId, {
@@ -1145,8 +1145,8 @@ test("a submission refreshes its workflow instructions once, and Workbench conte
   await owner.submit({ threadId, clientMessageId: "user", intent: "newTurn",
     input: [{ type: "text", text: "build it", text_elements: [] }], context: { workflowIds: ["default"] } });
   assert.equal(refreshes.length, 1);
-  assert.deepEqual(refreshes[0]!.workflowIds, ["default"]);
-  assert.match(prompts[0]!, /^<wb:activated-skills>react<\/wb:activated-skills>\n\nbuild it/u);
+  assert.deepEqual(refreshes[0].workflowIds, ["default"]);
+  assert.match(prompts[0], /^<wb:activated-skills>react<\/wb:activated-skills>\n\nbuild it/u);
   await owner.settle();
 });
 
@@ -1247,8 +1247,8 @@ test("admits a root turn directly without rereading provider history", async () 
 
   assert.equal(recorded.length, 1);
   assert.deepEqual(ownerAtPrompt, { threadId, turnId });
-  assert.equal(recorded[0]!.session, session);
-  const recordedMessage = recorded[0]!.messages[0] as {
+  assert.equal(recorded[0].session, session);
+  const recordedMessage = recorded[0].messages[0] as {
     id: string; text: string; time: { created: unknown }; type: string;
   };
   assert.deepEqual({
@@ -1620,9 +1620,9 @@ test("questionnaire continuation keeps a native prompt object while context coll
     input: [...response, { type: "text", text: "continue working", text_elements: [] }],
   });
   assert.equal(prompts.length, 1);
-  assert.ok(prompts[0]!.text.startsWith(WORKBENCH_THREAD_WORKING_STATUS_MESSAGE));
-  assert.match(prompts[0]!.text, /<wb:questionnaire-response>/u);
-  assert.equal(prompts[0]!.metadata.workbench.input.length, 2);
+  assert.ok(prompts[0].text.startsWith(WORKBENCH_THREAD_WORKING_STATUS_MESSAGE));
+  assert.match(prompts[0].text, /<wb:questionnaire-response>/u);
+  assert.equal(prompts[0].metadata.workbench.input.length, 2);
   await owner.settle();
 });
 

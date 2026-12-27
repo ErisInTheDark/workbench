@@ -165,8 +165,8 @@ export default function InputList<Extra extends object = Record<never, never>>({
 
   function continueDrag(event: PointerEvent<HTMLButtonElement>) {
     if (!drag || event.pointerId !== drag.pointerId) return;
-    const own = drag.slots[drag.from]!;
-    const first = drag.slots[0]!;
+    const own = drag.slots[drag.from];
+    const first = drag.slots[0];
     const last = drag.slots.at(-1)!;
     const offset = Math.max(first.top - own.top, Math.min(last.bottom - own.bottom, event.clientY - drag.startY));
     // A row is passed once the dragged row's leading edge crosses its middle, so dragging to either end always reaches it.
@@ -190,7 +190,7 @@ export default function InputList<Extra extends object = Record<never, never>>({
     if (!drag) return undefined;
     if (id === drag.id) return { transform: `translateY(${drag.offset}px)` };
     const index = filledIds.indexOf(id);
-    const own = drag.slots[drag.from]!;
+    const own = drag.slots[drag.from];
     const height = own.bottom - own.top;
     if (index > drag.from && index <= drag.target) return { transform: `translateY(${-height}px)` };
     if (index < drag.from && index >= drag.target) return { transform: `translateY(${height}px)` };

@@ -16,7 +16,7 @@ export default class VoicePcmResampler {
     const length = Math.min(...channels.map(channel => channel.length));
     for (let index = 0; index < length; index++) {
       let sample = 0;
-      for (const channel of channels) sample += Number.isFinite(channel[index]) ? channel[index]! : 0;
+      for (const channel of channels) sample += Number.isFinite(channel[index]) ? channel[index] : 0;
       sample /= channels.length;
       // Integer tick weights make output independent of worklet chunk boundaries.
       let remaining = 16000;

@@ -88,7 +88,7 @@ function WorkbenchListStructureController(
     }
 
     const selectedItems = getSelectedListItems(selection);
-    if (!selectedItems.length || (selection.isCollapsed && !isSelectionAtListItemStart(selection, selectedItems[0]!))) {
+    if (!selectedItems.length || (selection.isCollapsed && !isSelectionAtListItemStart(selection, selectedItems[0]))) {
       return false;
     }
 

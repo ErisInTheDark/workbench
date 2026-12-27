@@ -102,7 +102,7 @@ test("Composio's own meta tools are never described, even when enabled earlier",
 test("a call returns the inner tool's own response, failing when it reports failure", async () => {
   const { session, calls } = fake({
     COMPOSIO_MULTI_EXECUTE_TOOL: args => {
-      const slug = (args.tools as { tool_slug: string }[])[0]!.tool_slug;
+      const slug = (args.tools as { tool_slug: string }[])[0].tool_slug;
       return reply({ successful: true, data: {
         results: [{ response: slug === "OK" ? { successful: true, data: { s3url: "https://files.example.test/x" } } : { successful: false, error: "bad id" }, tool_slug: slug, index: 0 }],
       } });
@@ -140,8 +140,8 @@ test("an offloaded reply that cannot be fetched back keeps the preview and says 
     const result = await session.call("TRELLO_GET_SEARCH", {}, signal());
     assert.equal(result.isError, false);
     const [preview, note] = result.content.map(part => (part as { text: string }).text);
-    assert.ok(JSON.parse(preview!).data_preview);
-    assert.match(note!, /truncated this reply and the full data could not be retrieved/u);
+    assert.ok(JSON.parse(preview).data_preview);
+    assert.match(note, /truncated this reply and the full data could not be retrieved/u);
   }
 });
 

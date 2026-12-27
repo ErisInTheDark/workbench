@@ -32,7 +32,7 @@ interface Source {
   /** The OpenCode provider whose models spend this quota, which also names the quota. */
   limitId: string;
   name: string;
-  read(rpc: OpenCodeQuotaRpc): Promise<Failure | { ok: true; read: Read }>;
+  read: (rpc: OpenCodeQuotaRpc) => Promise<Failure | { ok: true; read: Read }>;
 }
 
 function source<Quota>(limitId: string, name: string, call: (rpc: OpenCodeQuotaRpc) => Promise<{ ok: true; quota: Quota } | Failure>,

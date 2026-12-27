@@ -16,10 +16,10 @@ export interface ThreadStableChunk {
 function resolveIdentities(ranges: readonly (readonly string[])[], owners: Map<string, string>, used: Set<string>) {
   const identities = new Array<string>(ranges.length);
   for (let index = ranges.length - 1; index >= 0; index -= 1) {
-    const keys = ranges[index]!;
+    const keys = ranges[index];
     let identity: string | undefined;
     for (let keyIndex = keys.length - 1; keyIndex >= 0 && identity === undefined; keyIndex -= 1) {
-      const known = owners.get(keys[keyIndex]!);
+      const known = owners.get(keys[keyIndex]);
       if (known !== undefined && !used.has(known)) identity = known;
     }
     if (identity === undefined) {
@@ -90,6 +90,6 @@ export default class ThreadStableChunkIdentities {
       this.#chunkOwners,
       this.#usedChunks,
     );
-    return ranges.map((range, index) => ({ ...range, identity: identities[index]! }));
+    return ranges.map((range, index) => ({ ...range, identity: identities[index] }));
   }
 }

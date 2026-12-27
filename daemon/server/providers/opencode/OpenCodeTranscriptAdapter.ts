@@ -534,7 +534,7 @@ export default class OpenCodeTranscriptAdapter {
     });
     const groups = groupTurns(messages);
     const turnObservations = groups.map((group, index) => {
-      const first = group.messages[0]!;
+      const first = group.messages[0];
       const last = group.messages.at(-1)!;
       const assistant = [...group.messages].reverse().find(message => message.type === "assistant") as SessionMessageAssistant | undefined;
       const latestSteerIndex = group.messages.findLastIndex(message => workbenchMetadata(message)?.delivery === "steer");
@@ -658,9 +658,9 @@ export default class OpenCodeTranscriptAdapter {
     }, ...groups.flatMap((group, index) => {
       const turn = turns[index]!;
       return [{
-        ...turnObservations[index]!,
+        ...turnObservations[index],
         turnId: turn.turnId,
-      }, ...publicTranslated[index]!.map((entry) => {
+      }, ...publicTranslated[index].map((entry) => {
         if (entry.kind === "steer") {
           deliveredSteerClientMessageIds.push(entry.metadata.clientMessageId);
           const steer: OpenCodeSteerEntry = {

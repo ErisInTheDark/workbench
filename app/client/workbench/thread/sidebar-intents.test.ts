@@ -97,7 +97,7 @@ test("a home move shows at once and lands when the server orders it there", () =
   const listing = sidebarListing(entries);
   const [first, , third] = entries.map(sidebarKey);
   const intent = resolveSidebarIntent({ kind: "homeLayout", intent: {
-    sourceKey: third!, section: "pinned", beforeKey: first!,
+    sourceKey: third, section: "pinned", beforeKey: first,
   } }, listing);
   assert.ok(intent?.placement);
   const shown = intent.placement(listing.placement!, new Map());

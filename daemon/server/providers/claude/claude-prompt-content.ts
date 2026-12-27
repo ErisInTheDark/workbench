@@ -35,9 +35,9 @@ function unsupportedImage(kind: string) {
 export function claudeImageBlock(url: string): ClaudeImageBlock {
   const data = /^data:([^;,]+);base64,(.*)$/u.exec(url);
   if (data) {
-    const mediaType = MEDIA_TYPES[data[1]!.toLowerCase()];
-    if (!mediaType) throw unsupportedImage(data[1]!);
-    return base64Image(mediaType, data[2]!);
+    const mediaType = MEDIA_TYPES[data[1].toLowerCase()];
+    if (!mediaType) throw unsupportedImage(data[1]);
+    return base64Image(mediaType, data[2]);
   }
   if (/^https?:\/\//iu.test(url)) return { type: "image", source: { type: "url", url } };
   throw new Error("Claude image input must be a base64 data URL or an http(s) URL.");

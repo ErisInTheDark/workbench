@@ -88,7 +88,7 @@ export function formatRipgrepFile(
       if (line <= previous) continue;
       const lineMatch = matchByLine.get(line) ?? null;
       const separator = lineMatch ? ":" : "-";
-      entries.push(result(`${location(line, lineMatch?.column ?? null, separator)}${displayLine(query, scan.lines[line]!, lineMatch, firstIndex)}`));
+      entries.push(result(`${location(line, lineMatch?.column ?? null, separator)}${displayLine(query, scan.lines[line], lineMatch, firstIndex)}`));
       previous = line;
     }
   }

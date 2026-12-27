@@ -103,7 +103,7 @@ export async function runProviderRelocation(input: {
             const columns = (database.pragma(`table_info(${table})`) as Array<{ name: string }>).map(column => column.name);
             const column = columns.find(name => name === "session_id" || name === "sessionID");
             if (!column) return [];
-            return (database.prepare(`SELECT * FROM "${table}" WHERE "${column}" = ?`).all(nativeSession(threadId)) as unknown[])
+            return (database.prepare(`SELECT * FROM "${table}" WHERE "${column}" = ?`).all(nativeSession(threadId)))
               .map(row => `${table}: ${JSON.stringify(row).slice(0, 400)}`);
           })) : undefined,
       })}`);

@@ -89,7 +89,7 @@ test("a merged thread resolved before its merge refresh still sees its pending r
 
 test("live identity projection uses committed bindings after admission and database reload", async () => {
   const initial = new WorkbenchThreadIdentityController(database({ listThreadIdentities: async () => [] }));
-  const native = record.bindings[0]!;
+  const native = record.bindings[0];
   await initial.start();
   await initial.observe({
     native, projectId: record.projectId, projectRoot: record.projectRoot,
@@ -113,7 +113,7 @@ test("an identity result arriving after disposal cannot repopulate live lookup",
   }));
   await controller.start();
   const observing = controller.observe({
-    native: record.bindings[0]!, projectId: record.projectId, projectRoot: record.projectRoot,
+    native: record.bindings[0], projectId: record.projectId, projectRoot: record.projectRoot,
     title: "Thread", createdAt: 1, updatedAt: 1, activityAt: 1,
   });
   controller.dispose();
@@ -124,7 +124,7 @@ test("an identity result arriving after disposal cannot repopulate live lookup",
 
 test("committed turn admission supplies native delta lookup and advances the pending thread binding", async () => {
   let admitted = 0;
-  const native = record.bindings[0]!;
+  const native = record.bindings[0];
   const turn = {
     threadId: record.threadId, turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("workbench-turn"), turnIndex: 0,
     native: { ...native, nativeTurnId: fixtureIdentitySchemas.NativeTurnIdSchema.parse("native-turn") },
@@ -154,7 +154,7 @@ test("Windows native path aliases resolve together after cold start without chan
   const locations = ["C:\\Project", "c:/project", "\\\\?\\C:\\PROJECT"];
   const retained = {
     ...record,
-    bindings: locations.map((nativeLocation) => ({ ...record.bindings[0]!, nativeLocation })),
+    bindings: locations.map((nativeLocation) => ({ ...record.bindings[0], nativeLocation })),
   };
   const controller = new WorkbenchThreadIdentityController(database({
     listThreadIdentities: async () => [retained],
@@ -163,7 +163,7 @@ test("Windows native path aliases resolve together after cold start without chan
   try {
     assert.ok(locations.includes(controller.knownNativeBinding("codex", fixtureIdentityValues.NativeThreadId["provider-owned"]).nativeLocation));
     for (const nativeLocation of locations) {
-      assert.equal(controller.workbenchIdForNative({ ...record.bindings[0]!, nativeLocation }), record.threadId);
+      assert.equal(controller.workbenchIdForNative({ ...record.bindings[0], nativeLocation }), record.threadId);
     }
     assert.deepEqual(controller.knownThread(record.threadId).bindings, retained.bindings);
   } finally { controller.dispose(); }
@@ -174,7 +174,7 @@ test("Git arc ownership resolves a thread bound at the repository, whatever prov
     ...record,
     threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("target"),
     bindings: ["C:/project", "c:\\PROJECT"].map(nativeLocation => ({
-      ...record.bindings[0]!,
+      ...record.bindings[0],
       harness: "opencode",
       nativeLocation,
       nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse("target-native"),
@@ -202,7 +202,7 @@ test("a thread bound in a repository subfolder owns the repository's arc, while 
   const bound = (nativeLocation: string, id: string) => ({
     ...record,
     threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse(id),
-    bindings: [{ ...record.bindings[0]!, nativeLocation, nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse(`${id}-native`) }],
+    bindings: [{ ...record.bindings[0], nativeLocation, nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse(`${id}-native`) }],
   });
   const inside = bound("C:/project/app", "inside");
   const sibling = bound("C:/projectile", "sibling");
@@ -221,9 +221,9 @@ test("a thread that switched provider keeps one Git arc owner across both sessio
   const switched = {
     ...record,
     bindings: [
-      record.bindings[0]!,
+      record.bindings[0],
       {
-        ...record.bindings[0]!,
+        ...record.bindings[0],
         harness: "opencode",
         nativeThreadId: fixtureIdentitySchemas.NativeThreadIdSchema.parse("other-native"),
       },
@@ -243,15 +243,15 @@ test("a thread that switched provider keeps one Git arc owner across both sessio
 });
 
 test("Linux case-distinct native locations remain separate owners", async () => {
-  const first = { ...record, bindings: [{ ...record.bindings[0]!, nativeLocation: "/repo/Project" }] };
-  const second = { ...record, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("another-owner"), bindings: [{ ...record.bindings[0]!, nativeLocation: "/repo/project" }] };
+  const first = { ...record, bindings: [{ ...record.bindings[0], nativeLocation: "/repo/Project" }] };
+  const second = { ...record, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("another-owner"), bindings: [{ ...record.bindings[0], nativeLocation: "/repo/project" }] };
   const controller = new WorkbenchThreadIdentityController(database({
     listThreadIdentities: async () => [first, second],
   }), "linux");
   await controller.start();
   try {
-    assert.equal(controller.workbenchIdForNative(first.bindings[0]!), first.threadId);
-    assert.equal(controller.workbenchIdForNative(second.bindings[0]!), second.threadId);
+    assert.equal(controller.workbenchIdForNative(first.bindings[0]), first.threadId);
+    assert.equal(controller.workbenchIdForNative(second.bindings[0]), second.threadId);
     assert.throws(() => controller.knownNativeBinding("codex", fixtureIdentityValues.NativeThreadId["provider-owned"]), /requires a location/);
   } finally { controller.dispose(); }
 });
@@ -259,8 +259,8 @@ test("Linux case-distinct native locations remain separate owners", async () => 
 test("Windows path equivalence does not hide competing Workbench owners", async () => {
   const controller = new WorkbenchThreadIdentityController(database({
     listThreadIdentities: async () => [
-      { ...record, bindings: [{ ...record.bindings[0]!, nativeLocation: "C:\\Project" }] },
-      { ...record, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("other"), bindings: [{ ...record.bindings[0]!, nativeLocation: "c:/project" }] },
+      { ...record, bindings: [{ ...record.bindings[0], nativeLocation: "C:\\Project" }] },
+      { ...record, threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("other"), bindings: [{ ...record.bindings[0], nativeLocation: "c:/project" }] },
     ],
   }), "win32");
   try {

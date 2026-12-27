@@ -257,7 +257,7 @@ test("older children remain listable and name-addressable before settled history
   writeState(historical, true);
   // Results carry the child's identity, so the parent's transcript keeps naming and colouring it once it settles.
   const created = await create();
-  const identity = (created.result as { subagentIdentities: Array<{ directSubagentIndex: number }> }).subagentIdentities[0]!;
+  const identity = (created.result as { subagentIdentities: Array<{ directSubagentIndex: number }> }).subagentIdentities[0];
   assert.deepEqual(created, { id: 1, result: {
     threadId: childThreadId,
     subagentIdentities: [{ directSubagentIndex: identity.directSubagentIndex, name: "mimi", parentThreadId: callerThreadId, threadId: childThreadId }],

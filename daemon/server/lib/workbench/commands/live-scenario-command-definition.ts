@@ -90,7 +90,7 @@ const liveScenario = defineWorkbenchAgentCommand({
       }
       const match = /^--([a-z][a-z0-9_-]*)=(paid|fake)$/u.exec(flag);
       if (!match) throw new Error(`Unsupported live provider selection: ${flag}`);
-      const provider = match[1]!;
+      const provider = match[1];
       if (providers[provider]) throw new Error(`Duplicate live provider selection: ${provider}`);
       providers[provider] = match[2] as "paid" | "fake";
     }

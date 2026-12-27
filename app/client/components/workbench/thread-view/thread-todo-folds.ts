@@ -30,7 +30,7 @@ function readTodoItem(item: ThreadItem): TodoCall | null {
 /** One todo call standing alone as a block. */
 function readTodoCall(block: ThreadRenderableBlock): TodoCall | null {
   if (block.kind === "item") return readTodoItem(block.item);
-  return block.kind === "commandSequence" && block.items.length === 1 ? readTodoItem(block.items[0]!) : null;
+  return block.kind === "commandSequence" && block.items.length === 1 ? readTodoItem(block.items[0]) : null;
 }
 
 export function isTodoCall(block: ThreadRenderableBlock) {
@@ -41,7 +41,7 @@ export function isTodoCall(block: ThreadRenderableBlock) {
 export function foldTodoLeadIns(blocks: readonly ThreadRenderableBlock[]): ThreadRenderableBlock[] {
   const folded: ThreadRenderableBlock[] = [];
   for (let index = 0; index < blocks.length; index += 1) {
-    const block = blocks[index]!;
+    const block = blocks[index];
     const next = blocks[index + 1];
     const listing = readTodoCall(block);
     const change = next ? readTodoCall(next) : null;

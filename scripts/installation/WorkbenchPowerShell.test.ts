@@ -42,7 +42,7 @@ test("managed PowerShell is installed once, recorded ready and reused by absolut
   assert.equal(await f.powerShell.ensure(), executable);
   assert.equal(f.installs(), 1);
   assert.equal(await f.powerShell.resolve(), executable);
-  assert.equal(JSON.parse(await fs.readFile(f.powerShell.receipt, "utf8")).ready, true);
+  assert.equal((JSON.parse(await fs.readFile(f.powerShell.receipt, "utf8")) as { ready: boolean }).ready, true);
 });
 
 test("missing or wrong managed runtime is repaired at the same pinned path", async context => {
@@ -71,7 +71,7 @@ test("failed setup remains incomplete and resolve directs the user to repair", a
   const f = await fixture(context);
   f.powerShell.install = async () => { throw new Error("download failed"); };
   await assert.rejects(f.powerShell.ensure(), /download failed/u);
-  assert.equal(JSON.parse(await fs.readFile(f.powerShell.receipt, "utf8")).ready, false);
+  assert.equal((JSON.parse(await fs.readFile(f.powerShell.receipt, "utf8")) as { ready: boolean }).ready, false);
   await assert.rejects(f.powerShell.resolve(), /wb repair/u);
 });
 

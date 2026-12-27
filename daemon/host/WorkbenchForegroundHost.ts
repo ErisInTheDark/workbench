@@ -106,7 +106,7 @@ export default class WorkbenchForegroundHost {
       if (!text.startsWith(READY_PREFIX)) { this.options.output(`${text}\n`); return; }
       attachment = attachment.then(async () => {
         if (this.closed) return;
-        const record: { pid?: number } = JSON.parse(text.slice(READY_PREFIX.length));
+        const record = JSON.parse(text.slice(READY_PREFIX.length)) as { pid?: number };
         if (!Number.isSafeInteger(record.pid) || record.pid! <= 1) throw new Error("Invalid foreground readiness record.");
         const endpoint = await this.read();
         if (!endpoint || endpoint.pid !== record.pid) throw new Error("Foreground readiness does not match its owned host.");

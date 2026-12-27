@@ -25,7 +25,7 @@ function summary(tool: string, args: Record<string, unknown>): ThreadCommandSumm
     if (typeof args.patchText !== "string" || !args.patchText.startsWith("*** Begin Patch")) return null;
     const paths = args.patchText.split(/\r?\n/).flatMap(line => {
       const header = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line);
-      return header ? [header[1]!] : [];
+      return header ? [header[1]] : [];
     });
     if (!paths.length) return null;
     const targets = paths.flatMap((path, index): ThreadCommandDisplayPart[] =>
@@ -123,7 +123,7 @@ export function getOpenCodeFileChanges(item: ThreadItem): NativeFileChange[] {
     for (const line of args.patchText.split(/\r?\n/u)) {
       const header = /^\*\*\* (Add|Update|Delete) File: (.+)$/u.exec(line);
       if (header) changes.push({
-        change: { path: header[2]!, diff: "", kind: header[1] === "Add" ? { type: "add" }
+        change: { path: header[2], diff: "", kind: header[1] === "Add" ? { type: "add" }
           : header[1] === "Delete" ? { type: "delete" } : { type: "update", move_path: null } },
         sourceItemId: item.id, sourceChangeIndex: changes.length, danger: failed,
       });

@@ -18,9 +18,9 @@ function lineStarts(text: string) {
 }
 
 function lineEnd(text: string, starts: readonly number[], line: number) {
-  let end = line + 1 < starts.length ? starts[line + 1]! : text.length;
-  if (end > starts[line]! && text.charCodeAt(end - 1) === 10) end -= 1;
-  if (end > starts[line]! && text.charCodeAt(end - 1) === 13) end -= 1;
+  let end = line + 1 < starts.length ? starts[line + 1] : text.length;
+  if (end > starts[line] && text.charCodeAt(end - 1) === 10) end -= 1;
+  if (end > starts[line] && text.charCodeAt(end - 1) === 13) end -= 1;
   return end;
 }
 
@@ -38,8 +38,8 @@ export function positionAt(text: string, offset: number): TextPosition {
   const starts = lineStarts(text);
   const clamped = Math.max(0, Math.min(offset, text.length));
   let line = 0;
-  while (line + 1 < starts.length && starts[line + 1]! <= clamped) line += 1;
-  return { line, character: Math.min(clamped, lineEnd(text, starts, line)) - starts[line]! };
+  while (line + 1 < starts.length && starts[line + 1] <= clamped) line += 1;
+  return { line, character: Math.min(clamped, lineEnd(text, starts, line)) - starts[line] };
 }
 
 export function rangeText(text: string, range: TextRange) {
@@ -52,8 +52,8 @@ const WORD = /[\p{L}\p{N}_$]/u;
 export function wordRangeAt(text: string, position: TextPosition): TextRange {
   const offset = offsetAt(text, position);
   let start = offset, end = offset;
-  while (start > 0 && WORD.test(text[start - 1]!)) start -= 1;
-  while (end < text.length && WORD.test(text[end]!)) end += 1;
+  while (start > 0 && WORD.test(text[start - 1])) start -= 1;
+  while (end < text.length && WORD.test(text[end])) end += 1;
   return { start: positionAt(text, start), end: positionAt(text, end) };
 }
 

@@ -24,7 +24,7 @@ import type {
 import { PROJECT_REFERENCES } from "./project-references.ts";
 import NativeLocationRelocations from "../thread-identity/native-location-relocations.ts";
 
-const uuid = z.string().uuid();
+const uuid = z.uuid();
 type ProjectRow = ProjectSchemaRows["projects"];
 type RootRow = ProjectSchemaRows["roots"];
 type MergeableKind = "git" | "workspace";

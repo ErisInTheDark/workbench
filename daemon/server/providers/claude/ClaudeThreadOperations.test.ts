@@ -234,8 +234,8 @@ test("a fresh session supersedes an unused one and is reserved in the same folde
   try {
     await owner.replaceSession(threadId);
     assert.deepEqual(calls[0], ["release", "unused-fresh"]);
-    assert.match(calls[1]![1], /^C:\/repo\|[0-9a-f-]{36}$/u);
-    assert.notEqual(calls[1]![1], "C:/repo|unused-fresh");
+    assert.match(calls[1][1], /^C:\/repo\|[0-9a-f-]{36}$/u);
+    assert.notEqual(calls[1][1], "C:/repo|unused-fresh");
   } finally { await owner.dispose(); }
 });
 
@@ -294,7 +294,7 @@ test("Claude child turns carry canonical audience into their prompt and MCP cata
       await owner.submit({ threadId, clientMessageId: "audience", intent: "newTurn",
         input: [{ type: "text", text: "work", text_elements: [] }] });
       assert.deepEqual(captured.instructionNames, [subagentName ?? null]);
-      assert.equal(new URL(captured.mcpUrls![0]!).searchParams.get("subagent"), subagentName ? "true" : null);
+      assert.equal(new URL(captured.mcpUrls![0]).searchParams.get("subagent"), subagentName ? "true" : null);
     } finally { await owner.dispose(); }
   }
 });
@@ -306,7 +306,7 @@ test("Claude turns at the Workbench repository root list its root-only MCP tools
     try {
       await owner.submit({ threadId, clientMessageId: "root", intent: "newTurn",
         input: [{ type: "text", text: "work", text_elements: [] }] });
-      assert.equal(new URL(captured.mcpUrls![0]!).searchParams.get("project-local"), workbenchRoot === "C:/repo" ? "true" : null);
+      assert.equal(new URL(captured.mcpUrls![0]).searchParams.get("project-local"), workbenchRoot === "C:/repo" ? "true" : null);
     } finally { await owner.dispose(); }
   }
 });

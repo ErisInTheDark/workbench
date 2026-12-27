@@ -183,7 +183,7 @@ test("context falling below the notice re-arms it and stops keeping results shor
   assert.equal(f.owner.keepsResults(threadId), false);
   await observe(350_000);
   assert.equal(f.offers.length, 2);
-  assert.match(f.offers[1]!, /notice: 350000 used/u);
+  assert.match(f.offers[1], /notice: 350000 used/u);
 });
 
 test("a smaller window the provider reports for the step forces before the catalogue's full window would", async () => {
@@ -396,7 +396,7 @@ test("a recovery after a failed compaction turn that cannot start leaves its han
   f.ports.startCompactionTurn = start;
   assert.deepEqual(f.records.map(record => [record.phase, record.turnId]),
     [["started", workTurn], ["started", workTurn], ["completed", workTurn]]);
-  assert.ok(f.records[1]!.handoff && !f.records[1]!.handoffDelivered, "the next admission delivers it");
+  assert.ok(f.records[1].handoff && !f.records[1].handoffDelivered, "the next admission delivers it");
   assert.equal(f.owner.isCompacting(threadId), false);
 });
 
@@ -405,7 +405,7 @@ test("a compaction moves the thread to its selection's provider and records both
     const f = fixture({ switching: true, cold });
     const work = f.owner.compactInTurn(threadId, Object.freeze({ threadId }));
     await f.until("record:started");
-    assert.deepEqual(f.records[0]!.providerSwitch, providerSwitch);
+    assert.deepEqual(f.records[0].providerSwitch, providerSwitch);
     if (!cold) {
       await f.owner.start(threadId);
       await f.owner.finish(threadId, null);
@@ -418,7 +418,7 @@ test("a compaction moves the thread to its selection's provider and records both
   await live.owner.finish(threadId, null);
   await live.settled();
   assert.deepEqual(live.replacedOn, ["codex"], "a live compaction switches too");
-  assert.deepEqual(live.records[0]!.providerSwitch, providerSwitch);
+  assert.deepEqual(live.records[0].providerSwitch, providerSwitch);
 });
 
 test("a cold cache moves to the fresh session before its hidden turn, which recovers from a Workbench-built handoff", async () => {
@@ -432,7 +432,7 @@ test("a cold cache moves to the fresh session before its hidden turn, which reco
   assert.equal(started.handoffDelivered, true, "the recovery turn's opening already carried it, so it is never pending");
   assert.equal(sectionText(started.handoff.text, "narrative"), "<user-message>ship it</user-message>");
   assert.equal(sectionText(started.handoff.text, "state"), "Mode: Implement.");
-  const opening = f.openings[0]!;
+  const opening = f.openings[0];
   assert.ok(opening.includes("body of wb/compaction/recover.md") && opening.includes(started.handoff.text));
   assert.ok(opening.includes("revealed transcript_read,transcript_search,transcript_show,compaction_finish"),
     "the recovery opening reveals the tools recovery needs");
@@ -457,7 +457,7 @@ test("a cold compaction whose recovery turn cannot start leaves its handoff pend
   f.ports.startCompactionTurn = async () => { throw new Error("provider refused"); };
   await f.owner.compactInTurn(threadId, Object.freeze({ threadId }));
   assert.deepEqual(f.records.map(record => [record.phase, record.turnId]), [["started", liveTurn], ["completed", liveTurn]]);
-  assert.ok(f.records[0]!.handoff && !f.records[0]!.handoffDelivered);
+  assert.ok(f.records[0].handoff && !f.records[0].handoffDelivered);
   assert.equal(f.events.includes("interrupt"), false);
   assert.equal(f.owner.hasPendingWork(), false);
 });

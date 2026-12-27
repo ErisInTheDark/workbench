@@ -118,7 +118,7 @@ test("only the new final release can be fingerprinted and must be sealed before 
   assert.equal(candidates[0]?.version, 3);
   assert.throws(() => assertSchemaReleaseManifest(schema, releases, "fixture"), /unsealed/i);
   assert.doesNotThrow(() => assertSchemaReleaseManifest(schema, {
-    ...releases, newFeature: { version: 3, fingerprint: candidates[0]!.fingerprint },
+    ...releases, newFeature: { version: 3, fingerprint: candidates[0].fingerprint },
   }, "fixture"));
 });
 
@@ -130,8 +130,8 @@ test("an old changed release cannot be hidden by adding a new unsealed release",
 test("release collisions, gaps, absent declarations, and malformed fingerprints are rejected", () => {
   const schema = fixture();
   const releases = seal(schema);
-  assert.throws(() => inspectSchemaReleases(schema, { ...releases, collision: releases.release2! }), /duplicate/i);
-  assert.throws(() => inspectSchemaReleases(schema, { release2: releases.release2! }), /missing/i);
+  assert.throws(() => inspectSchemaReleases(schema, { ...releases, collision: releases.release2 }), /duplicate/i);
+  assert.throws(() => inspectSchemaReleases(schema, { release2: releases.release2 }), /missing/i);
   assert.throws(() => inspectSchemaReleases(schema, { ...releases, future: { version: 3, fingerprint: null } }), /declaration/i);
   assert.throws(() => inspectSchemaReleases(schema, { ...releases, release2: { version: 2, fingerprint: "bad" } }), /fingerprint/i);
   assert.throws(() => inspectSchemaReleases(schema, {

@@ -62,8 +62,8 @@ test("a child that starts waiting on a permission tells its parent once, with wh
   await sent;
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(told.length, 1, "repeated publishes of the same wait are one notice");
-  assert.equal(told[0]!.childThreadId, "Lovage-id");
-  for (const fact of ["Lovage", "wb/timer", "Resume my queue.", "subagent approval"]) assert.ok(told[0]!.message.includes(fact), fact);
+  assert.equal(told[0].childThreadId, "Lovage-id");
+  for (const fact of ["Lovage", "wb/timer", "Resume my queue.", "subagent approval"]) assert.ok(told[0].message.includes(fact), fact);
 });
 
 test("a new request after the child moved on is a new notice, and an ordinary question says to answer by message", async () => {
@@ -76,8 +76,8 @@ test("a new request after the child moved on is a new notice, and an ordinary qu
   publish(child("Lovage", waiting("q")));
   await sent;
   assert.equal(told.length, 2);
-  assert.match(told[1]!.message, /Which oracle case next\?/u);
-  assert.match(told[1]!.message, /message/u);
+  assert.match(told[1].message, /Which oracle case next\?/u);
+  assert.match(told[1].message, /message/u);
 });
 
 test("settled and top-level threads, and waits whose request is already gone, tell nobody", async () => {
@@ -107,7 +107,7 @@ test("a forwarded child's question or block is one quiet notice, never a waking 
   publish(child("Kiko", { kind: "needsAttention", reason: "blocked", settled: false }, { forwarded: true }));
   await sent;
   assert.equal(noticed.length, 2, "a later block is a new notice");
-  assert.equal(noticed[1]!.asks, null);
+  assert.equal(noticed[1].asks, null);
 });
 
 test("a child running the user's task slice tells its parent nothing", async () => {

@@ -17,9 +17,9 @@ const QUESTION = [
 
 const ResponseSchema = z.object({
   answers: z.object({
-    [QUESTION_ID]: z.object({ type: z.literal("noul"), noul: z.number().min(0).max(1) }).passthrough(),
-  }).passthrough(),
-}).passthrough();
+    [QUESTION_ID]: z.object({ type: z.literal("noul"), noul: z.number().min(0).max(1) }).loose(),
+  }).loose(),
+}).loose();
 
 export async function reviewWithSystemOne(input: {
   label: string;

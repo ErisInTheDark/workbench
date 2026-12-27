@@ -274,7 +274,7 @@ test("a portable identity groups copies across paths, beats a later origin, and 
     await git("init", "--quiet", root);
     await git("-C", root, "config", "workbench.identity", identity);
   }
-  await git("-C", copies[1]!, "config", "remote.origin.url", "https://example.test/owner/wb.git");
+  await git("-C", copies[1], "config", "remote.origin.url", "https://example.test/owner/wb.git");
   const discovered = await discoverProjectIdentities([discoveryFolder]);
   assert.deepEqual(discovered.data.filter(project => project.kind === "git").map(project => project.identityKey),
     [`portable://${identity}`, `portable://${identity}`]);

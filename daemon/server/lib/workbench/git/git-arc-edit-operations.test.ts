@@ -48,16 +48,16 @@ test("replacements warn once per changing operation about placeholders they lose
   // A shell that interpolated `$1` away leaves the capture group unreferenced.
   const lost = warningsOf({ kind: "replace", pattern: "^export default (class )", flags: "m", replacement: "" });
   assert.equal(lost.length, 1);
-  assert.match(lost[0]!, /^replace operation 1: .*captures 1 group.*references none/u);
-  assert.match(warningsOf({ kind: "replace", pattern: "(a)(b)", replacement: "$1$3" })[0]!, /\$3/u);
-  assert.match(warningsOf({ kind: "replace", pattern: "(?<x>a)", replacement: "$<nope>" })[0]!, /\$<nope>/u);
+  assert.match(lost[0], /^replace operation 1: .*captures 1 group.*references none/u);
+  assert.match(warningsOf({ kind: "replace", pattern: "(a)(b)", replacement: "$1$3" })[0], /\$3/u);
+  assert.match(warningsOf({ kind: "replace", pattern: "(?<x>a)", replacement: "$<nope>" })[0], /\$<nope>/u);
   assert.deepEqual(warningsOf({ kind: "replace", pattern: "(?<x>a)(b)", replacement: "$<x>$2$$1" }), []);
   assert.deepEqual(warningsOf({ kind: "replace", pattern: "(a)", replacement: "[$10]" }), []);
   assert.deepEqual(warningsOf({ kind: "replace", pattern: "(missing)", replacement: "" }), []);
   const moved = run(files({ "src/a.ts": "" }), [
     { kind: "move", pathPattern: String.raw`^src/(a)\.ts$`, pathReplacement: "lib/b.ts", roots: ["src"] },
   ]);
-  assert.match(moved.warnings[0]!, /^move operation 1: .*references none/u);
+  assert.match(moved.warnings[0], /^move operation 1: .*references none/u);
 });
 
 test("anchored globs, including exclusions, match paths relative to their root as rg does", () => {
@@ -154,7 +154,7 @@ test("folder index references keep their folder form and alias targets outside t
   ]);
   assert.equal(textAt(result, "src/app.ts"), 'import w from "../lib/widgets";\nimport v from "../lib/widgets";');
   assert.equal(result.warnings.length, 1);
-  assert.match(result.warnings[0]!, /^src\/app\.ts:2 alias target left the @\/ root/u);
+  assert.match(result.warnings[0], /^src\/app\.ts:2 alias target left the @\/ root/u);
 });
 
 test("several reference specs cover different syntaxes in one move", () => {
@@ -198,7 +198,7 @@ test("mixed line ending files are replaced raw with a warning", () => {
   const result = run(files({ "src/a.ts": "a\r\nb\nc" }), [{ kind: "replace", pattern: "b", replacement: "B" }]);
   assert.equal(textAt(result, "src/a.ts"), "a\r\nB\nc");
   assert.equal(result.warnings.length, 1);
-  assert.match(result.warnings[0]!, /^src\/a\.ts has mixed line endings/u);
+  assert.match(result.warnings[0], /^src\/a\.ts has mixed line endings/u);
 });
 
 test("invalid patterns and reference specs without a path group reject before changing anything", () => {

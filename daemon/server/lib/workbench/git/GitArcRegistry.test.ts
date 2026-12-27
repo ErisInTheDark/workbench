@@ -77,7 +77,7 @@ test("adopted saved work survives ordinary claim edits and follows checkpoint hi
   const revised = await registry.prepareSet({
     ...input("owner", ["owned.ts", "more.ts"]), checkpointCommit: "b".repeat(40),
   }, owner.checkpointCommit);
-  const persisted = JSON.parse(written.get(revised.updates[0]!.newValue)!) as { entries: GitArcRegistryEntry[] };
+  const persisted = JSON.parse(written.get(revised.updates[0].newValue)!) as { entries: GitArcRegistryEntry[] };
   assert.deepEqual(persisted.entries[0]?.savedStash, owner.savedStash);
   const remapped = await registry.prepareCommitRemap(new Map([["a".repeat(40), "c".repeat(40)]]));
   assert.ok(remapped);
@@ -166,7 +166,7 @@ test("projections hide foreign rows, which every mutation preserves verbatim", a
   }), /overlap/u);
   assert.equal(written.size, 0, "sibling collisions still block claims");
   const unrelated = await registry.prepareClaim(input("newcomer", ["foreign.ts"]));
-  const withForeign = JSON.parse(written.get(unrelated.updates[0]!.newValue)!) as { entries: GitArcRegistryEntry[] };
+  const withForeign = JSON.parse(written.get(unrelated.updates[0].newValue)!) as { entries: GitArcRegistryEntry[] };
   assert.deepEqual(withForeign.entries.map(({ threadId }) => threadId).sort(), ["foreign", "newcomer", "owner", "sibling"],
     "a foreign row never blocks or loses to a claim on its paths");
 });

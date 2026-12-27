@@ -62,11 +62,11 @@ function isFaceInner(inner: string) {
 /** Grows a face over touching arm characters, dropping ascii arms left dangling at either end. */
 function faceBounds(chars: readonly string[], start: number, end: number, floor: number) {
   let left = start;
-  while (left > floor && isArm(chars[left - 1]!)) left -= 1;
-  while (left < start && isAscii(chars[left]!)) left += 1;
+  while (left > floor && isArm(chars[left - 1])) left -= 1;
+  while (left < start && isAscii(chars[left])) left += 1;
   let right = end;
-  while (right < chars.length && isArm(chars[right]!)) right += 1;
-  while (right > end && isAscii(chars[right - 1]!)) right -= 1;
+  while (right < chars.length && isArm(chars[right])) right += 1;
+  while (right > end && isAscii(chars[right - 1])) right -= 1;
   return { left, right };
 }
 
@@ -78,7 +78,7 @@ function faceSpans(chars: readonly string[]) {
   unitToChar.set(unit, chars.length);
   const spans: Array<{ left: number; right: number }> = [];
   for (const match of text.matchAll(FACE_GROUP)) {
-    if (!isFaceInner(match[1]!)) continue;
+    if (!isFaceInner(match[1])) continue;
     const start = unitToChar.get(match.index)!;
     const end = unitToChar.get(match.index + match[0].length)!;
     const floor = spans.at(-1)?.right ?? 0;
@@ -93,11 +93,11 @@ function decorationSpans(chars: readonly string[], from: number, to: number) {
   const spans: Array<{ left: number; right: number }> = [];
   let index = from;
   while (index < to) {
-    if (!isFaceChar(chars[index]!) && !isDecoration(chars[index]!)) { index += 1; continue; }
+    if (!isFaceChar(chars[index]) && !isDecoration(chars[index])) { index += 1; continue; }
     const left = index;
     let decorated = false;
-    while (index < to && (isFaceChar(chars[index]!) || isDecoration(chars[index]!))) {
-      decorated ||= isDecoration(chars[index]!);
+    while (index < to && (isFaceChar(chars[index]) || isDecoration(chars[index]))) {
+      decorated ||= isDecoration(chars[index]);
       index += 1;
     }
     if (decorated) spans.push({ left, right: index });

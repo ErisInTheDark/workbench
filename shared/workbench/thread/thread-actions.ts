@@ -49,8 +49,8 @@ export class WorkbenchTranscriptRecoveryRequiredError extends Error {}
 const turnEnvelope = z.object({
   id: z.string().min(1),
   status: z.enum(["completed", "interrupted", "failed", "inProgress"]),
-  items: z.array(z.object({ id: z.string().min(1), type: z.string().min(1) }).passthrough()),
-}).passthrough();
+  items: z.array(z.object({ id: z.string().min(1), type: z.string().min(1) }).loose()),
+}).loose();
 const turn = z.custom<Turn>(value => turnEnvelope.safeParse(value).success);
 
 export const WorkbenchThreadTargetSchema = z.object({ threadId });
@@ -155,8 +155,8 @@ const threadEnvelope = z.object({
   cwd: z.string(),
   status: z.string(),
   turns: z.array(turn),
-  turnHistory: z.array(z.object({ turnId: z.string().min(1) }).passthrough()),
-}).passthrough();
+  turnHistory: z.array(z.object({ turnId: z.string().min(1) }).loose()),
+}).loose();
 export const WorkbenchThreadPayloadSchema = z.custom<ThreadPayload>(
   value => threadEnvelope.safeParse(value).success,
 );
@@ -178,12 +178,12 @@ const approvalOutcome = z.object({
 const pageEnvelope = z.object({
   thread: WorkbenchThreadPayloadSchema,
   nextCursor: z.string().nullable(),
-  questionnaireEntries: z.array(z.object({ threadId, turnId: z.string() }).passthrough()),
-  steerEntries: z.array(z.object({ threadId, turnId: z.string() }).passthrough()),
-  browseResultEntries: z.array(z.object({ threadId, turnId: z.string() }).passthrough()),
+  questionnaireEntries: z.array(z.object({ threadId, turnId: z.string() }).loose()),
+  steerEntries: z.array(z.object({ threadId, turnId: z.string() }).loose()),
+  browseResultEntries: z.array(z.object({ threadId, turnId: z.string() }).loose()),
   approvalEntries: z.array(approvalOutcome).optional(),
   recovery: WorkbenchThreadReconciliationTargetSchema.nullable().default(null),
-}).passthrough();
+}).loose();
 export const WorkbenchThreadPageResultSchema = z.custom<WorkbenchThreadPageResult>(
   value => pageEnvelope.safeParse(value).success,
 );
@@ -192,29 +192,29 @@ const goalResult = z.object({ goal: WorkbenchThreadGoalSchema.nullable() });
 const skillsResult = z.object({ skills: z.array(WorkbenchThreadSkillSchema) });
 const questionnaireRequest = WorkbenchDurableQuestionnaireSchema.shape.request.extend({
   questions: z.array(WorkbenchDurableQuestionnaireSchema.shape.request.shape.questions.element),
-}).passthrough();
+}).loose();
 const pendingQuestionnaire = WorkbenchDurableQuestionnaireSchema.extend({
   harness: z.string(), threadId, request: questionnaireRequest,
-}).passthrough() as z.ZodType<WorkbenchPendingUserInputRequest>;
+}).loose() as z.ZodType<WorkbenchPendingUserInputRequest>;
 const questionnaireHistory = WorkbenchQuestionnaireHistoryEntrySchema.extend({
   request: questionnaireRequest,
   // Compatibility history places a question before the first provider item at -1.
   insertAfterItemIndex: z.number().int().min(-1).nullable(),
-}).passthrough() as z.ZodType<WorkbenchQuestionnaireHistoryEntry>;
+}).loose() as z.ZodType<WorkbenchQuestionnaireHistoryEntry>;
 const steerHistory = z.object({
   itemId: z.string().optional(), entryKey: z.string(), threadId, turnId: z.string(),
   input: z.array(WorkbenchUserInputSchema), status: z.enum(["pending", "sent", "interrupted", "failed", "dismissed"]),
   attemptedAt: z.number(), resolvedAt: z.number().nullable(), requestId: z.string().nullable(),
   canonicalItemId: z.string().nullable(), clientUserMessageId: z.string().nullable().optional(),
   dispatchSequence: z.number().nullable().optional(), error: z.string().nullable(),
-}).passthrough() as z.ZodType<WorkbenchSteerHistoryEntry>;
+}).loose() as z.ZodType<WorkbenchSteerHistoryEntry>;
 const browseHistory = z.object({
   action: z.string(), actionIndex: z.number(), assetUrl: z.string().nullable(), commandItemId: z.string().nullable(),
   detailKind: z.enum(["error", "result", "text"]).nullable().optional(),
   detailLabel: z.string().nullable().optional(), detailText: z.string().nullable().optional(),
   durationMs: z.number().nullable(), entryKey: z.string(), recordedAt: z.number(), session: z.string().nullable(),
   state: z.enum(["completed", "failed", "inProgress", "queued"]), threadId, turnId: z.string(),
-}).passthrough() as z.ZodType<WorkbenchBrowseResultEntry>;
+}).loose() as z.ZodType<WorkbenchBrowseResultEntry>;
 
 /** `turnIds` narrows a history read to those turns; daemons that predate it, or cannot scope, read the whole thread. */
 export const WorkbenchThreadHistoryReadSchema = WorkbenchThreadTargetSchema.extend({

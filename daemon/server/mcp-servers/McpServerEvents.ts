@@ -309,7 +309,7 @@ export default class McpServerEvents {
     return {
       server, id: WorkbenchThreadEventSubscription.shortId(subscription.id), event: subscription.event, title: subscription.title,
       arguments: JSON.parse(subscription.arguments) as JsonValue, deliveryDetails: subscription.deliveryDetails,
-      coalesced: coalesced ? { count: receipts.length - 1, since: receipts[0]!.occurred_at } : null,
+      coalesced: coalesced ? { count: receipts.length - 1, since: receipts[0].occurred_at } : null,
       events: (coalesced ? receipts.slice(-1) : receipts)
         .map(receipt => ({ id: receipt.event_id, at: receipt.occurred_at, data: JSON.parse(receipt.data) as JsonValue })),
       verdict,
@@ -455,7 +455,7 @@ export default class McpServerEvents {
   #resolve(held: readonly McpEventSubscription[], id: string) {
     const wanted = id.trim().toLowerCase();
     const matches = held.filter(subscription => subscription.id === wanted || WorkbenchThreadEventSubscription.shortId(subscription.id) === wanted);
-    if (matches.length === 1) return matches[0]!;
+    if (matches.length === 1) return matches[0];
     const ids = held.map(subscription => WorkbenchThreadEventSubscription.shortId(subscription.id)).join(", ") || "none";
     throw new Error(`${matches.length ? `Subscription id ${id} is ambiguous` : `This thread has no subscription ${id}`}; its ids: ${ids}.`);
   }

@@ -270,7 +270,7 @@ export function ownProjectReferences<Table extends TableDefinition>(
   const previous = admitted.versions.at(-1)!.table as Table;
   const owned = evolveTable(previous, {
     drop: Object.keys(previous.columns),
-    add: { ...previous.columns, [sourceColumn]: previous.columns[sourceColumn]!.references("workbench_projects", "id") },
+    add: { ...previous.columns, [sourceColumn]: previous.columns[sourceColumn].references("workbench_projects", "id") },
   }) as Table;
   return defineTableHistory({
     current: owned,

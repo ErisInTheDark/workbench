@@ -54,11 +54,11 @@ interface LegacyRef {
 function parseLegacyRef(entry: { objectType: string; ref: string; value: string }): LegacyRef | null {
   const segments = entry.ref.slice(LEGACY_GIT_ARC_AGENT_REFS.length + 1).split("/");
   const movable = entry.objectType !== "missing";
-  if (segments.length >= 2 && STORAGE_KINDS.has(segments[1]!)) {
-    return { harness: null, movable, rawId: segments[0]!, ref: entry.ref, rest: segments.slice(1).join("/"), value: entry.value };
+  if (segments.length >= 2 && STORAGE_KINDS.has(segments[1])) {
+    return { harness: null, movable, rawId: segments[0], ref: entry.ref, rest: segments.slice(1).join("/"), value: entry.value };
   }
-  if (segments.length >= 3 && STORAGE_KINDS.has(segments[2]!)) {
-    return { harness: segments[0]!, movable, rawId: segments[1]!, ref: entry.ref, rest: segments.slice(2).join("/"), value: entry.value };
+  if (segments.length >= 3 && STORAGE_KINDS.has(segments[2])) {
+    return { harness: segments[0], movable, rawId: segments[1], ref: entry.ref, rest: segments.slice(2).join("/"), value: entry.value };
   }
   return null;
 }
@@ -193,15 +193,15 @@ export default class GitArcStorageLayout {
         || (left.source.harness ?? "").localeCompare(right.source.harness ?? "")
       ));
       const current = existing.get(target);
-      if (current !== undefined && current !== winner!.source.value) {
+      if (current !== undefined && current !== winner.source.value) {
         keptRefs += candidates.length;
         continue;
       }
-      if (current === undefined) updates.push({ newValue: winner!.source.value, oldValue: null, ref: target });
-      deletes.push({ oldValue: winner!.source.value, ref: winner!.source.ref });
+      if (current === undefined) updates.push({ newValue: winner.source.value, oldValue: null, ref: target });
+      deletes.push({ oldValue: winner.source.value, ref: winner.source.ref });
       movedRefs += 1;
       for (const { source } of shadowed) {
-        if (source.value !== winner!.source.value) {
+        if (source.value !== winner.source.value) {
           keptRefs += 1;
           continue;
         }

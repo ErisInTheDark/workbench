@@ -70,8 +70,8 @@ test("persistent approval choices must be offered and unambiguous, including not
   const request: WorkbenchUserInputRequest = {
     ...approvalRequest,
     questions: [{
-      ...approvalRequest.questions[0]!,
-      options: [...approvalRequest.questions[0]!.options, { label, description: "Remember this permission." }],
+      ...approvalRequest.questions[0],
+      options: [...approvalRequest.questions[0].options, { label, description: "Remember this permission." }],
     }],
   };
   assert.equal(hasWorkbenchApprovalDecisionSelection(request, response([label])), true);

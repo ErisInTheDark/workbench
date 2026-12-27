@@ -69,9 +69,9 @@ test("thread sections split prose at top-level plans and mode changes only", () 
   const sections = parseThreadMarkdownSections(markdown);
 
   assert.deepEqual(sections.map(section => section.kind), ["prose", "stateChange", "prose", "plan", "prose"]);
-  assert.match(sections[0]!.markdown, /^intro \*\*text\*\*\n\n```md\n<plan>\n<set-state mode="Fake" \/>\n```[\s\S]*<\/notice>\nbefore mode$/u);
-  assert.equal(sections[2]!.markdown, "after mode");
-  assert.equal(sections[4]!.markdown, "tail");
+  assert.match(sections[0].markdown, /^intro \*\*text\*\*\n\n```md\n<plan>\n<set-state mode="Fake" \/>\n```[\s\S]*<\/notice>\nbefore mode$/u);
+  assert.equal(sections[2].markdown, "after mode");
+  assert.equal(sections[4].markdown, "tail");
   // Rendering identifies the same breaks from parsed blocks.
   const options = { profile: "thread" } as const;
   assert.equal(parseBlocks(markdown, options).filter(block => isThreadMarkdownSectionBreak(block, options)).length, 2);
@@ -149,7 +149,7 @@ test("thread plans, notices and disclosures close after a list item fence", () =
 
   assert.deepEqual(sections.map(section => section.kind), ["plan", "prose"]);
   assert.deepEqual(
-    parseBlocks(sections[1]!.markdown, { profile: "thread" }).filter(block => block.type !== "break").map(block => block.type),
+    parseBlocks(sections[1].markdown, { profile: "thread" }).filter(block => block.type !== "break").map(block => block.type),
     ["details", "notice", "paragraph"],
   );
 });

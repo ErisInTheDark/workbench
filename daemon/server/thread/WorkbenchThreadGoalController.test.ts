@@ -53,9 +53,9 @@ test("setting and clearing a goal tells the agent silently at once and publishes
   const { controller, threadId, published, changes } = await fixture(context);
   assert.equal((await controller.set(threadId, " finish the port "))?.objective, "finish the port");
   assert.equal(published.length, 1);
-  assert.match(published[0]!, /^<wb:goal-updated>[\s\S]*Do not acknowledge this notice visibly[\s\S]*finish the port/u);
+  assert.match(published[0], /^<wb:goal-updated>[\s\S]*Do not acknowledge this notice visibly[\s\S]*finish the port/u);
   await controller.clear(threadId);
-  assert.match(published[1]!, /^<wb:goal-cleared>/u);
+  assert.match(published[1], /^<wb:goal-cleared>/u);
   assert.deepEqual(changes.map(goal => goal?.objective ?? null), ["finish the port", null]);
   await controller.observeCompaction(threadId);
   assert.equal(published.length, 2, "a cleared goal is never re-sent");
@@ -74,7 +74,7 @@ test("unsupported injection waits for the agent's next input, and compaction re-
   await controller.observeCompaction(threadId);
   assert.equal(published.length, 1, "nothing reaches the retiring session");
   await collectNextInput();
-  assert.match(published[1]!, /^<wb:goal>[\s\S]*goal/u);
+  assert.match(published[1], /^<wb:goal>[\s\S]*goal/u);
   await collectNextInput();
   assert.equal(published.length, 2);
 });

@@ -34,7 +34,7 @@ export default async function executeApprovedCommand(
   signal.throwIfAborted();
   const [command, args] = jobRunner
     ? [jobRunner, ["job-run", ...request.command]]
-    : [request.command[0]!, request.command.slice(1)];
+    : [request.command[0], request.command.slice(1)];
   const options = {
     cwd: request.cwd,
     env: {

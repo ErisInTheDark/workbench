@@ -21,8 +21,8 @@ test("waits for live descendants after the leader exits but not for zombies or u
   let observation = 0;
   const retirement = new LinuxProcessGroupRetirement({
     signalGroup: (pid, signal) => { signalled.push({ pid, signal }); },
-    listProcessIds: async () => [...snapshots[observation]!.keys()],
-    readProcessStat: async (pid) => snapshots[observation]!.get(pid)!,
+    listProcessIds: async () => [...snapshots[observation].keys()],
+    readProcessStat: async (pid) => snapshots[observation].get(pid)!,
     waitForNextCheck: async () => { observation += 1; },
   });
   await retirement.retire(101);

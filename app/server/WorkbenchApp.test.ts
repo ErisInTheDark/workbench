@@ -38,7 +38,7 @@ test("closing during runtime startup reaches the owner and prevents listener pub
       return { start: async () => address, close: async () => {}, moveToPort: async () => address };
     },
   });
-  const starting = app.start().then(() => null, error => error);
+  const starting = app.start().then(() => null, (error: unknown) => error);
   await entered;
   const closing = app.close();
   try {
@@ -61,7 +61,7 @@ test("a lease acquired after close begins is released without constructing a run
     createRuntime: () => { throw new Error("A closing app must not create a runtime"); },
     createServer: () => { throw new Error("A closing app must not create a listener"); },
   });
-  const starting = app.start().then(() => null, error => error);
+  const starting = app.start().then(() => null, (error: unknown) => error);
   const closing = app.close();
   deliver({ dispose: async () => { released = true; } });
   assert.ok(await starting instanceof Error);

@@ -150,7 +150,7 @@ export default class WorkbenchMessageWaitController {
     const index = pending?.findIndex(candidate => state.senderThreadIds.some(id => id === candidate.senderThreadId)) ?? -1;
     if (!pending) return;
     if (index < 0) {
-      interrupt(state, pending[0]!);
+      interrupt(state, pending[0]);
       return;
     }
     state.received = pending[index]!;

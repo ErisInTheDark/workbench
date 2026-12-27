@@ -374,14 +374,14 @@ export default class FakeThreadModelServer {
       && !summaryHeadings(body).length
       ? tools.find(tool => toolName(tool) === this.commentaryTool) : undefined;
     const calls: ToolCall[] = [];
-    if (commentary) calls.push({ id: callIdFor(commentary), name: toolName(commentary), arguments: { text: action.text! } });
+    if (commentary) calls.push({ id: callIdFor(commentary), name: toolName(commentary), arguments: { text: action.text } });
     const main = action.tool && matches[0] ? matches[0] : undefined;
     const mainId = main ? callIdFor(main) : null;
     if (main && mainId && action.tool && "arguments" in action.tool) {
       calls.push({ id: mainId, name: toolName(main), arguments: action.tool.arguments });
     }
     lane.pendingResult = mainId ? { callId: mainId, provider, endAfter: action.endsTurn === true, optional: action.endsTurn === true }
-      : commentary ? { callId: calls[0]!.id, provider, endAfter: true, optional: false } : null;
+      : commentary ? { callId: calls[0].id, provider, endAfter: true, optional: false } : null;
     response.writeHead(200, {
       "Cache-Control": "no-store",
       "Content-Type": "text/event-stream; charset=utf-8",

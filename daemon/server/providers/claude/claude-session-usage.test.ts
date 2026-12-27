@@ -44,8 +44,8 @@ test("content-block lines of one message count once with the message's final usa
   ]);
   const calls = reader.read();
   assert.equal(calls.length, 1);
-  assert.equal(calls[0]!.usage.outputTokens, 40);
-  assert.equal(calls[0]!.occurredAt, T0 + 1);
+  assert.equal(calls[0].usage.outputTokens, 40);
+  assert.equal(calls[0].occurredAt, T0 + 1);
   assert.equal(reader.malformed, 0);
 });
 
@@ -76,7 +76,7 @@ test("calls split across turns by start time and every started turn carries the 
   assert.deepEqual(usage.map(row => [row.turnId, row.cumulative.inputTokens]), [
     ["first", 11], ["second", 111], ["third", 111],
   ]);
-  assert.equal(usage[2]!.model, null);
+  assert.equal(usage[2].model, null);
 });
 
 test("a turn using several models reports its heaviest model as main and flags the mix", () => {
@@ -85,8 +85,8 @@ test("a turn using several models reports its heaviest model as main and flags t
     line({ id: "main", at: T0 + 2, model: "claude-opus", input: 5, read: 500, write: 0 }),
   ]).read();
   const [row] = claudeTurnUsage(calls, [turn("only", T0)]);
-  assert.equal(row!.model, "claude-opus");
-  assert.equal(row!.mixedModels, true);
+  assert.equal(row.model, "claude-opus");
+  assert.equal(row.mixedModels, true);
 });
 
 async function sessionLog(t: test.TestContext, sessionId: string, lines: string[] | null) {

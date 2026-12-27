@@ -366,10 +366,10 @@ export default class WorkbenchThreadStateController {
   private inlineAttachment(url: string) {
     const match = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/]*={0,2})$/iu.exec(url);
     if (!match) return null;
-    const bytes = Buffer.from(match[2]!, "base64");
+    const bytes = Buffer.from(match[2], "base64");
     return {
       bytes,
-      mediaType: `image/${match[1]!.toLowerCase() === "jpg" ? "jpeg" : match[1]!.toLowerCase()}` as
+      mediaType: `image/${match[1].toLowerCase() === "jpg" ? "jpeg" : match[1].toLowerCase()}` as
         "image/png" | "image/jpeg" | "image/webp" | "image/gif",
       contentHash: createHash("sha256").update(bytes).digest("hex"),
     };

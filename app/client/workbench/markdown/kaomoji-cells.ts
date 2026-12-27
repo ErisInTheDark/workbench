@@ -14,7 +14,7 @@ function isWide(codepoint: number) {
   let high = KAOMOJI_WIDE_RANGES.length - 1;
   while (low <= high) {
     const middle = (low + high) >> 1;
-    const [start, end] = KAOMOJI_WIDE_RANGES[middle]!;
+    const [start, end] = KAOMOJI_WIDE_RANGES[middle];
     if (codepoint < start) high = middle - 1;
     else if (codepoint > end) low = middle + 1;
     else return true;

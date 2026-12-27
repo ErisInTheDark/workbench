@@ -80,7 +80,7 @@ test("presentation handoff drains the current import and resumes a newer source 
     logger: new WorkbenchProcessLogger({ color: false, writeOutput: () => {}, writeError: () => {} }),
   });
   try {
-    owner.start();
+    void owner.start();
     await entered.promise;
     admitted = false;
     const draining = owner.drain();
@@ -240,7 +240,7 @@ test("a changed attached daemon retires the old import source before it can writ
     logger: new WorkbenchProcessLogger({ color: false, writeOutput: () => {}, writeError: () => {} }),
   });
   try {
-    owner.start();
+    void owner.start();
     await entered.promise;
     currentId = secondId;
     source.notify();

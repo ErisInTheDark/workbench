@@ -115,9 +115,9 @@ test("piped vis output and hook input travel as their own fields", async context
     child.stdin!.end("piped\nbody");
     await new Promise<void>((resolve, reject) => child.once("exit", code => code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
   }
-  assert.equal(received[0]!.get("stdin"), "piped\nbody");
-  assert.deepEqual(received[1]!.getAll("arg"), ["__hook", "apply-patch-claim"]);
-  assert.equal(received[1]!.get("hookInput"), "piped\nbody");
+  assert.equal(received[0].get("stdin"), "piped\nbody");
+  assert.deepEqual(received[1].getAll("arg"), ["__hook", "apply-patch-claim"]);
+  assert.equal(received[1].get("hookInput"), "piped\nbody");
 });
 
 test("wb inside another checkout runs that checkout's launcher once", async context => {

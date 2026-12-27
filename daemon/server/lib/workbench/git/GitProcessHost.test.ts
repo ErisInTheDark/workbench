@@ -36,7 +36,7 @@ test("commands beyond the concurrency bound wait for a slot", async () => {
   const results = [1, 2, 3].map(index => git.runText({ args: ["status", String(index)], cwd: "." }));
   await flush();
   assert.equal(worker.runs().length, 2);
-  worker.reply(ok(worker.runs()[0]!.id, "first"));
+  worker.reply(ok(worker.runs()[0].id, "first"));
   assert.equal(await results[0], "first");
   await flush();
   assert.equal(worker.runs().length, 3);
@@ -69,10 +69,10 @@ test("background commands leave the last free slot to foreground commands queued
   const foreground = git.runText({ args: ["read"], cwd: "." });
   await flush();
   assert.deepEqual(worker.runs().map(run => run.args[1] ?? run.args[0]), ["1", "2", "read"]);
-  worker.reply(ok(worker.runs()[0]!.id));
+  worker.reply(ok(worker.runs()[0].id));
   await flush();
   assert.equal(worker.runs().length, 3);
-  worker.reply(ok(worker.runs()[2]!.id, "fresh"));
+  worker.reply(ok(worker.runs()[2].id, "fresh"));
   assert.equal(await foreground, "fresh");
   await flush();
   assert.deepEqual(worker.runs().map(run => run.args[1] ?? run.args[0]), ["1", "2", "read", "3"]);
@@ -93,15 +93,15 @@ test("runs bill the operations that queued them, even when another operation's r
   const second = operationUsage.track("second", () => git.runText({ args: ["b1"], cwd: "." }));
   await flush();
   clock = 100;
-  worker.reply(ok(worker.runs()[0]!.id));
+  worker.reply(ok(worker.runs()[0].id));
   await flush();
   assert.deepEqual(worker.runs().map(run => run.args[0]), ["a1", "b1"]);
   clock = 300;
-  worker.reply(ok(worker.runs()[1]!.id, "b"));
+  worker.reply(ok(worker.runs()[1].id, "b"));
   await flush();
   assert.deepEqual(worker.runs().map(run => run.args[0]), ["a1", "b1", "a2"]);
   clock = 350;
-  worker.reply(ok(worker.runs()[2]!.id, "a"));
+  worker.reply(ok(worker.runs()[2].id, "a"));
   assert.equal(await first.completion, "a");
   assert.equal(await second.completion, "b");
   assert.deepEqual(first.usage.git, { runs: 2, runningMs: 150, queuedMs: 200 });
@@ -128,7 +128,7 @@ test("unsuccessful exits reject with execFile-shaped details", async () => {
   const { worker, host: git } = host();
   const result = git.run({ args: ["config", "--get", "x"], cwd: "." });
   await flush();
-  worker.reply({ ...ok(worker.runs()[0]!.id, "partial"), code: 1, stderr: "nope" });
+  worker.reply({ ...ok(worker.runs()[0].id, "partial"), code: 1, stderr: "nope" });
   const error = await result.then(() => null, (failure: unknown) => failure);
   assert.ok(error instanceof GitProcessError);
   assert.equal(error.code, 1);
@@ -141,7 +141,7 @@ test("failures mask URL credentials in their message and stderr but keep stdout 
   const result = git.run({ args: ["fetch", "https://user:secret@example.invalid/x.git"], cwd: "." });
   await flush();
   worker.reply({
-    ...ok(worker.runs()[0]!.id, "https://data:kept@example.invalid"),
+    ...ok(worker.runs()[0].id, "https://data:kept@example.invalid"),
     code: 128, stderr: "fatal: unable to access 'https://token@example.invalid/x.git/'",
   });
   const error = await result.then(() => null, (failure: unknown) => failure);
@@ -160,7 +160,7 @@ test("a slow failing run's report says why Git failed", async () => {
   const result = git.run({ args: ["pack-objects"], cwd: "." }).catch(() => null);
   await flush();
   clock = 2_000;
-  worker.reply({ ...ok(worker.runs()[0]!.id), code: 128, stderr: "error: inflate: data stream error\nfatal: loose object abc is corrupt\n" });
+  worker.reply({ ...ok(worker.runs()[0].id), code: 128, stderr: "error: inflate: data stream error\nfatal: loose object abc is corrupt\n" });
   await result;
   assert.equal(reported[0]?.status, "failed");
   assert.match(reported[0]?.detail ?? "", /exit 128: fatal: loose object abc is corrupt/u);
@@ -171,7 +171,7 @@ test("aborting a running command kills it and rejects", async () => {
   const controller = new AbortController();
   const result = git.run({ args: ["log"], cwd: ".", signal: controller.signal });
   await flush();
-  const { id } = worker.runs()[0]!;
+  const { id } = worker.runs()[0];
   controller.abort();
   assert.ok(worker.requests.some(request => request.kind === "kill" && request.id === id));
   worker.reply({ ...ok(id), code: null, signal: "SIGTERM" });
@@ -207,7 +207,7 @@ test("a session streams stdout as it arrives and holds its slot until it exits",
   await closing;
   assert.equal(await session.read(), null);
   await flush();
-  worker.reply(ok(worker.runs()[0]!.id, "next"));
+  worker.reply(ok(worker.runs()[0].id, "next"));
   assert.equal(await waiting, "next");
 });
 

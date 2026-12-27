@@ -35,7 +35,7 @@ function fixture() {
   });
   const warnings: string[] = [];
   const repository = new WorkbenchThreadStateGitRepository(database, detail => warnings.push(detail));
-  return { database, threadId: threadIds[0]!, otherThreadId: threadIds[1]!, repository, warnings };
+  return { database, threadId: threadIds[0], otherThreadId: threadIds[1], repository, warnings };
 }
 
 function observations(): WorkbenchThreadGitObservations {

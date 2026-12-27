@@ -71,8 +71,8 @@ test("catalogue admission and reopening publish one owner across remote changes"
       const repository = new WorkbenchProjectRepository(database);
       const discovery = discoveryForProjects([createProject("fixture", "C:/projects/repo")]);
       const identityKey = fixtureIdentitySchemas.ProjectIdentityKeySchema.parse(address);
-      discovery.data[0]!.identityKey = identityKey;
-      discovery.data[0]!.roots[0]!.identityKey = identityKey;
+      discovery.data[0].identityKey = identityKey;
+      discovery.data[0].roots[0].identityKey = identityKey;
       discovery.observedKeys = [identityKey];
       const controller = new WorkbenchProjectCatalogController({
         persistence: {
@@ -91,8 +91,8 @@ test("catalogue admission and reopening publish one owner across remote changes"
         const locations = await controller.readLocations();
         assert.equal(locations.data[0]?.identityKey, identityKey);
         assert.equal(locations.data[0]?.project.id, snapshot.data[0]?.id);
-        owner ??= snapshot.data[0]!.id;
-        assert.equal(snapshot.data[0]!.id, owner);
+        owner ??= snapshot.data[0].id;
+        assert.equal(snapshot.data[0].id, owner);
         assert.equal(snapshot.aliases?.find(alias => alias.alias === address)?.projectId, owner);
       } finally { await controller.dispose(); }
     }
@@ -347,8 +347,8 @@ test("catalogue publication discovers never-checked icons without tree observati
     },
     discoverProjectIdentities: async () => discoveryForProjects([failing, iconic]),
     discoverIcon: async roots => {
-      scans.push(roots[0]!.rootPath);
-      if (roots[0]!.rootPath === failing.rootPath) throw new Error("icon scan failed");
+      scans.push(roots[0].rootPath);
+      if (roots[0].rootPath === failing.rootPath) throw new Error("icon scan failed");
       return { rootId: iconic.roots[0].id, path: "favicon.png" };
     },
     log: entry => errors.push(String(entry.error ?? entry.detail ?? "")),
@@ -365,15 +365,15 @@ test("catalogue publication discovers never-checked icons without tree observati
     if (facts.catalogue?.data.find(project => project.id === iconic.id)?.icon) iconPublished.resolve();
   });
   context.after(async () => { stop(); await controller.dispose(); });
-  await current[0]!.promise;
+  await current[0].promise;
   assert.deepEqual(scans, [failing.rootPath]);
   await iconPublished.promise;
   controller.invalidate();
-  await current[1]!.promise;
+  await current[1].promise;
   await controller.dispose();
   assert.deepEqual(scans, [failing.rootPath, iconic.rootPath]);
   assert.equal(errors.length, 1);
-  assert.match(errors[0]!, /icon scan failed/u);
+  assert.match(errors[0], /icon scan failed/u);
 });
 
 test("every disposal caller waits for icon settlement and unexpected settlement failure stays visible", async () => {
@@ -901,7 +901,7 @@ test("retired CWD work cannot replace newer mappings or survive disposal", async
   const last = harness.controller.resolveAgentEndpointProjectFromCwd(`${cwd}/other`);
   await disposingEntered.promise;
   const rejected = assert.rejects(last, /disposed/u);
-  harness.controller.dispose();
+  void harness.controller.dispose();
   disposing.resolve(await resolveFromCatalog([createProject("beta", cwd)], `${cwd}/other`));
   await rejected;
   assert.equal(readsAfterRetirement, 2, "old completion cannot evict the newer cached result");
@@ -928,7 +928,7 @@ test("serves catalog-selected PNG and ICO assets with bounded content types", as
     projectsRootPath: root,
   });
   context.after(async () => {
-    controller.dispose();
+    void controller.dispose();
     await temporary.dispose();
   });
 
@@ -962,7 +962,7 @@ test("rejects catalog icon descriptors that escape their project root", async (c
     projectsRootPath: temporaryRoot,
   });
   context.after(async () => {
-    controller.dispose();
+    void controller.dispose();
     await temporary.dispose();
   });
 
@@ -1177,7 +1177,7 @@ test("disposal fences publication from an in-flight generation", async () => {
 
 test("disposal closes the watcher and rejects later work", async () => {
   const harness = createHarness();
-  harness.controller.dispose();
+  void harness.controller.dispose();
   assert.equal(harness.watchers[0]?.closed, true);
   await assert.rejects(harness.controller.resolveAgentEndpointProjectFromCwd("C:/projects/alpha/src"), /disposed/u);
 });

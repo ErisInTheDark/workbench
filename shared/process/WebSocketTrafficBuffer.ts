@@ -51,7 +51,7 @@ export type WebSocketTrafficResult = z.infer<typeof WebSocketTrafficResultSchema
 export const WebSocketSpyQueryNotificationSchema = z.object({
   method: z.literal(WEBSOCKET_SPY_QUERY_METHOD),
   params: z.object({ requestId: z.string().min(1).max(100), query: WebSocketTrafficQuerySchema }).strict(),
-}).passthrough();
+}).loose();
 export const WebSocketSpyResultNotificationSchema = z.object({
   method: z.literal(WEBSOCKET_SPY_RESULT_METHOD),
   params: z.object({ requestId: z.string().min(1).max(100), result: WebSocketTrafficResultSchema }).strict(),
@@ -112,7 +112,7 @@ export default class WebSocketTrafficBuffer {
     const label = query.label?.toLowerCase();
     const entries: Extract<WebSocketTrafficResult, { action: "search" }>["entries"] = [];
     for (let index = this.#entries.length - 1; index >= 0 && entries.length < query.limit; index--) {
-      const entry = this.#entries[index]!;
+      const entry = this.#entries[index];
       if (query.before !== undefined && entry.seq >= query.before) continue;
       if (query.direction && entry.direction !== query.direction) continue;
       if (label && !entry.label.toLowerCase().startsWith(label)) continue;

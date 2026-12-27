@@ -45,9 +45,9 @@ test("native turn adaptation converts old steer state while preserving explicit 
       clientId: null, content: [], id: `workbench:steer-history:${status}:thread:request`, type: "userMessage" as const,
     };
     const turn: Turn = { id: "turn", clientTurnId: null, rootTurnId: null, items: [legacy], itemsView: "full", status: "completed", error: null, startedAt: null, completedAt: null, durationMs: null };
-    assert.deepEqual(getWorkbenchInputState(toThreadTurn(turn).items[0]!), { kind: "steer", status });
+    assert.deepEqual(getWorkbenchInputState(toThreadTurn(turn).items[0]), { kind: "steer", status });
     turn.items = [withWorkbenchInputState(legacy, { kind: "steer", status: "sent" })];
-    assert.deepEqual(getWorkbenchInputState(toThreadTurn(turn).items[0]!), { kind: "steer", status: "sent" });
+    assert.deepEqual(getWorkbenchInputState(toThreadTurn(turn).items[0]), { kind: "steer", status: "sent" });
   }
 });
 

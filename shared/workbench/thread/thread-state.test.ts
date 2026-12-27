@@ -1134,8 +1134,8 @@ test("accepted history counts only commits the live arc does not show, and its r
     history.revision,
     getWorkbenchThreadGitCommitHistory([...refs, { commitSha: sha(3), historyIndex: 2, rootId: "root" }], live).revision,
     // An accepted amend drops the commit it replaced and records its successor later in the history.
-    getWorkbenchThreadGitCommitHistory([refs[1]!, { commitSha: sha(4), historyIndex: 2, rootId: "root" }], live).revision,
-    getWorkbenchThreadGitCommitHistory([{ ...refs[0]!, committedAt: "2026-10-02T00:00:00.000Z" }, refs[1]!], live).revision,
+    getWorkbenchThreadGitCommitHistory([refs[1], { commitSha: sha(4), historyIndex: 2, rootId: "root" }], live).revision,
+    getWorkbenchThreadGitCommitHistory([{ ...refs[0], committedAt: "2026-10-02T00:00:00.000Z" }, refs[1]], live).revision,
   ]);
   assert.equal(revisions.size, 4);
   assert.equal(getWorkbenchThreadGitCommitHistory(refs, live).revision, history.revision);

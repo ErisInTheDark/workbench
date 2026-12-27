@@ -252,7 +252,7 @@ function eventsServer() {
     const { Server } = require(${JSON.stringify(require.resolve("@modelcontextprotocol/sdk/server/index.js"))});
     const { z } = require(${zod});
     const server = new Server({ name: "events", version: "1.0.0" }, { capabilities: { events: {} } });
-    const method = name => z.object({ method: z.literal(name), params: z.object({}).passthrough().optional() });
+    const method = name => z.object({ method: z.literal(name), params: z.object({}).loose().optional() });
     server.setRequestHandler(method("events/list"), async () => ({ events: [
       { name: "message.mention", description: "Pings", delivery: ["push", "poll"], inputSchema: { type: "object" } },
       { name: "hook.only", delivery: ["webhook"] },
@@ -351,7 +351,7 @@ test("a subscription the server terminates rejects as terminated", async () => {
  */
 async function startModernEventsServer() {
   const streamParams: Record<string, unknown>[] = [];
-  const passthrough = z.object({}).passthrough();
+  const passthrough = z.object({}).loose();
   const handler = createMcpHandler(() => {
     // dxlint-ignore es-no-deprecated -- low-level API registers custom events/list
     const server = new ModernServer({ name: "modern-events", version: "1.0.0" }, {

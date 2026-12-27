@@ -567,13 +567,13 @@ test("batch object decoding isolates missing and wrong-type objects", async (con
   ]);
   const expressions = ["refs/test/blob", "refs/test/missing", "refs/test/commit", "refs/test/last"];
   const blobs = await repository.readBlobs(expressions);
-  assert.deepEqual(blobs.blobs.get(expressions[0]!), { blob: blobId, contents: contents.toString("utf8") });
-  assert.equal(blobs.blobs.get(expressions[1]!), null);
-  assert.equal(blobs.errors.has(expressions[2]!), true);
-  assert.deepEqual(blobs.blobs.get(expressions[3]!), { blob: blobId, contents: "last\n" });
+  assert.deepEqual(blobs.blobs.get(expressions[0]), { blob: blobId, contents: contents.toString("utf8") });
+  assert.equal(blobs.blobs.get(expressions[1]), null);
+  assert.equal(blobs.errors.has(expressions[2]), true);
+  assert.deepEqual(blobs.blobs.get(expressions[3]), { blob: blobId, contents: "last\n" });
   const commits = await repository.readCommits(expressions);
-  assert.equal(commits.commits.get(expressions[2]!)?.message, "message\n");
-  for (const expression of [expressions[0]!, expressions[1]!, expressions[3]!]) {
+  assert.equal(commits.commits.get(expressions[2])?.message, "message\n");
+  for (const expression of [expressions[0], expressions[1], expressions[3]]) {
     assert.equal(commits.errors.has(expression), true);
   }
 });
@@ -952,7 +952,7 @@ test("reads objects and preserves exact changes across literal, binary, and larg
     await fs.writeFile(path.join(fixture.root, filePath), "dirty\n", "utf8");
   }));
   await repository.restorePaths(bulkCommit, bulkPaths);
-  assert.equal(await fs.readFile(path.join(fixture.root, bulkPaths[0]!), "utf8"), "0\n");
+  assert.equal(await fs.readFile(path.join(fixture.root, bulkPaths[0]), "utf8"), "0\n");
   assert.equal(await fs.readFile(path.join(fixture.root, bulkPaths.at(-1)!), "utf8"), "249\n");
   const replacement = await repository.createCommitFromTree(commit!.identity.tree, null, "replacement metadata\n");
   await repository.run(["replace", head, replacement]);

@@ -55,7 +55,7 @@ export function parseVisFramePath(pathname: string): { daemonId: DaemonId; daemo
   const match = /^\/([^/]+)(\/[^/]+\/[^/]+\/.*)$/u.exec(pathname);
   const daemonId = DaemonIdSchema.safeParse(match?.[1]);
   if (!match || !daemonId.success) return null;
-  return { daemonId: daemonId.data, daemonPath: `${DAEMON_PREFIX}${match[2]!.slice(1)}` };
+  return { daemonId: daemonId.data, daemonPath: `${DAEMON_PREFIX}${match[2].slice(1)}` };
 }
 
 /**

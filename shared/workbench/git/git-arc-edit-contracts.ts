@@ -146,7 +146,7 @@ function formatLineRanges(lines: readonly number[]) {
   const ranges: string[] = [];
   for (let index = 0; index < lines.length;) {
     let end = index;
-    while (end + 1 < lines.length && lines[end + 1] === lines[end]! + 1) end += 1;
+    while (end + 1 < lines.length && lines[end + 1] === lines[end] + 1) end += 1;
     ranges.push(end === index ? String(lines[index]) : `${lines[index]}-${lines[end]}`);
     index = end + 1;
   }
@@ -202,7 +202,7 @@ export function parseGitArcEditText(output: string): GitArcEditResult | null {
   const lines = String(output ?? "").split(/\r?\n/u);
   const start = lines.findIndex(line => /^arc edit (preview|applied|reverted|ended) \S+$/u.test(line));
   if (start < 0) return null;
-  const [, , phase, session] = lines[start]!.split(" ");
+  const [, , phase, session] = lines[start].split(" ");
   const result: Record<string, unknown> = { phase, session };
   let index = start + 1;
   const take = (value: string) => {
@@ -220,7 +220,7 @@ export function parseGitArcEditText(output: string): GitArcEditResult | null {
   };
   try {
     while (index < lines.length) {
-      const line = lines[index++]!;
+      const line = lines[index++];
       if (line === "end edit") return GitArcEditResultSchema.parse(result);
       const space = line.indexOf(" ");
       const key = space < 0 ? line : line.slice(0, space);
@@ -242,9 +242,9 @@ export function parseGitArcEditText(output: string): GitArcEditResult | null {
           if (!kind || !filePath || !/^\+\d+$/u.test(additions ?? "") || !/^-\d+$/u.test(deletions ?? "")) throw new Error("Invalid edit file row.");
           const flagSet = new Set((flags ?? "").split(",").filter(Boolean));
           return {
-            additions: Number(additions!.slice(1)),
+            additions: Number(additions.slice(1)),
             binary: flagSet.has("binary"),
-            deletions: Number(deletions!.slice(1)),
+            deletions: Number(deletions.slice(1)),
             ignored: flagSet.has("ignored"),
             lines: parseLineRanges(changed ?? ""),
             ...(kind === "R" && movedFrom ? { movedFrom } : {}),
@@ -262,9 +262,9 @@ export function parseGitArcEditText(output: string): GitArcEditResult | null {
         }
         result.collisions = [...owners.values()];
       } else if (lists[key]) {
-        result[lists[key]!] = take(value).map(readGitArcValue);
+        result[lists[key]] = take(value).map(readGitArcValue);
       } else if (counts[key]) {
-        result[counts[key]!] = key.endsWith("-count") ? Number(value) : take(value).length;
+        result[counts[key]] = key.endsWith("-count") ? Number(value) : take(value).length;
       } else if (key === "matched-preview") {
         result.matchedPreview = value === "yes";
       } else throw new Error("Unknown edit section.");

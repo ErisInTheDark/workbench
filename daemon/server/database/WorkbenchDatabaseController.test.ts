@@ -531,7 +531,7 @@ test("database lifecycle reuses retained state across cold workers", async (cont
     reopened = new WorkbenchDatabaseController({ databasePath });
     assert.deepEqual(await reopened.getInventory(), inventory);
     assert.deepEqual(await reopened.observeThreadIdentities(catalog), identities);
-    assert.deepEqual(await reopened.resolveNativeThreadIdentity(catalog[0]!.native), identities[0]);
+    assert.deepEqual(await reopened.resolveNativeThreadIdentity(catalog[0].native), identities[0]);
     const retained = reopened;
     await context.test("provider cursor survives first cold reopen", () => checkProviderCursor(retained));
     await context.test("suspension resumes the same worker and queued reads", () => checkSuspension(retained, databasePath));

@@ -13,8 +13,8 @@ test("prepared history classification uses future ancestry without publishing or
   const repository = await WorkbenchGitRepository.open(fixture.root);
   const rewriter = new WorkbenchGitHistoryRewriter(repository);
   const tip = await repository.currentHead();
-  const target = (await repository.readCommit(tip)).parents[0]!;
-  const base = (await repository.readCommit(target)).parents[0]!;
+  const target = (await repository.readCommit(tip)).parents[0];
+  const base = (await repository.readCommit(target)).parents[0];
   const ref = await repository.symbolicHead();
   assert.ok(ref);
   const index = await repository.writeIndexTree();

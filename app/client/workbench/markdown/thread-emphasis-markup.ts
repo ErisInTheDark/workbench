@@ -60,7 +60,7 @@ function readAttributes(source: string) {
   const colorValues: string[] = [];
   const bareWords: string[] = [];
   for (const match of source.matchAll(ATTRIBUTE)) {
-    const name = match[1]!.toLowerCase();
+    const name = match[1].toLowerCase();
     const value = match[2] ?? match[3] ?? match[4];
     if (value === undefined) bareWords.push(name);
     else if (TYPE_ATTRIBUTES.has(name)) typeValues.push(value.trim().toLowerCase());
@@ -89,7 +89,7 @@ export function readThreadIconMarker(markdown: string, index: number) {
   const opening = ICON_OPENING_TAG.exec(markdown.slice(index));
   if (!opening) return null;
 
-  const { bareWords, colorValues, typeValues } = readAttributes(opening[1]!);
+  const { bareWords, colorValues, typeValues } = readAttributes(opening[1]);
   const iconType = firstResolved([...typeValues, ...bareWords, ...colorValues], ICON_TYPES_BY_WORD);
   if (!iconType) return null;
 
@@ -135,7 +135,7 @@ export function readThreadColorTag(markdown: string, index: number, partial: boo
   const opening = COLOR_OPENING_TAG.exec(markdown.slice(index));
   if (!opening) return null;
 
-  const { bareWords, colorValues } = readAttributes(opening[1]!);
+  const { bareWords, colorValues } = readAttributes(opening[1]);
   const color = resolveTextColor([...colorValues, ...bareWords]);
   const contentStart = index + opening[0].length;
   const close = findColorTagClose(markdown, contentStart);
@@ -148,7 +148,7 @@ export function readThreadColorTag(markdown: string, index: number, partial: boo
 export function readThreadColorBlockOpener(line: string) {
   const opening = COLOR_BLOCK_OPENER_LINE.exec(line.trim());
   if (!opening) return null;
-  const { bareWords, colorValues } = readAttributes(opening[1]!);
+  const { bareWords, colorValues } = readAttributes(opening[1]);
   return { color: resolveTextColor([...colorValues, ...bareWords]) };
 }
 

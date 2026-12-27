@@ -18,7 +18,7 @@ function shiftPreview(preview: number | null, insertedAt: number) {
 }
 
 export const WorkbenchTabStrip = {
-  empty: { tabs: [], preview: null } as WorkbenchTabStrip,
+  empty: { tabs: [], preview: null },
 
   /**
    * Opening an open tab focuses it (pinning it when `durable`). Otherwise a plain open replaces the preview tab, or

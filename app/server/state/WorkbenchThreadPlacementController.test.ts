@@ -16,6 +16,7 @@ import WorkbenchThreadPlacementController from "./WorkbenchThreadPlacementContro
 type Row = WorkbenchThreadSidebarThreadRow;
 
 function row(threadId: string, lifecycle: object, extra: object = {}): Row {
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   return {
     activityAt: 0, title: threadId, entryKind: "thread", provider: "codex", threadId,
     metadata: { archived: false, pinned: false, snoozed: false }, lifecycle, waitingOnThreads: [], ...extra,

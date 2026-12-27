@@ -226,7 +226,7 @@ function storeRunner() {
   return {
     calls,
     async run(argv: string[]) {
-      const key = argv[1]!;
+      const key = argv[1];
       calls.push(key);
       const attempt = (attempts.get(key) ?? 0) + 1;
       attempts.set(key, attempt);

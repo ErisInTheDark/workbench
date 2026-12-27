@@ -64,7 +64,7 @@ test("omits binary patches from paged and direct diff output while reporting the
   const units = [unit("image.png", binaryPatch), unit("source.ts", "text diff")];
   const paged = createGitArcDiffPage(units, { maxCharacters: 100, paginate: true });
   const direct = createGitArcDiffPage(units, { maxCharacters: 100, paginate: false });
-  const binaryOnly = createGitArcDiffPage([units[0]!], { maxCharacters: 100, paginate: false });
+  const binaryOnly = createGitArcDiffPage([units[0]], { maxCharacters: 100, paginate: false });
 
   for (const result of [paged, direct]) {
     assert.equal(result.diff, "text diff");

@@ -60,7 +60,7 @@ function isIgnorableRootText(node: Node) {
  * document's edges. Where either could apply, only the whole document reads correctly.
  */
 function blocksInteract(nodes: readonly Node[]) {
-  return !nodes.length || isRootBreakNode(nodes[0]!) || isRootBreakNode(nodes.at(-1)!) || hasMergeableSiblingLists(nodes);
+  return !nodes.length || isRootBreakNode(nodes[0]) || isRootBreakNode(nodes.at(-1)!) || hasMergeableSiblingLists(nodes);
 }
 
 export default class SaveGuardInspector {

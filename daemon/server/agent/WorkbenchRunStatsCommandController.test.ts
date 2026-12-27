@@ -39,7 +39,7 @@ function controller() {
 }
 
 const rows = (text: string) => text.split("\n").filter((line) => /^\s+\d/u.test(line))
-  .map((line) => line.split(" · ")[0]!.trim().split(/\s+/u)).map((cells) => [cells[0], cells.at(-1)]);
+  .map((line) => line.split(" · ")[0].trim().split(/\s+/u)).map((cells) => [cells[0], cells.at(-1)]);
 
 test("run stats read the cwd project by default, every project when asked, and list each model before its efforts", async () => {
   const { controller: runs, reads } = controller();

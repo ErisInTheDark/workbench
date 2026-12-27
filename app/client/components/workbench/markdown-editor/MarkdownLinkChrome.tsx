@@ -8,7 +8,7 @@
 
 import {
   useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
-  type ComponentPropsWithoutRef, type FormEvent, type KeyboardEvent, type ReactNode,
+  type ComponentPropsWithoutRef, type SubmitEvent, type KeyboardEvent, type ReactNode,
 } from "react";
 import { withFileDestination, type WorkbenchRoute } from "workbench-shared/workbench/navigation/workbench-route";
 import { resolveLinkTarget, type LinkTarget } from "../../../workbench/markdown/markdown-link-destination";
@@ -133,7 +133,7 @@ function LinkDraft({ draft, links, width }: { draft: LinkDraftView; links: Links
     field?.select();
   }, [draft.needsText]);
 
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault();
     setInvalid(!links.submitDraft(hrefRef.current?.value ?? "", textRef.current?.value ?? ""));
   };

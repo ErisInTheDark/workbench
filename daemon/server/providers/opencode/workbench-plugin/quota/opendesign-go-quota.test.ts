@@ -43,9 +43,9 @@ test("reads each plan window's length, use and reset, and the wallet, for the ac
   ]);
   assert.equal(result.quota.walletUsd, 1.2);
   assert.equal(result.quota.accountLabel, "me@example.com");
-  assert.ok(sent[1]!.url.endsWith("/api/v1/workspaces/ws%201/billing/snapshot"));
-  assert.equal(sent[1]!.headers.get("x-vela-workspace-id"), "ws 1");
-  assert.equal(sent[1]!.headers.get("authorization"), "Bearer vela_ctrl_secret");
+  assert.ok(sent[1].url.endsWith("/api/v1/workspaces/ws%201/billing/snapshot"));
+  assert.equal(sent[1].headers.get("x-vela-workspace-id"), "ws 1");
+  assert.equal(sent[1].headers.get("authorization"), "Bearer vela_ctrl_secret");
   assert.ok(!/vela_ctrl_secret|sk-amr-runtime/u.test(JSON.stringify(result)), "keys never leave the companion");
 });
 

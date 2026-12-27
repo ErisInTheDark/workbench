@@ -24,7 +24,7 @@ const DAY_MINS = 24 * 60;
 export function rateLimitWindowKind(durationMins: number | null, fallback: string): WindowKind {
   const standard = Object.values(RATE_LIMIT_WINDOWS).find(kind => kind.durationMins === durationMins);
   if (standard) return standard;
-  if (durationMins === null) return { key: fallback, label: fallback[0]!.toUpperCase() + fallback.slice(1), durationMins };
+  if (durationMins === null) return { key: fallback, label: fallback[0].toUpperCase() + fallback.slice(1), durationMins };
   const label = durationMins % DAY_MINS === 0 ? `${durationMins / DAY_MINS}d`
     : durationMins % 60 === 0 ? `${durationMins / 60}h` : `${durationMins}m`;
   return { key: `${durationMins}m`, label, durationMins };

@@ -78,7 +78,7 @@ useStats.modelNames = function useStatsModelNames(harnesses: readonly WorkbenchH
   useEffect(() => {
     if (!controls) return;
     let active = true;
-    for (const harness of key ? key.split("\0") as WorkbenchHarness[] : []) {
+    for (const harness of key ? key.split("\0") : []) {
       controls.listModels(harness).then((models) => {
         if (active) setCatalogues((current) => new Map(current).set(harness, models));
       }).catch((error: unknown) => {

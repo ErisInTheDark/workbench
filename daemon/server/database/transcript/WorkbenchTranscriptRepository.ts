@@ -256,14 +256,14 @@ export default class WorkbenchTranscriptRepository {
     let types: string[] = [];
     let positions: number[] = [];
     for (let start = turns.length - 1; start >= 0; start--) {
-      const items = read.all(turns[start]!.id) as Array<{ item_position: number; type: string }>;
+      const items = read.all(turns[start].id) as Array<{ item_position: number; type: string }>;
       types = [...items.map(item => item.type), ...types];
       positions = [...items.map(item => item.item_position), ...positions];
       const first = selectNewestTranscriptRows(types, rowCredit);
       // A boundary at zero may still need older turns; one inside this turn's items is final.
       if (first > 0 || (first === 0 && start === 0)) {
         if (first >= items.length) return { turns: turns.slice(start + 1), firstPosition: null };
-        return { turns: turns.slice(start), firstPosition: first > 0 ? positions[first]! : null };
+        return { turns: turns.slice(start), firstPosition: first > 0 ? positions[first] : null };
       }
     }
     return { turns, firstPosition: null };
@@ -1432,7 +1432,7 @@ export default class WorkbenchTranscriptRepository {
     }
 
     this.#seedCatalog(window.threadId, [
-      window.observations[0] as Extract<WorkbenchTranscriptAtomicObservation, { kind: "thread" }>,
+      window.observations[0],
       ...turnObservations,
     ]);
     const alreadyMaterialized = new Set(this.readMaterializedTurnIds(window.threadId, window.materializedTurnIds));
@@ -1908,7 +1908,7 @@ export default class WorkbenchTranscriptRepository {
     const anchors = this.#all(selectRows(evidenceTables.transcriptCaptureGapTurns, { whereIn: { gap_id: gaps.map(gap => gap.id) } }));
     for (const gap of gaps) {
       const owned = anchors.filter(anchor => anchor.gap_id === gap.id);
-      if (owned.length !== 1 || owned[0]!.turn_id !== previous.id) continue;
+      if (owned.length !== 1 || owned[0].turn_id !== previous.id) continue;
       this.#run(insertRow(evidenceTables.transcriptCaptureGapTurns, {
         gap_id: gap.id, thread_id: threadId, turn_id: turnId, reconciled_at: null,
       }));

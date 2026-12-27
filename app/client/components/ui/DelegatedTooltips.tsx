@@ -78,7 +78,7 @@ export default function DelegatedTooltips() {
       if (!isTooltipPointerSupported(event.pointerType) || !(event.target instanceof Element)) return;
       const chain = tooltipAnchorChain(event.target);
       if (!chain.length) return;
-      const layer = tooltipAnchorLayer(chain[0]!);
+      const layer = tooltipAnchorLayer(chain[0]);
       setChains(previous => {
         if (sameChain(previous[layer], chain)) return previous;
         // Higher layers live inside this layer's tooltip, so they outlast only changes within the same outer anchor.

@@ -85,13 +85,13 @@ function readLayoutConfig(text: string) {
     if (!line || line.startsWith("#") || line.startsWith(";")) continue;
     const header = /^\[([A-Za-z0-9.-]+)(?:\s+"[^"\\]*")?\]$/u.exec(line);
     if (header) {
-      section = header[1]!.toLowerCase();
+      section = header[1].toLowerCase();
       continue;
     }
     if (line.startsWith("[") || line.endsWith("\\")) return null;
     const entry = /^([A-Za-z][A-Za-z0-9-]*)\s*(?:=\s*(.*))?$/u.exec(line);
     if (!entry) return null;
-    const key = `${section}.${entry[1]!.toLowerCase()}`;
+    const key = `${section}.${entry[1].toLowerCase()}`;
     if (section === "include" || section === "includeif") return null;
     if (section !== "core" && section !== "extensions") continue;
     const value = (entry[2] ?? "true").replace(/\s[#;].*$/u, "").trim();

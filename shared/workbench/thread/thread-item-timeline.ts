@@ -113,7 +113,7 @@ export function upsertWorkbenchThreadItemTimelineEntry(
     return [...currentTimeline, incomingEntry];
   }
 
-  const existingEntry = currentTimeline[existingIndex]!;
+  const existingEntry = currentTimeline[existingIndex];
   const aliases = Array.from(new Set([
     ...(existingEntry.aliases ?? []),
     ...(incomingEntry.aliases ?? []),

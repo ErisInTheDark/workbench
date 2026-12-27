@@ -24,8 +24,8 @@ export function findPromotedChild(item: ThreadItem | undefined, childThreadId: s
 export function parsePromotedSubagents(output: string): PromotedSubagent[] {
   return output.split("\n").flatMap((line): PromotedSubagent[] => {
     const promoted = /^(.+?) is now a sidebar thread \(([^)]+)\)/u.exec(line);
-    if (promoted) return [{ name: promoted[1]!, threadId: promoted[2]!, failure: null }];
+    if (promoted) return [{ name: promoted[1], threadId: promoted[2], failure: null }];
     const failed = /^(.+?) was not promoted: (.+)$/u.exec(line);
-    return failed ? [{ name: failed[1]!, threadId: null, failure: failed[2]! }] : [];
+    return failed ? [{ name: failed[1], threadId: null, failure: failed[2] }] : [];
   });
 }

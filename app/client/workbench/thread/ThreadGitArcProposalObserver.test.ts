@@ -11,6 +11,7 @@ type Entry = Parameters<ThreadGitArcProposalObserver["sync"]>[0];
 type ReadInput = Parameters<NonNullable<ConstructorParameters<typeof ThreadGitArcProposalObserver>[0]["read"]>>[0];
 
 function entry(checkpoint: string): Entry {
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   return {
     entryKind: "thread",
     provider: "codex", threadId: "thread",
@@ -19,7 +20,7 @@ function entry(checkpoint: string): Entry {
       checkpointCommit: checkpoint.repeat(40), claimedPaths: ["src/a.ts"], intentDescription: "", intentName: "work",
       phase: "active", proposals: [{ proposalId: "p", status: "proposed" }], updatedAt: "2026-10-11",
     },
-  } as unknown as Entry;
+  } as Entry;
 }
 
 async function settle() {
@@ -50,7 +51,7 @@ test("a read variant is observed beside the plain read, with its own inclusions,
   observer.sync(entry("b"), "/repo");
   await settle();
   assert.equal(reads.length, 3, "only the still-demanded plain read refreshes");
-  assert.equal(reads[2]!.includeNewer, false);
+  assert.equal(reads[2].includeNewer, false);
   assert.deepEqual(Object.keys(observer.proposals), ["p"]);
 });
 

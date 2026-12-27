@@ -656,7 +656,7 @@ test("warns when companion configuration inspection fails but plugin readiness r
 
   await controller.acquire();
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0]!, /companion configuration inspection failed\n.*config unavailable/u);
+  assert.match(warnings[0], /companion configuration inspection failed\n.*config unavailable/u);
   await controller.dispose();
 });
 

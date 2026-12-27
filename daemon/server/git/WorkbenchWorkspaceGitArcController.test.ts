@@ -596,7 +596,7 @@ class FakeLocalGitArcController {
           intentDescription: "", intentName: "Blocking arc", threadId: "blocking-thread",
           updatedAt: "2026-08-24T00:00:00.000Z",
         },
-        overlaps: [{ claimedPath: plan.scopePaths[0]!, requestedPath: plan.scopePaths[0]! }],
+        overlaps: [{ claimedPath: plan.scopePaths[0], requestedPath: plan.scopePaths[0] }],
       }] : [],
       repoRoot: input.cwd,
       scopePaths: plan.scopePaths,
@@ -657,7 +657,7 @@ function createWorkspace(primary: string, secondary: string): AgentEndpointProje
   return {
     cwd: primary,
     project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("workspace"), kind: "workspace", root: primary, rootPath: primary, roots },
-    root: roots[0]!,
+    root: roots[0],
   };
 }
 
@@ -699,8 +699,8 @@ test("workspace claim waits resolve current and explicit refs for every inactive
     checkpointCommit,
     cwd,
   })), [
-    { checkpointCommit: plan.members[0]!.checkpointCommit, cwd: "C:/repo/api" },
-    { checkpointCommit: plan.members[1]!.checkpointCommit, cwd: "C:/repo/web" },
+    { checkpointCommit: plan.members[0].checkpointCommit, cwd: "C:/repo/api" },
+    { checkpointCommit: plan.members[1].checkpointCommit, cwd: "C:/repo/web" },
   ]);
 });
 
@@ -859,8 +859,8 @@ test("active claims and Git ignore rules cover patch paths across workspace root
   // Agents build on their own pending proposals only through stack layers: unsealed proposal files stay frozen.
   const proposal = await local.createProposal({ cwd: apiRoot, paths: ["src/nested.ts"] });
   const frozen = (paths: string[]) => [{ paths, proposalId: proposal.proposalId }];
-  assert.deepEqual(await check(covered), { allowed: false, pendingProposals: frozen([covered[0]!]), uncoveredPaths: [] });
-  assert.deepEqual(await check([covered[0]!, uncovered[0]!]), { allowed: false, pendingProposals: frozen([covered[0]!]), uncoveredPaths: [uncovered[0]] });
+  assert.deepEqual(await check(covered), { allowed: false, pendingProposals: frozen([covered[0]]), uncoveredPaths: [] });
+  assert.deepEqual(await check([covered[0], uncovered[0]]), { allowed: false, pendingProposals: frozen([covered[0]]), uncoveredPaths: [uncovered[0]] });
   assert.deepEqual(await check([apiSource]), { allowed: false, pendingProposals: frozen([apiSource]), uncoveredPaths: [] },
     "a claimed folder holding proposal files is frozen too");
   local.sealProposals(apiRoot, [proposal.proposalId]);
@@ -878,9 +878,9 @@ test("active claims and Git ignore rules cover patch paths across workspace root
     callerThreadId: null, raw: JSON.stringify({ sessionID: "native", resources }),
   }, caller => controller.checkActiveClaimPaths(project, caller.threadId, caller.paths), new AbortController().signal));
   assert.deepEqual(await admit([
-    "src/nested.ts", "src/new.ts", "future.ts", "../web/claimed.ts", covered[0]!,
+    "src/nested.ts", "src/new.ts", "future.ts", "../web/claimed.ts", covered[0],
   ]), { allowed: true });
-  for (const resource of ["sibling.ts", "pending.rs", "../web/destination.ts", "../outside.ts", uncovered[3]!]) {
+  for (const resource of ["sibling.ts", "pending.rs", "../web/destination.ts", "../outside.ts", uncovered[3]]) {
     assert.equal((await admit(["src/nested.ts", resource])).allowed, false);
   }
   assert.deepEqual(await admit(["ignored/generated.ts", "untracked.log"]), { allowed: true });
@@ -1192,7 +1192,7 @@ test("workspace roots in one repository share one member while keeping qualified
   assert.equal(result.members.length, 1);
   assert.deepEqual(result.scopePaths, ["api:ordinary.txt", "web:one.txt"]);
   await controller.execute(project, {
-    action: "arcStart", cwd: repoRoot, refs: [{ ref: result.members[0]!.checkpointCommit, rootId: "api" }],
+    action: "arcStart", cwd: repoRoot, refs: [{ ref: result.members[0].checkpointCommit, rootId: "api" }],
     threadId: "shared-repository-thread",
   });
   const webProposal = await controller.execute(project, {
@@ -1376,7 +1376,7 @@ test("workspace whole adoption includes a root holding pending sealed proposals 
     ...source, action: "arcStart",
     refs: plan.members.map(({ checkpointCommit, rootId }) => ({ ref: checkpointCommit, rootId })),
   });
-  const root = local.startCalls[0]!;
+  const root = local.startCalls[0];
   const proposal = await controller.execute(project, {
     ...source, action: "proposalCreate", amend: false, description: "", rootId: "web", title: "sealed work",
   }) as { proposalId: string };

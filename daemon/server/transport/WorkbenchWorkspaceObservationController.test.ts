@@ -161,7 +161,7 @@ test("installation changes publish typed deltas only to update observers and rel
   current = { ...current, state: "available", behind: 1, checkedAt: 2 };
   changed();
   assert.equal(f.updates.length, 1);
-  const pushed = f.updates[0]!;
+  const pushed = f.updates[0];
   assert.equal(pushed.value.kind, "update");
   assert.ok(pushed.change);
   assert.deepEqual(follow(initial, pushed.change.delta, daemonObservationShape("update")), {
@@ -431,7 +431,7 @@ test("retargeting or disconnecting during a real summary read never restores dep
   });
   const retargeted = await f.wait(value => value.subscriptionId === opened.subscriptionId && value.phase === "current");
   f.owner.disconnect("departed");
-  const retainedRead = f.index.read(f.firstIds[0]!);
+  const retainedRead = f.index.read(f.firstIds[0]);
   f.finish();
   await retainedRead;
   await Promise.resolve();

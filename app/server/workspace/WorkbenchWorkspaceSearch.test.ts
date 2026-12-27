@@ -78,7 +78,7 @@ test("late search work cannot read detached presentation and resumes with its re
   const view = f.observe();
   canProject = false;
   f.setDatabaseOpen(false);
-  f.a.requests[0]!.resolve({ results: [f.hit("arrived-during-handoff")] });
+  f.a.requests[0].resolve({ results: [f.hit("arrived-during-handoff")] });
   await Promise.resolve();
   assert.doesNotThrow(f.changed);
   assert.equal(view.getSnapshot().data.results.length, 0);
@@ -129,9 +129,9 @@ test("reconnect restores the read while unrelated publications neither requery n
 test("hits from several daemons merge by score and a malformed hit drops only itself", async context => {
   const f = fixture(); context.after(() => f.owner.dispose());
   const view = f.observe();
-  f.a.requests[0]!.resolve({ results: [{ ...f.hit("a-best"), score: 3 }, { ...f.hit("a-weak"), score: 1 },
+  f.a.requests[0].resolve({ results: [{ ...f.hit("a-best"), score: 3 }, { ...f.hit("a-weak"), score: 1 },
     { kind: "thread", id: "broken" } as unknown as WorkbenchSearchResult] });
-  f.b.requests[0]!.resolve({ results: [{ ...f.hit("b-middle"), score: 2 }] });
+  f.b.requests[0].resolve({ results: [{ ...f.hit("b-middle"), score: 2 }] });
   await f.wait(() => view.getSnapshot().phase === "current");
   assert.deepEqual(view.getSnapshot().data.results.map(result => result.hit.title), ["a-best", "b-middle", "a-weak"]);
   assert.equal(f.warnings.length, 1);
@@ -148,10 +148,10 @@ test("each daemon runs one search at a time and never sends queries superseded w
   }
   await settle();
   assert.deepEqual(f.a.requests.map(request => (request.params as { query: string }).query), ["c"]);
-  f.a.requests[0]!.resolve({ results: [f.hit("stale")] });
+  f.a.requests[0].resolve({ results: [f.hit("stale")] });
   await settle();
   assert.deepEqual(f.a.requests.map(request => (request.params as { query: string }).query), ["c", "claude"]);
-  f.a.requests[1]!.resolve({ results: [f.hit("current")] });
+  f.a.requests[1].resolve({ results: [f.hit("current")] });
   await f.wait(() => view.getSnapshot().data.results.length === 1);
   assert.equal(view.getSnapshot().data.results[0]!.hit.title, "current");
 });
@@ -164,11 +164,11 @@ test("kind and project filters hold even for daemons that ignore them, correctio
     logicalProjectId: elsewhere, identityKey: "elsewhere", name: "Elsewhere", rootPath: "/elsewhere" });
   const view = f.owner.observe({ projectId: f.presentation.projects[0]!.id, query: "stach", kinds: ["file", "thread"], projectOnly: true }, () => {});
   const file = (source: string): WorkbenchSearchResult => ({ kind: "file", id: `file:${source}`, path: "src/a.ts", projectId: "project", title: "a.ts", detail: "src", score: 1 });
-  f.a.requests[0]!.resolve({ corrections: [{ from: "stach", to: "starch" }], results: [
+  f.a.requests[0].resolve({ corrections: [{ from: "stach", to: "starch" }], results: [
     file("a"), f.hit("here"), { ...f.hit("elsewhere"), projectId: "other" },
     { kind: "action", actionId: "home", id: "action:home", title: "Home", detail: "" },
   ] });
-  f.b.requests[0]!.resolve({ corrections: [{ from: "stach", to: "starch" }], results: [file("b")] });
+  f.b.requests[0].resolve({ corrections: [{ from: "stach", to: "starch" }], results: [file("b")] });
   await settle();
   assert.equal(view.getSnapshot().phase, "current");
   assert.deepEqual(view.getSnapshot().data.results.map(result => result.hit.kind + ":" + result.hit.title).sort(), ["file:a.ts", "thread:here"]);
@@ -180,8 +180,8 @@ test("file hits from older daemons read as name over folder, and an empty query 
   const f = fixture(); context.after(() => f.owner.dispose());
   const legacy: WorkbenchSearchResult = { kind: "file", id: "file:deep", path: "src/deep/a.ts", projectId: "project", title: "src/deep/a.ts", detail: "project" };
   const typed = f.observe("a");
-  f.a.requests[0]!.resolve({ results: [legacy] });
-  f.b.requests[0]!.resolve({ results: [] });
+  f.a.requests[0].resolve({ results: [legacy] });
+  f.b.requests[0].resolve({ results: [] });
   await settle();
   assert.deepEqual(typed.getSnapshot().data.results.map(({ hit }) => [hit.title, hit.detail]), [["a.ts", "src/deep"]]);
   typed.release();

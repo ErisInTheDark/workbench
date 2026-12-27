@@ -44,7 +44,7 @@ export default function WorkbenchStatsControls({ error, tab }: { error: string; 
   const stats = useStats();
   const { focusedProject, mode, model, period, provider, range, scope } = stats;
   const unit = range === "365d" ? "week" : "day";
-  const selectedLabel = scope.labels.length === 1 ? scope.labels[0]! : `${scope.labels.length} projects`;
+  const selectedLabel = scope.labels.length === 1 ? scope.labels[0] : `${scope.labels.length} projects`;
   const periodLabel = period
     ? `${formatStatsBucket(period.from, unit)}${period.to === period.from ? "" : ` – ${formatStatsBucket(period.to, unit)}`}`
     : null;

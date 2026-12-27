@@ -44,7 +44,7 @@ function couldBecomeTag(rest: string) {
   if (/^<[A-Z][A-Za-z0-9_]*(?:\s[\s\S]*)?$/u.test(rest) && !readThreadComponentMarkup(rest)) return true;
   const match = PARTIAL_TAG.exec(rest);
   if (!match) return false;
-  const name = match[1]!.toLowerCase();
+  const name = match[1].toLowerCase();
   return match[2] === undefined
     ? FRONTIER_TAG_NAMES.some(tag => tag.startsWith(name))
     : FRONTIER_TAG_NAMES.includes(name);

@@ -33,7 +33,7 @@ async function harness(context: TestContext, packages: Record<string, { bin?: un
       const name = spec.slice(0, spec.lastIndexOf("@"));
       const entry = packages[name];
       if (!entry) throw new Error(`404 ${name}`);
-      const root = path.join(args[args.indexOf("--prefix") + 1]!, "node_modules", ...name.split("/"));
+      const root = path.join(args[args.indexOf("--prefix") + 1], "node_modules", ...name.split("/"));
       await mkdir(root, { recursive: true });
       await writeFile(path.join(root, "package.json"), JSON.stringify({ name, version: "1.4.2", bin: entry.bin }));
       for (const [file, content] of Object.entries(entry.files ?? {})) {

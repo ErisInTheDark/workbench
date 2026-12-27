@@ -159,7 +159,7 @@ export function escapeGitArcValue(value: string) {
 
 export function readGitArcValue(value: string): string {
   if (!value.startsWith('"')) return value;
-  const parsed: string | number | boolean | null = JSON.parse(value);
+  const parsed = JSON.parse(value) as string | number | boolean | null;
   if (typeof parsed !== "string") throw new Error("An arc output value must be text.");
   return parsed;
 }
@@ -234,9 +234,9 @@ function parseTextReceipt(output: string) {
   const lines = output.split(/\r?\n/u);
   const start = lines.findIndex((line) => /^arc \S+ (plan|active|stashed|resolved|workspace)$/u.test(line));
   if (start < 0) return null;
-  const [, action, phase] = lines[start]!.split(" ");
+  const [, action, phase] = lines[start].split(" ");
   const result: Record<string, string | number | boolean | null | string[] | object[]> = {
-    action: action!, phase: phase!, claimedPaths: [], intentName: null, version: 1, fullScope: false,
+    action: action, phase: phase, claimedPaths: [], intentName: null, version: 1, fullScope: false,
   };
   let index = start + 1;
   let previousRef: string | null = null;
@@ -258,7 +258,7 @@ function parseTextReceipt(output: string) {
     selected: "selectedPaths", reload: "reloadScopes",
   };
   while (index < lines.length) {
-    const line = lines[index++]!;
+    const line = lines[index++];
     if (line === "end arc") {
       if (previousRef) throw new Error("Missing planning drift paths.");
       if (drift.length) result.planningDrift = drift;
@@ -278,7 +278,7 @@ function parseTextReceipt(output: string) {
       result.plannedPaths = [...paths];
       result.fullScope = true;
     } else if (lists[key]) {
-      result[lists[key]!] = take(count(value)).map(readGitArcValue);
+      result[lists[key]] = take(count(value)).map(readGitArcValue);
       if (key === "claimed") result.fullScope = true;
     } else if (key === "claimed-count" || key === "planned-count" || key === "adopted-count" || key === "added-count" || key === "removed-count") {
       if (!/^\d+$/u.test(value) || !Number.isSafeInteger(Number(value))) throw new Error("Invalid arc count.");
@@ -305,8 +305,8 @@ function parseTextReceipt(output: string) {
       result[field] = take(count(value)).map((row) => {
         const parts = row.split("\t");
         if (parts.length !== 2) throw new Error("Invalid arc pair.");
-        const first = readGitArcValue(parts[0]!);
-        const second = readGitArcValue(parts[1]!);
+        const first = readGitArcValue(parts[0]);
+        const second = readGitArcValue(parts[1]);
         return key === "members" ? { rootId: first, ref: second }
           : key === "accepted" ? { proposalId: first, commitSha: second }
           : key === "proposals" ? { proposalId: first, status: second }

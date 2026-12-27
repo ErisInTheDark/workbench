@@ -4,7 +4,7 @@
  */
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 
 import {
   createWorkbenchAppPortRedirectUrl,
@@ -75,7 +75,7 @@ export default function WorkbenchAppPortSetting({ inline = false }: { inline?: b
     };
   }, [rpc]);
 
-  async function apply(event: FormEvent<HTMLFormElement>) {
+  async function apply(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (port === null || disabled) return;
     setIsApplying(true);

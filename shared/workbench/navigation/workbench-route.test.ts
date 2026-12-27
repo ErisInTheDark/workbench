@@ -112,7 +112,7 @@ test("a thread's dock rides after the shell tabs as flagged groups and round-tri
   assert.equal(parsed.view, "thread");
   assert.deepEqual(parsed.tabStrip, route.tabStrip, "dock tabs never join the shell strip");
   assert.deepEqual(parsed.dock, route.dock);
-  assert.deepEqual(parseVisDockTab(parsed.dock!.focus!), session);
+  assert.deepEqual(parseVisDockTab(parsed.dock.focus), session);
   assert.equal(parseVisDockTab("file/docs/plan.md"), null);
   assert.equal(parseVisDockTab("vis/.workbench/vis/thread%20stage.tsx"), null, "a vis tab names its session");
   const encoded = parseWorkbenchRouteFromPath(`/*/workbench/@/*~/thread/workbench/8995/+/%3E*/${vis}`);

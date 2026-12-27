@@ -79,7 +79,7 @@ export const WorkbenchThreadGrantRevokeRequestSchema = z.object({ projectId: z.s
 export type WorkbenchThreadGrantRevokeRequest = z.infer<typeof WorkbenchThreadGrantRevokeRequestSchema>;
 
 type BrowseSessionParams = Omit<WorkbenchBrowseSessionControlRequest, "action">;
-const recordSchema = z.object({}).passthrough();
+const recordSchema = z.object({}).loose();
 
 export const threadDaemonRequests = {
   // Browser creation uses saved-draft launch through the app server, not workspace commands.
@@ -135,7 +135,7 @@ export const threadDaemonRequests = {
     route: "app", result: z.object({ revoked: z.boolean() }).strict(),
   }),
   "browse/sessions/read": defineDaemonRequest<WorkbenchBrowseSessionListRequest, WorkbenchBrowseSessionListResponse>()({
-    route: "thread", result: z.object({ sessions: z.array(recordSchema) }).passthrough(),
+    route: "thread", result: z.object({ sessions: z.array(recordSchema) }).loose(),
   }),
   "browse/sessions/forget": defineDaemonRequest<BrowseSessionParams, WorkbenchBrowseSessionControlResponse>()({ route: "thread", result: recordSchema }),
   "browse/sessions/stop": defineDaemonRequest<BrowseSessionParams, WorkbenchBrowseSessionControlResponse>()({ route: "thread", result: recordSchema }),

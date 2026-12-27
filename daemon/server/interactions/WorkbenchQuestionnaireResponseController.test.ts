@@ -662,7 +662,7 @@ test("a durable questionnaire's answer is admitted as a hold before any routing,
 test("a routed answer that cannot be delivered fails its hold instead of its sender", async () => {
   const harness = createHarness(held, { admissionError: "provider unavailable" });
   assert.deepEqual(await harness.controller.respond(request()), { ok: true, route: "admitted" });
-  await assert.rejects(harness.admitted[0]!.route(), /provider unavailable/u);
+  await assert.rejects(harness.admitted[0].route(), /provider unavailable/u);
 });
 
 test("an answer already on its way cannot be sent twice", async () => {
@@ -731,7 +731,7 @@ test("a background answer carries the sender's compaction choice, and a bounce a
 
   const skipping = createHarness(working, { background, requestKey: "workbench-mcp:blocking", dueCause: "noCache", deliverable: false });
   assert.deepEqual(await skipping.controller.respond({ ...answer, expectAutoCompact: undefined, skipAutoCompact: true }), { ok: true, route: "admitted" });
-  await skipping.admitted[0]!.route();
+  await skipping.admitted[0].route();
   const skipped = skipping.requests.find(({ method }) => method === "steer")?.params as { skip: boolean };
   assert.equal(skipped.skip, true);
 });
@@ -748,8 +748,8 @@ const reacting = (answers: string[]) => ({
 test("reaction picks alone are held without compacting, then queue quietly, keyed by the ask and carrying what each pick asks", async () => {
   const harness = createHarness(working, { background: reactionAsk, requestKey: "workbench-mcp:blocking", dueCause: "noCache", deliverable: false });
   assert.deepEqual(await harness.controller.respond({ ...reacting(["perfect", "defer"]), expectAutoCompact: false }), { ok: true, route: "admitted" });
-  assert.equal(harness.admitted[0]!.compaction, "skip", "a quiet answer starts no turn, so a due compaction never bounces it");
-  await harness.admitted[0]!.route();
+  assert.equal(harness.admitted[0].compaction, "skip", "a quiet answer starts no turn, so a due compaction never bounces it");
+  await harness.admitted[0].route();
   assert.deepEqual(harness.events, ["admitted", "quiet", "record", "removed"]);
   const { clientMessageId, input } = harness.requests.find(({ method }) => method === "quiet")!.params as {
     clientMessageId: string; input: WorkbenchUserInput[];
@@ -762,7 +762,7 @@ test("reaction picks alone are held without compacting, then queue quietly, keye
 test("a reaction answer with a typed note wakes the thread as the user's own steer", async () => {
   const harness = createHarness(working, { background: reactionAsk, requestKey: "workbench-mcp:blocking" });
   await harness.controller.respond(reacting(["perfect", "sqlite is right"]));
-  await harness.admitted[0]!.route();
+  await harness.admitted[0].route();
   assert.deepEqual(harness.events, ["admitted", "steer", "record", "removed"]);
   const { input } = harness.requests.find(({ method }) => method === "steer")!.params as { input: WorkbenchUserInput[] };
   assert.equal(isWorkbenchQuietAnswerInput(input), false);
@@ -775,7 +775,7 @@ test("a background answer whose delivery fails fails its hold and keeps its ques
   ] as const) {
     const harness = createHarness(working, { background: ask, requestKey: "workbench-mcp:blocking", routeError: "provider unavailable" });
     assert.deepEqual(await harness.controller.respond(answer), { ok: true, route: "admitted" });
-    await assert.rejects(harness.admitted[0]!.route(), /provider unavailable/u);
+    await assert.rejects(harness.admitted[0].route(), /provider unavailable/u);
     assert.equal(harness.events.includes("record") || harness.events.includes("removed"), false);
   }
 });
@@ -796,7 +796,7 @@ test("dismissing a background questionnaire tells the agent quietly, records it 
   const harness = createHarness(working, { background, requestKey: "workbench-mcp:blocking" });
   await harness.controller.setAside(settingAside("dismissed"));
   assert.deepEqual(harness.events, ["quiet", "record", "removed"]);
-  const { clientMessageId, input } = harness.requests[0]!.params as { clientMessageId: string; input: WorkbenchUserInput[] };
+  const { clientMessageId, input } = harness.requests[0].params as { clientMessageId: string; input: WorkbenchUserInput[] };
   assert.equal(clientMessageId, background.requestKey);
   assert.equal(isWorkbenchQuietAnswerInput(input), true, "never wakes the agent");
   assert.match((input[0] as { text: string }).text, /"setAside": "dismissed"/u);
@@ -808,7 +808,7 @@ test("turning a background questionnaire into a todo adds the todo before tellin
   const harness = createHarness(working, { background, requestKey: "workbench-mcp:blocking" });
   await harness.controller.setAside(settingAside("todo"));
   assert.deepEqual(harness.events, ["todo", "quiet", "record", "removed"]);
-  assert.deepEqual(harness.requests[0]!.params, { text: "Ship it? — continue?" });
+  assert.deepEqual(harness.requests[0].params, { text: "Ship it? — continue?" });
   assert.equal(recorded(harness).setAside, "todo");
 
   const failing = createHarness(working, { background, requestKey: "workbench-mcp:blocking", todoError: "todo store down" });

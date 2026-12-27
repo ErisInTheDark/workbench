@@ -102,7 +102,7 @@ test("the installer scenario runs its own entry with no provider modes", async (
   });
   await reader(controller.execute({ cwd: "C:/git/web/workbench", file: "test/install/InstallSandbox.scenario.test.ts" },
     new AbortController().signal)).done;
-  const args = spawned[0]!;
+  const args = spawned[0];
   assert.match(args.at(-2)!, /run-live-install-test\.mjs$/u);
   assert.equal(args.at(-1), "test/install/InstallSandbox.scenario.test.ts");
   assert.throws(() => controller.execute({

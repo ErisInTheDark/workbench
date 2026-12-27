@@ -120,16 +120,16 @@ function pathSegments(element: SvgSourceElement): SvgSegment[] {
         next = { ...base, kind: "line", start, end, controls: [], points: [start, end], d: `M${pointText(start)}L${pointText(end)}` };
         break;
       case "C": case "S": {
-        const first = segment.type === "C" ? segment.points[0]!
+        const first = segment.type === "C" ? segment.points[0]
           : previousControl?.kind === "cubic" ? reflect(previousControl.point, start) : start;
-        const second = segment.points[segment.type === "C" ? 1 : 0]!;
+        const second = segment.points[segment.type === "C" ? 1 : 0];
         control = { kind: "cubic", point: second };
         next = { ...base, kind: "curve", start, end, controls: [first, second], points: [start, first, second, end],
           d: `M${pointText(start)}C${pointText(first)} ${pointText(second)} ${pointText(end)}` };
         break;
       }
       case "Q": case "T": {
-        const quad = segment.type === "Q" ? segment.points[0]!
+        const quad = segment.type === "Q" ? segment.points[0]
           : previousControl?.kind === "quad" ? reflect(previousControl.point, start) : start;
         control = { kind: "quad", point: quad };
         next = { ...base, kind: "curve", start, end, controls: [quad], points: [start, quad, end],
@@ -170,10 +170,10 @@ function pointsSegments(element: SvgSourceElement, closed: boolean): SvgSegment[
   const numbers = [...raw.matchAll(NUMBER_PATTERN)].map(match => ({ value: Number(match[0]), start: match.index, end: match.index + match[0].length }));
   const points: Array<SvgPoint & { start: number; end: number }> = [];
   for (let index = 0; index + 1 < numbers.length; index += 2) {
-    points.push({ x: numbers[index]!.value, y: numbers[index + 1]!.value, start: numbers[index]!.start, end: numbers[index + 1]!.end });
+    points.push({ x: numbers[index].value, y: numbers[index + 1].value, start: numbers[index].start, end: numbers[index + 1].end });
   }
-  const pairs = points.slice(0, -1).map((point, index) => [point, points[index + 1]!] as const);
-  if (closed && points.length > 2) pairs.push([points.at(-1)!, points[0]!]);
+  const pairs = points.slice(0, -1).map((point, index) => [point, points[index + 1]] as const);
+  if (closed && points.length > 2) pairs.push([points.at(-1)!, points[0]]);
   return pairs.map(([start, end], index) => ({
     key: svgSegmentKey(element.index, index), elementIndex: element.index, index, kind: "line" as const,
     start: { x: start.x, y: start.y }, end: { x: end.x, y: end.y }, controls: [], points: [start, end],
@@ -186,7 +186,7 @@ function pointsSegments(element: SvgSourceElement, closed: boolean): SvgSegment[
 function primitiveSegment(element: SvgSourceElement, d: string, points: SvgPoint[], circle: SvgArcCircle | null = null): SvgSegment {
   return {
     key: svgSegmentKey(element.index, 0), elementIndex: element.index, index: 0, kind: "shape",
-    start: points[0]!, end: points[0]!, controls: [], points, d, range: { start: element.start, end: element.end },
+    start: points[0], end: points[0], controls: [], points, d, range: { start: element.start, end: element.end },
     circle, opensSubpath: false, closesSubpath: false,
   };
 }
@@ -269,7 +269,7 @@ export function moveSvgSegments(element: SvgSourceElement, selected: ReadonlySet
       moved.add((index + 1) % count);
     }
     const points = Array.from({ length: count }, (_, index) => ({
-      x: numbers[index * 2]! + (moved.has(index) ? delta.x : 0), y: numbers[index * 2 + 1]! + (moved.has(index) ? delta.y : 0),
+      x: numbers[index * 2] + (moved.has(index) ? delta.x : 0), y: numbers[index * 2 + 1] + (moved.has(index) ? delta.y : 0),
     }));
     return [{ name: "points", value: points.map(point => `${n(point.x)},${n(point.y)}`).join(" ") }];
   }
@@ -392,7 +392,7 @@ export function transformSvgElement(
     case "polyline": case "polygon": {
       const numbers = [...(getSvgAttribute(element, "points") ?? "").matchAll(NUMBER_PATTERN)].map(match => Number(match[0]));
       const points: SvgPoint[] = [];
-      for (let index = 0; index + 1 < numbers.length; index += 2) points.push(map({ x: numbers[index]!, y: numbers[index + 1]! }));
+      for (let index = 0; index + 1 < numbers.length; index += 2) points.push(map({ x: numbers[index], y: numbers[index + 1] }));
       return [{ name: "points", value: points.map(item => `${n(item.x)},${n(item.y)}`).join(" ") }];
     }
     default: return [];

@@ -111,13 +111,14 @@ export function compactCommandOutputPayload<TValue>(value: TValue): TValue {
   }
 
   if (Array.isArray(value)) {
+    const items: readonly unknown[] = value;
     let changed = false;
-    const nextItems = value.map((item) => {
+    const nextItems = items.map((item) => {
       const result = compactCommandOutputPayload(item);
       changed ||= result !== item;
       return result;
     });
-    return (changed ? nextItems : value) as TValue;
+    return (changed ? nextItems : items) as TValue;
   }
 
   if (!isRecord(value)) {

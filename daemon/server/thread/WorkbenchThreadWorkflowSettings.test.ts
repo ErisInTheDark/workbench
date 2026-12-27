@@ -69,9 +69,9 @@ test("guard ids no call can match are dropped once, with one notice naming each 
   assert.deepEqual(await settings.readGuards(threadId), expected);
   assert.deepEqual(store.execute({ kind: "read", threadId }).settings?.guards, expected, "dropped ids leave storage");
   assert.equal(notices.length, 1, "racing reads notify once");
-  assert.match(notices[0]!, /guard `node guards\.mjs` on subagent_create, mcp_call, shell: dropped "mcp_call" only reaches other tools/u);
-  assert.match(notices[0]!, /guard `node compaction\.mjs` on mcp_call: dropped/u);
-  assert.doesNotMatch(notices[0]!, /`gate`/u);
+  assert.match(notices[0], /guard `node guards\.mjs` on subagent_create, mcp_call, shell: dropped "mcp_call" only reaches other tools/u);
+  assert.match(notices[0], /guard `node compaction\.mjs` on mcp_call: dropped/u);
+  assert.doesNotMatch(notices[0], /`gate`/u);
 });
 
 test("guards stay untouched while the daemon's tool list cannot be read", async context => {

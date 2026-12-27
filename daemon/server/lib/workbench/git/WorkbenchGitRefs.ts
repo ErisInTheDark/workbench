@@ -217,7 +217,7 @@ export default class WorkbenchGitRefs {
         sha, index, createdAt: Number(createdAt) * 1000, base: parents.split(" ")[0] ?? "",
         /** Null for a detached HEAD; undefined when Git recorded no branch at all. */
         branch: recorded === undefined ? undefined : recorded === "(no branch)" ? null : recorded,
-        message: named ? named[2]!.trim() : unnamed ? "" : text,
+        message: named ? named[2].trim() : unnamed ? "" : text,
       };
     });
   }
@@ -319,7 +319,7 @@ export default class WorkbenchGitRefs {
     const configured = await this.config("remote.pushDefault");
     if (configured && remotes.includes(configured)) return configured;
     if (remotes.includes("origin")) return "origin";
-    return remotes.length === 1 ? remotes[0]! : null;
+    return remotes.length === 1 ? remotes[0] : null;
   }
 
   private async remoteBranchRef(name: string) {

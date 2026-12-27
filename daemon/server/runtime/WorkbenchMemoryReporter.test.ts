@@ -37,7 +37,7 @@ test("one sample logs process and database worker memory in one line", async () 
   }));
   await f.reporter.tick();
   assert.equal(f.logs.length, 1);
-  const line = plain(f.logs[0]!);
+  const line = plain(f.logs[0]);
   for (const part of ["heap 366/412MB", "rss 1083MB", "external 41MB", "writer 88/120MB", "readers 61/80MB 12/16MB", "search 70/90MB", "system free 3.6/28GB", "caches 30MB of 64MB"]) {
     assert.ok(line.includes(part), `${part} missing from ${line}`);
   }
@@ -69,15 +69,15 @@ test("started reporters warn on each long event-loop block and sample each inter
   assert.equal(f.loop.blocked, null);
   f.reporter.start();
   f.loop.blocked!(4_230, 0.97);
-  assert.match(plain(f.warnings[0]!), /LOOP blocked 4\.2s .*busy 97%.*synchronous work/u);
+  assert.match(plain(f.warnings[0]), /LOOP blocked 4\.2s .*busy 97%.*synchronous work/u);
   f.loop.blocked!(2_100, 0.04);
-  assert.match(plain(f.warnings[1]!), /LOOP blocked 2\.1s .*busy 4%.*woke late/u, "a loop that only waited is not blamed on synchronous work");
+  assert.match(plain(f.warnings[1]), /LOOP blocked 2\.1s .*busy 4%.*woke late/u, "a loop that only waited is not blamed on synchronous work");
   f.loop.blocked!(3_000, 1, { events: 4, iterations: 1, gcMs: 2_400 });
-  assert.match(plain(f.warnings[2]!), /gc 2400ms: garbage collection held/u, "a block that was mostly collection names it, whatever frame it stalled");
+  assert.match(plain(f.warnings[2]), /gc 2400ms: garbage collection held/u, "a block that was mostly collection names it, whatever frame it stalled");
   await f.reporter.tick();
   await f.reporter.tick();
-  assert.ok(plain(f.logs[0]!).includes("loop max 37ms"));
-  assert.ok(plain(f.logs[1]!).includes("loop max 4ms"));
+  assert.ok(plain(f.logs[0]).includes("loop max 37ms"));
+  assert.ok(plain(f.logs[1]).includes("loop max 4ms"));
   f.reporter.dispose();
   assert.equal(f.loop.stopped, true);
   f.loop.blocked!(2_000, 1);
@@ -93,7 +93,7 @@ test("failed samples warn once each and disposal stops the schedule", async () =
   assert.equal(f.scheduled(), 1);
   await f.reporter.tick();
   assert.equal(f.warnings.length, 1);
-  assert.match(plain(f.warnings[0]!), /MEM sample failed\n MEM sample Error: worker gone/u);
+  assert.match(plain(f.warnings[0]), /MEM sample failed\n MEM sample Error: worker gone/u);
   f.reporter.dispose();
   assert.equal(f.stopped(), true);
   await f.reporter.tick();

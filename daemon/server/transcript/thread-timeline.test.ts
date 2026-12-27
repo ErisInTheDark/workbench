@@ -82,7 +82,7 @@ test("first-output latency covers only responses with both ends, and each step c
 test("a window with no recorded responses reports no latency rather than zero", () => {
   const analysis = analyseThreadTimeline(facts([call("t1", "r1", SECOND, "read")]));
   assert.deepEqual(analysis.totals.latency, { responses: 0, timed: 0, firstOutput: null, generate: null });
-  assert.equal(analysis.steps[0]!.firstOutputMs, null);
+  assert.equal(analysis.steps[0].firstOutputMs, null);
 });
 
 test("calls sharing one recorded response are one step, separate responses split, each unrecorded call stands alone", () => {
@@ -364,7 +364,7 @@ test("turn cost lands in the phase where the turn ends, and missing usage stays 
     {
       admittedAt: 0, endedAt: 2 * SECOND, model: "claude-sonnet-4-5", provider: "claude", session: "s1",
       turnId: "t1", turnIndex: 0, profile: null, profileSource: null, modelIsMixed: false,
-      tokens: { input: 1_000, output: 0, freshInput: 1_000, cachedInput: 0, cacheWriteInput: 0 }, costUsd: analysis.phases[0]!.costUsd,
+      tokens: { input: 1_000, output: 0, freshInput: 1_000, cachedInput: 0, cacheWriteInput: 0 }, costUsd: analysis.phases[0].costUsd,
     },
     {
       admittedAt: 5 * SECOND, endedAt: 7 * SECOND, model: null, provider: "claude", session: "s1",

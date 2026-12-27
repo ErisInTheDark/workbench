@@ -14,13 +14,13 @@ import path from "node:path";
 
 /** Node's CommonJS loader internals this file patches; every `require` goes through `_load`. */
 interface CommonJsLoader {
-  _load: (request: string, parent: NodeModule | null | undefined, isMain: boolean) => unknown;
-  _resolveFilename(request: string, parent: NodeModule | null | undefined, isMain: boolean): string;
-  _cache: Record<string, NodeModule | undefined>;
+  _load: (request: string, parent: NodeJS.Module | null | undefined, isMain: boolean) => unknown;
+  _resolveFilename(request: string, parent: NodeJS.Module | null | undefined, isMain: boolean): string;
+  _cache: Record<string, NodeJS.Module | undefined>;
 }
 
 interface LongLivedModuleRoot {
-  readonly root: NodeModule;
+  readonly root: NodeJS.Module;
   readonly keeps: Set<(filename: string) => boolean>;
 }
 
@@ -46,7 +46,7 @@ export function rootLongLivedModules(keep?: (filename: string) => boolean) {
   let state = installedLongLivedRoot();
   if (!state) {
     const loader = Module as unknown as CommonJsLoader;
-    const root = new Module("workbench:long-lived-modules") as NodeModule;
+    const root = new Module("workbench:long-lived-modules") as NodeJS.Module;
     const installed: LongLivedModuleRoot = { root, keeps: new Set() };
     const load = loader._load;
     loader._load = function loadLongLivedBeneathRoot(this: unknown, request, parent, isMain) {
@@ -77,7 +77,7 @@ export function rootLongLivedModules(keep?: (filename: string) => boolean) {
   if (keep) state.keeps.add(keep);
 }
 
-export function collectRequireCacheSubtree(loader: NodeRequire, moduleId: string, visited = new Set<string>()) {
+export function collectRequireCacheSubtree(loader: NodeJS.Require, moduleId: string, visited = new Set<string>()) {
   if (visited.has(moduleId)) return visited;
   const cachedModule = loader.cache[moduleId];
   if (!cachedModule) return visited;
@@ -89,7 +89,7 @@ export function collectRequireCacheSubtree(loader: NodeRequire, moduleId: string
 }
 
 /** A kept module must never call into a retired copy of something it imports, so one dropped import drops its importers. */
-export function collectUnchangedModules(loader: NodeRequire, subtree: ReadonlySet<string>, isUnchanged: (moduleId: string) => boolean) {
+export function collectUnchangedModules(loader: NodeJS.Require, subtree: ReadonlySet<string>, isUnchanged: (moduleId: string) => boolean) {
   const kept = new Set([...subtree].filter(isUnchanged));
   for (let dropped = true; dropped;) {
     dropped = false;
@@ -106,12 +106,12 @@ export function collectUnchangedModules(loader: NodeRequire, subtree: ReadonlySe
  * Node appends every newly loaded module to its parent's `children` and never removes it. Without repair, the
  * non-reloadable parent of a reloaded root keeps every retired generation, and its whole module tree, alive.
  */
-export function releaseRetiredModules(loader: NodeRequire, retired: ReadonlySet<NodeModule>) {
+export function releaseRetiredModules(loader: NodeJS.Require, retired: ReadonlySet<NodeJS.Module>) {
   for (const surviving of Object.values(loader.cache)) {
     if (!surviving || !surviving.children.some(child => retired.has(child))) continue;
     // Point at the current copy so reload ownership discovery keeps seeing the same files.
     const current = surviving.children.map(child => retired.has(child) ? loader.cache[child.id] : child)
-      .filter((child): child is NodeModule => !!child);
+      .filter((child): child is NodeJS.Module => !!child);
     surviving.children.splice(0, surviving.children.length, ...new Set(current));
   }
   // Node also keeps each module's first parent for life, so a package first required by a retired module pins it.
@@ -147,12 +147,12 @@ interface SourceTrackedGeneration<T> {
 }
 
 /** `moduleId` must be resolved; `loader` is the parent module's require so its `children` stay repaired. */
-export function createSourceTrackedModule<T>(loader: NodeRequire, moduleId: string) {
+export function createSourceTrackedModule<T>(loader: NodeJS.Require, moduleId: string) {
   rootLongLivedModules();
   let current: SourceTrackedGeneration<T> | null = null;
   let pending: Promise<T> | null = null;
   // Retired by a load that then failed; still reachable until a successful load can release them.
-  const unreleased = new Set<NodeModule>();
+  const unreleased = new Set<NodeJS.Module>();
 
   const isCurrent = async (generation: SourceTrackedGeneration<T>) => {
     const checks = await Promise.all([...generation.signatures].map(async ([path, signature]) => (

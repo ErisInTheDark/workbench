@@ -43,7 +43,7 @@ export interface WorkbenchDatabaseWorkerContext {
   readonly statsAttribution: WorkbenchStatsAttributionRepository;
   readonly proposalDiffs: GitArcProposalDiffRepository;
   readonly retention: WorkbenchTranscriptRetentionRepository;
-  inventory(): WorkbenchDatabaseInventory;
+  inventory: () => WorkbenchDatabaseInventory;
   postDiagnostic: (diagnostic: WorkbenchDatabaseDiagnosticEvent) => void;
 }
 

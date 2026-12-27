@@ -47,6 +47,6 @@ const histories = [
     ],
   }),
 ];
-export const transcriptAssetContent = histories[0]!.current;
-export const transcriptAssetAddresses = histories[1]!.current;
+export const transcriptAssetContent = histories[0].current;
+export const transcriptAssetAddresses = histories[1].current;
 export const transcriptAssetContentSchemaHistory = defineSubsystemHistory(histories);

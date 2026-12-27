@@ -36,7 +36,7 @@ function pushValue(tokens: EnvHighlightToken[], text: string, start: number, end
   for (const match of text.slice(start, end).matchAll(REFERENCE)) {
     const referenceStart = start + match.index;
     if (kind && referenceStart > cursor) tokens.push({ start: cursor, end: referenceStart, kind });
-    const missing = match[1] === "wb" && knownWbKeys !== null && !knownWbKeys.has(match[2]!);
+    const missing = match[1] === "wb" && knownWbKeys !== null && !knownWbKeys.has(match[2]);
     cursor = referenceStart + match[0].length;
     tokens.push({ start: referenceStart, end: cursor, kind: missing ? "missing-reference" : "reference" });
   }
@@ -67,13 +67,13 @@ export function tokenizeEnv(text: string, knownWbKeys: ReadonlySet<string> | nul
     const assignment = ASSIGNMENT.exec(line);
     if (assignment) {
       const [, indent, exported, key, operator] = assignment;
-      cursor += indent!.length;
+      cursor += indent.length;
       if (exported) tokens.push({ start: cursor, end: cursor + exported.length, kind: "export" });
       cursor += exported?.length ?? 0;
-      tokens.push({ start: cursor, end: cursor + key!.length, kind: "key" });
-      cursor += key!.length;
-      tokens.push({ start: cursor + operator!.length - 1, end: cursor + operator!.length, kind: "operator" });
-      cursor += operator!.length;
+      tokens.push({ start: cursor, end: cursor + key.length, kind: "key" });
+      cursor += key.length;
+      tokens.push({ start: cursor + operator.length - 1, end: cursor + operator.length, kind: "operator" });
+      cursor += operator.length;
       const rest = line.slice(cursor - offset);
       const leading = rest.length - rest.trimStart().length;
       const quote = rest.trimStart()[0];

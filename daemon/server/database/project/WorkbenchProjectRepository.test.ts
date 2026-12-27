@@ -36,12 +36,12 @@ test("a changed remote at the same checkout retains its durable owner across reo
   try {
     const original = project();
     const changed = project("/repo", "remote://example.test/new-owner/repo");
-    const owner = repository.reconcile(discovery([original])).catalog[0]!.project.id;
+    const owner = repository.reconcile(discovery([original])).catalog[0].project.id;
     assert.notEqual(owner, original.identityKey);
-    assert.equal(repository.reconcile(discovery([changed])).catalog[0]!.project.id, owner);
+    assert.equal(repository.reconcile(discovery([changed])).catalog[0].project.id, owner);
     const reopened = new WorkbenchProjectRepository(database);
-    assert.equal(reopened.reconcile(discovery([changed])).catalog[0]!.project.id, owner);
-    assert.equal(reopened.reconcile(discovery([original])).catalog[0]!.project.id, owner);
+    assert.equal(reopened.reconcile(discovery([changed])).catalog[0].project.id, owner);
+    assert.equal(reopened.reconcile(discovery([original])).catalog[0].project.id, owner);
     assert.equal(reopened.requireStoredReference(changed.identityKey), owner);
     assert.equal(database.prepare("SELECT count(*) FROM workbench_projects").pluck().get(), 1);
   } finally { database.close(); }
@@ -54,7 +54,7 @@ test("two concrete checkouts sharing one remote retain separate project owners",
     const second = project("/second");
     const catalog = repository.reconcile(discovery([first, second])).catalog;
     assert.equal(catalog.length, 2);
-    assert.notEqual(catalog[0]!.project.id, catalog[1]!.project.id);
+    assert.notEqual(catalog[0].project.id, catalog[1].project.id);
     const reopened = new WorkbenchProjectRepository(database).reconcile(discovery([second, first])).catalog;
     assert.equal(reopened.find(item => item.project.rootPath === "/first")?.project.id,
       catalog.find(item => item.project.rootPath === "/first")?.project.id);
@@ -112,7 +112,7 @@ test("a reused discovery address cannot hide a new checkout or steal its retaine
     const newcomer = project("/isolated");
     const oldOwner = repository.reconcile(discovery([legacy], {
       aliases: [{ alias: "fixture", identityKey: legacy.identityKey }],
-    })).catalog[0]!.project.id;
+    })).catalog[0].project.id;
     const result = repository.reconcile(discovery([newcomer], {
       aliases: [{ alias: "fixture", identityKey: newcomer.identityKey }],
     }));
@@ -141,7 +141,7 @@ test("remote changes at one checkout retain its owner despite incomplete scans o
     try {
       const original = project();
       const changed = project("/repo", "remote://example.test/new/repo");
-      const owner = repository.reconcile(discovery([original])).catalog[0]!.project.id;
+      const owner = repository.reconcile(discovery([original])).catalog[0].project.id;
       if (evidence === "reserved") {
         repository.reconcile(discovery([original, project("/independent", changed.identityKey)]));
         repository.reconcile(discovery([original, project("/independent", "remote://example.test/renamed/independent")]));
@@ -178,7 +178,7 @@ test("discovery order cannot move an owner to another checkout sharing its old r
     const { database, repository } = setup();
     try {
       const original = project();
-      const owner = repository.reconcile(discovery([original])).catalog[0]!.project.id;
+      const owner = repository.reconcile(discovery([original])).catalog[0].project.id;
       const candidates = [project("/elsewhere"), project("/repo", "remote://example.test/new/repo")];
       const result = repository.reconcile(discovery(reverse ? candidates.reverse() : candidates));
       assert.equal(result.catalog.length, 2);
@@ -197,7 +197,7 @@ test("serving reference resolution cannot admit unknown project ownership", () =
     }
     assert.equal(database.prepare("SELECT count(*) FROM workbench_projects").pluck().get(), 0);
     const item = project();
-    const owner = repository.reconcile(discovery([item], { aliases: [{ alias: "old/repo", identityKey: item.identityKey }] })).catalog[0]!.project.id;
+    const owner = repository.reconcile(discovery([item], { aliases: [{ alias: "old/repo", identityKey: item.identityKey }] })).catalog[0].project.id;
     assert.equal(repository.requireStoredReference("old/repo"), owner);
     repository.reconcile(discovery([]));
     assert.equal(repository.requireStoredReference(owner), owner);
@@ -208,17 +208,17 @@ test("positive and negative icon results survive repeated catalogue reads and re
   const { database, repository } = setup();
   try {
     const item = project();
-    const initial = repository.reconcile(discovery([item])).catalog[0]!;
+    const initial = repository.reconcile(discovery([item])).catalog[0];
     const projectId = initial.project.id;
     assert.equal(initial.checkedAt, null);
     const icon = { rootId: "repo", path: "public/favicon.png" };
     assert.equal(repository.settleIcon({ projectId, sourceKey: initial.sourceKey, checkedAt: 100, icon }), true);
     const replacement = new WorkbenchProjectRepository(database);
-    const cached = replacement.reconcile(discovery([{ ...item, name: "renamed label" }])).catalog[0]!;
+    const cached = replacement.reconcile(discovery([{ ...item, name: "renamed label" }])).catalog[0];
     assert.equal(cached.checkedAt, 100);
     assert.deepEqual(cached.project.icon, icon);
     assert.equal(replacement.settleIcon({ projectId, sourceKey: cached.sourceKey, checkedAt: 200, icon: null }), true);
-    const absent = new WorkbenchProjectRepository(database).reconcile(discovery([item])).catalog[0]!;
+    const absent = new WorkbenchProjectRepository(database).reconcile(discovery([item])).catalog[0];
     assert.equal(absent.checkedAt, 200);
     assert.equal(absent.project.icon, undefined);
   } finally { database.close(); }
@@ -227,9 +227,9 @@ test("positive and negative icon results survive repeated catalogue reads and re
 test("a new checkout has a new owner and cannot receive an old checkout's icon result", () => {
   const { database, repository } = setup();
   try {
-    const before = repository.reconcile(discovery([project()])).catalog[0]!;
+    const before = repository.reconcile(discovery([project()])).catalog[0];
     const projectId = before.project.id;
-    const moved = repository.reconcile(discovery([project("/new-location")])).catalog[0]!;
+    const moved = repository.reconcile(discovery([project("/new-location")])).catalog[0];
     const icon = { rootId: "repo", path: "favicon.png" };
     assert.notEqual(moved.project.id, before.project.id);
     assert.equal(repository.settleIcon({ projectId, sourceKey: before.sourceKey, checkedAt: 300, icon }), false);
@@ -247,7 +247,7 @@ test("missing projects retain their cache without remaining in the current catal
   const { database, repository } = setup();
   try {
     const item = project();
-    const initial = repository.reconcile(discovery([item])).catalog[0]!;
+    const initial = repository.reconcile(discovery([item])).catalog[0];
     repository.settleIcon({ projectId: initial.project.id, sourceKey: initial.sourceKey, checkedAt: 100, icon: null });
     assert.deepEqual(repository.reconcile(discovery([])).catalog, []);
     assert.equal(new WorkbenchProjectRepository(database).reconcile(discovery([item])).catalog[0]?.checkedAt, 100);
@@ -312,7 +312,7 @@ test("a vanished project stays while it has an unarchived thread or a folder sti
   for (const guard of ["unarchived", "on disk"] as const) {
     const { database, repository } = setup(() => guard === "on disk");
     try {
-      const goneId = repository.reconcile(discovery([project("/gone", "remote://example.test/owner/gone")])).catalog[0]!.project.id;
+      const goneId = repository.reconcile(discovery([project("/gone", "remote://example.test/owner/gone")])).catalog[0].project.id;
       if (guard === "unarchived") seedThread(database, goneId, "live-thread", false);
       repository.reconcile(discovery([]));
       repository.reconcile(discovery([]));
@@ -325,10 +325,10 @@ test("a vanished project stays while it has an unarchived thread or a folder sti
 test("a vanished project merges into its one present same-identity checkout", () => {
   const { database, repository } = setup(rootPath => rootPath !== "/old");
   try {
-    const oldId = repository.reconcile(discovery([project("/old")])).catalog[0]!.project.id;
+    const oldId = repository.reconcile(discovery([project("/old")])).catalog[0].project.id;
     seedThread(database, oldId, "live-thread", false, "/old");
     seedThread(database, oldId, "nested-thread", true, "/old/crates/core");
-    const newId = repository.reconcile(discovery([project("/new")])).catalog[0]!.project.id;
+    const newId = repository.reconcile(discovery([project("/new")])).catalog[0].project.id;
     assert.notEqual(newId, oldId);
     const result = repository.reconcile(discovery([project("/new")]));
     assert.deepEqual(result.merges, [{ sourceId: oldId, targetId: newId, threadIds: ["live-thread", "nested-thread"] }]);
@@ -348,7 +348,7 @@ test("a vanished project merges into its one present same-identity checkout", ()
 test("an ambiguous vanished project stays hidden until the user merges it into a chosen checkout", () => {
   const { database, repository } = setup(rootPath => rootPath !== "/old");
   try {
-    const oldId = repository.reconcile(discovery([project("/old")])).catalog[0]!.project.id;
+    const oldId = repository.reconcile(discovery([project("/old")])).catalog[0].project.id;
     seedThread(database, oldId, "live-thread", false, "/old");
     const clones = [project("/first"), project("/second")];
     repository.reconcile(discovery(clones));
@@ -366,9 +366,9 @@ test("an ambiguous vanished project stays hidden until the user merges it into a
 test("merging refuses a project with a folder still on disk and targets that are not other present projects", () => {
   const { database, repository } = setup(() => true);
   try {
-    const oldId = repository.reconcile(discovery([project("/old")])).catalog[0]!.project.id;
+    const oldId = repository.reconcile(discovery([project("/old")])).catalog[0].project.id;
     seedThread(database, oldId, "live-thread", false, "/old");
-    const newId = repository.reconcile(discovery([project("/new")])).catalog[0]!.project.id;
+    const newId = repository.reconcile(discovery([project("/new")])).catalog[0].project.id;
     repository.reconcile(discovery([project("/new")]));
     assert.throws(() => repository.merge(oldId, newId), /folders are all gone/u);
     assert.throws(() => repository.merge(newId, newId), /two different/u);
@@ -391,9 +391,9 @@ test("every local project reference column has a retirement and merge dispositio
 test("returning to earlier roots does not admit an earlier generation's late icon result", () => {
   const { database, repository } = setup();
   try {
-    const original = repository.reconcile(discovery([project("/a")])).catalog[0]!;
+    const original = repository.reconcile(discovery([project("/a")])).catalog[0];
     repository.reconcile(discovery([project("/b")]));
-    const returned = repository.reconcile(discovery([project("/a")])).catalog[0]!;
+    const returned = repository.reconcile(discovery([project("/a")])).catalog[0];
     assert.notEqual(returned.sourceKey, original.sourceKey);
     assert.equal(repository.settleIcon({
       projectId: original.project.id, sourceKey: original.sourceKey, checkedAt: 500, icon: { rootId: "repo", path: "old/favicon.png" },
@@ -411,20 +411,20 @@ test("equivalent workspace descriptions preserve the current binding or choose a
     });
     const a = workspace("/a.code-workspace");
     const b = workspace("/b.code-workspace");
-    const initial = repository.reconcile(discovery([b])).catalog[0]!;
+    const initial = repository.reconcile(discovery([b])).catalog[0];
     repository.settleIcon({ projectId: initial.project.id, sourceKey: initial.sourceKey, checkedAt: 100, icon: null });
     const retained = repository.reconcile(discovery([a, b])).catalog;
     assert.equal(retained.length, 1);
-    assert.equal(retained[0]!.project.workspacePath, b.workspacePath);
-    assert.equal(retained[0]!.checkedAt, 100);
-    assert.equal(repository.reconcile(discovery([b, a])).catalog[0]!.project.workspacePath, b.workspacePath);
-    assert.equal(repository.reconcile(discovery([a])).catalog[0]!.project.workspacePath, a.workspacePath);
+    assert.equal(retained[0].project.workspacePath, b.workspacePath);
+    assert.equal(retained[0].checkedAt, 100);
+    assert.equal(repository.reconcile(discovery([b, a])).catalog[0].project.workspacePath, b.workspacePath);
+    assert.equal(repository.reconcile(discovery([a])).catalog[0].project.workspacePath, a.workspacePath);
     const fresh = setup();
-    try { assert.equal(fresh.repository.reconcile(discovery([b, a])).catalog[0]!.project.workspacePath, a.workspacePath); }
+    try { assert.equal(fresh.repository.reconcile(discovery([b, a])).catalog[0].project.workspacePath, a.workspacePath); }
     finally { fresh.database.close(); }
     const clones = repository.reconcile(discovery([project("/a"), project("/b")])).catalog;
     assert.equal(clones.length, 2);
-    assert.notEqual(clones[0]!.project.id, clones[1]!.project.id);
+    assert.notEqual(clones[0].project.id, clones[1].project.id);
   } finally { database.close(); }
 });
 
@@ -438,12 +438,12 @@ test("workspace member remote changes retain ownership but member-set changes do
     const snapshot = (candidate: WorkbenchProjectCandidate) => discovery([candidate], {
       aliases: [{ alias: "workspace.code-workspace", identityKey: candidate.identityKey }],
     });
-    const owner = repository.reconcile(snapshot(original)).catalog[0]!.project.id;
+    const owner = repository.reconcile(snapshot(original)).catalog[0].project.id;
     const changed = workspace("workspace://after", project("/repo", "remote://example.test/new/repo").roots);
-    assert.equal(repository.reconcile(snapshot(changed)).catalog[0]!.project.id, owner);
-    const different = workspace("workspace://different", [...changed.roots, { ...project("/second", "remote://example.test/second").roots[0]!, id: "second", isPrimary: false }]);
-    assert.notEqual(repository.reconcile(snapshot(different)).catalog[0]!.project.id, owner);
-    const repeated = repository.reconcile(snapshot(different)).catalog[0]!.project.id;
+    assert.equal(repository.reconcile(snapshot(changed)).catalog[0].project.id, owner);
+    const different = workspace("workspace://different", [...changed.roots, { ...project("/second", "remote://example.test/second").roots[0], id: "second", isPrimary: false }]);
+    assert.notEqual(repository.reconcile(snapshot(different)).catalog[0].project.id, owner);
+    const repeated = repository.reconcile(snapshot(different)).catalog[0].project.id;
     assert.notEqual(repeated, owner);
     assert.equal(repository.resolve("workspace.code-workspace"), owner);
   } finally { database.close(); }

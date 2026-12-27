@@ -45,9 +45,9 @@ function heldFrontier(block: ParsedBlock, parseChildren: (markdown: string) => P
 export function holdStreamingBlocks(blocks: readonly ParsedBlock[], parseChildren: (markdown: string) => ParsedBlock[]): ParsedBlock[] {
   const frontierIndex = blocks.findLastIndex(isContent);
   if (frontierIndex < 0) return [];
-  const frontier = heldFrontier(blocks[frontierIndex]!, parseChildren);
+  const frontier = heldFrontier(blocks[frontierIndex], parseChildren);
   const held = frontier ? [...blocks.slice(0, frontierIndex), frontier] : blocks.slice(0, frontierIndex);
   let end = held.length;
-  while (end > 0 && (!isContent(held[end - 1]!) || held[end - 1]!.type === "heading")) end -= 1;
+  while (end > 0 && (!isContent(held[end - 1]) || held[end - 1].type === "heading")) end -= 1;
   return held.slice(0, end);
 }

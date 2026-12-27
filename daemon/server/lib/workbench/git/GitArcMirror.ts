@@ -315,7 +315,7 @@ export default class GitArcMirror {
     for (const filePath of paths) {
       const parts = filePath.split("/");
       for (let depth = 0; depth < parts.length; depth += 1) {
-        const name = parts[depth]!;
+        const name = parts[depth];
         const present = await names(parts.slice(0, depth).join("/"));
         if (present.some(entry => entry !== name && entry.toLowerCase() === name.toLowerCase())) {
           clashes.push(filePath);

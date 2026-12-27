@@ -28,7 +28,7 @@ test("a bundled worker answers messages posted before its bundle arrived, in ord
     worker.postMessage("stack");
     await done;
     assert.deepEqual(answers.slice(0, 2), ["first:function", "second:function"]);
-    assert.match(answers[2]!, /bundled-worker-fixture\.ts:\d+/u, "stacks name the TypeScript source, not the bundle");
+    assert.match(answers[2], /bundled-worker-fixture\.ts:\d+/u, "stacks name the TypeScript source, not the bundle");
   } finally { await worker.terminate(); }
 });
 

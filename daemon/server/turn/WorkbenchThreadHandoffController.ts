@@ -64,7 +64,7 @@ export interface WorkbenchThreadHandoffPorts {
   heldEnds: Pick<WorkbenchHeldTurnEnds, "stopping" | "settle">;
   /** The thread's newest turn and whether it still runs; null before any turn. */
   latestTurn(threadId: WorkbenchThreadId): Promise<{ id: WorkbenchTurnId; live: boolean } | null>;
-  interrupt(threadId: WorkbenchThreadId): Promise<void>;
+  interrupt: (threadId: WorkbenchThreadId) => Promise<void>;
   /** Reserve a fresh native session on `provider` as the thread's next binding; every later turn runs there. */
   replaceSession(threadId: WorkbenchThreadId, provider: WorkbenchHarness): Promise<void>;
   /** The provider the thread's fresh session runs on: its selection's; with the applied profiles when that moves the thread. */

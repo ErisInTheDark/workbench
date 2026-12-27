@@ -243,7 +243,7 @@ export default class WorkbenchVisBrowse {
     await rm(directory, { recursive: true, force: true });
     await mkdir(directory, { recursive: true });
     await Promise.all(files.map(async (file, index) => {
-      const image = await this.#files.readImage(threadId, assetUrls[index]!);
+      const image = await this.#files.readImage(threadId, assetUrls[index]);
       if (!image) throw new Error(`The frame image for ${file} was not stored.`);
       await writeFile(path.join(directory, file), image);
     }));
@@ -320,7 +320,7 @@ export default class WorkbenchVisBrowse {
   async #screenshots(target: BrowseOwner, script: string, summary: string) {
     const stdout = await this.#script(target, script, summary);
     return stdout.trim().split(/\n(?=\{)/u).flatMap(chunk => {
-      let parsed: unknown = null;
+      let parsed: unknown;
       try { parsed = JSON.parse(chunk); } catch { return []; }
       const result = conformToZodSchema(z.object({ assetUrl: z.string().min(1) }), parsed);
       return result.success && !result.discardedPaths.length && !result.repairedPaths.length ? [result.data.assetUrl] : [];

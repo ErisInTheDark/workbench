@@ -26,7 +26,7 @@ export function chartSegments(values: readonly (number | null)[], maximum: numbe
   const flush = () => {
     if (!current.length) return;
     const line = current.map(({ x, y }) => `${x},${y}`).join(" ");
-    result.push({ line, area: `${current[0]!.x},38 ${line} ${current.at(-1)!.x},38` });
+    result.push({ line, area: `${current[0].x},38 ${line} ${current.at(-1)!.x},38` });
     current = [];
   };
   values.forEach((value, index) => {
@@ -44,7 +44,7 @@ export function chartSegments(values: readonly (number | null)[], maximum: numbe
 export function chartSmoothPath(points: readonly { x: number; y: number }[], start: "M" | "L" = "M") {
   return points.map(({ x, y }, index) => {
     if (!index) return `${start}${x},${y}`;
-    const previous = points[index - 1]!;
+    const previous = points[index - 1];
     const middle = (previous.x + x) / 2;
     return `C${middle},${previous.y} ${middle},${y} ${x},${y}`;
   }).join(" ");

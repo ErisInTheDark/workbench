@@ -147,7 +147,7 @@ test("a full thread entry projects to a row without per-thread detail or claim p
       intentName: "busy", phase: "active", proposals: [], updatedAt: "2026-11-09T00:00:00.000Z",
     },
     gitArcPlan: { checkpointCommit: commit, intentDescription: "", intentName: "next", scopePaths: ["src/c.ts"], updatedAt: "2026-11-09T00:00:00.000Z" },
-  } as WorkbenchThreadSidebarEntry);
+  });
   assert.deepEqual(["gitCommitHistory", "previousTitles", "profile"].filter(field => field in row), []);
   assert.ok(!JSON.stringify(row).includes("src/"), "claim, stash and plan paths ride the claims read, never a row");
   assert.ok(row.entryKind === "thread");

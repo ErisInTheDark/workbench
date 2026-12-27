@@ -15,7 +15,7 @@ test("preserves console warnings and forwards cycle-safe client entries", () => 
   const fakeConsole = {
     error: (...values: unknown[]) => visible.push(["error", ...values]),
     warn: (...values: unknown[]) => visible.push(["warn", ...values]),
-  } as Pick<Console, "error" | "warn">;
+  };
   const forwarder = new WorkbenchBrowserLogForwarder({
     console: fakeConsole,
     fetcher: ((_input, init) => {
@@ -27,8 +27,8 @@ test("preserves console warnings and forwards cycle-safe client entries", () => 
       scheduled.push(callback);
     },
     target: {
-      addEventListener: ((name: string, listener: EventListener) => listeners.set(name, listener)) as Window["addEventListener"],
-      removeEventListener: ((name: string) => listeners.delete(name)) as Window["removeEventListener"],
+      addEventListener: ((name: string, listener: EventListener) => listeners.set(name, listener)),
+      removeEventListener: ((name: string) => listeners.delete(name)),
     },
   });
   forwarder.install();
@@ -49,12 +49,12 @@ test("transport failure reports through the captured console method without enqu
   const fakeConsole = {
     error: (...values: unknown[]) => visible.push(values),
     warn: () => {},
-  } as Pick<Console, "error" | "warn">;
+  };
   const forwarder = new WorkbenchBrowserLogForwarder({
     console: fakeConsole,
     fetcher: (() => Promise.reject(new Error("offline"))) as typeof fetch,
     schedule: (callback) => scheduled.push(callback),
-    target: { addEventListener: (() => {}) as Window["addEventListener"], removeEventListener: (() => {}) as Window["removeEventListener"] },
+    target: { addEventListener: (() => {}), removeEventListener: (() => {}) },
   });
   forwarder.install();
   fakeConsole.error("boom");

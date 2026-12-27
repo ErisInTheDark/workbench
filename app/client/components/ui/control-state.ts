@@ -10,7 +10,7 @@ import { createContext, useCallback, useContext, useState, useSyncExternalStore 
 export interface ControlStateStore {
   get(id: string): unknown;
   set(id: string, value: unknown): void;
-  subscribe(listener: () => void): () => void;
+  subscribe: (listener: () => void) => () => void;
 }
 
 export const ControlStateContext = createContext<ControlStateStore | null>(null);

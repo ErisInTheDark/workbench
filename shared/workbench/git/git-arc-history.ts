@@ -200,7 +200,7 @@ export function parseGitArcHistoryText(output: string): GitArcHistoryReport | nu
   const start = lines.findIndex(line => /^arc history (paused|held|finished|applied|undone|ended)$/u.test(line));
   if (start < 0) return null;
   const result: Record<string, unknown> = {
-    phase: lines[start]!.slice("arc history ".length), source: null, rebuilt: null, steps: null, unplaced: [], paused: null,
+    phase: lines[start].slice("arc history ".length), source: null, rebuilt: null, steps: null, unplaced: [], paused: null,
     layers: [], top: null, refusals: [], movedThreads: [], releasedClaims: [], uncommitted: [], undoable: false,
   };
   let index = start + 1;
@@ -219,7 +219,7 @@ export function parseGitArcHistoryText(output: string): GitArcHistoryReport | nu
   };
   try {
     while (index < lines.length) {
-      const line = lines[index++]!;
+      const line = lines[index++];
       if (line === "end history") return GitArcHistoryReportSchema.parse(result);
       if (line === "undoable") {
         result.undoable = true;

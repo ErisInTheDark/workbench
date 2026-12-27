@@ -143,7 +143,7 @@ export default class WorkbenchAppReloadController {
     const scopes = this.state.activeScopes;
     if (!scopes) return;
     this.state.activeScopes = null;
-    this.options.dirt.completeReload(appliedScopes);
+    void this.options.dirt.completeReload(appliedScopes);
   }
 
   failTransferredBatch(error: unknown) {

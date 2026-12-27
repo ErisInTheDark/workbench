@@ -37,7 +37,7 @@ function isFilesystemRoot(root: string) {
 /** Drive roots use their letter, the posix root `root`; anything else (tests) a stable path hash. */
 function slug(root: string) {
   const resolved = path.resolve(root);
-  if (isFilesystemRoot(resolved)) return /^[a-z]:/iu.test(resolved) ? resolved[0]!.toLowerCase() : "root";
+  if (isFilesystemRoot(resolved)) return /^[a-z]:/iu.test(resolved) ? resolved[0].toLowerCase() : "root";
   return `dir-${createHash("sha256").update(comparable(resolved)).digest("hex").slice(0, 16)}`;
 }
 
@@ -160,7 +160,7 @@ export async function listMachineGitWorktreeRoots(base = defaultMachineGitBase()
   }
   return names.flatMap((name) => {
     const match = /^(.+)\.git$/u.exec(name);
-    const root = match ? rootForSlug(match[1]!) : null;
+    const root = match ? rootForSlug(match[1]) : null;
     return root ? [root] : [];
   });
 }

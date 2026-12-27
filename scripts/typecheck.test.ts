@@ -23,8 +23,8 @@ test("a pretty diagnostic keeps its header, chain ends, code frame and related l
   const bounded = boundTypecheckOutput(output);
   const lines = bounded.split("\n");
   assert.ok(lines.every(line => line.length < 400), "no line carries a whole inferred type");
-  assert.match(lines[0]!, /^shared\/a\.ts:10:5 - error TS2322: Type '\{ field/u);
-  assert.match(lines[0]!, /is not assignable to type 'Row'\.$/u, "the end of a cut line survives");
+  assert.match(lines[0], /^shared\/a\.ts:10:5 - error TS2322: Type '\{ field/u);
+  assert.match(lines[0], /is not assignable to type 'Row'\.$/u, "the end of a cut line survives");
   assert.match(bounded, /… 1 more elaboration line/u);
   assert.match(bounded, /Property 'claimCount' is missing in type 'Arc' but required in type 'LeanArc'\./u);
   assert.match(bounded, /const row: Row = entry;/u);
@@ -36,6 +36,6 @@ test("plain-format diagnostics bound the same way and each keeps its location", 
     `shared/a.ts(10,5): error TS2322: ${essay}.`,
     "shared/b.ts(3,1): error TS2305: Module has no exported member 'gone'.",
   ].join("\n")).split("\n");
-  assert.match(lines[0]!, /^shared\/a\.ts\(10,5\): error TS2322: /u);
+  assert.match(lines[0], /^shared\/a\.ts\(10,5\): error TS2322: /u);
   assert.equal(lines[1], "shared/b.ts(3,1): error TS2305: Module has no exported member 'gone'.");
 });

@@ -31,7 +31,7 @@ export const MCP_EVENTS_ERROR_CODES = Object.freeze({ notFound: -32023, forbidde
 export const MCP_EVENTS_HEARTBEAT_SUGGESTION_MS = 30_000;
 
 const cursor = z.string().max(4096).nullable().optional().transform(value => value ?? null);
-const meta = z.object({ [MCP_EVENTS_SUBSCRIPTION_META]: z.union([z.string(), z.number()]) }).passthrough();
+const meta = z.object({ [MCP_EVENTS_SUBSCRIPTION_META]: z.union([z.string(), z.number()]) }).loose();
 const errorShape = z.object({ code: z.number().int(), message: z.string().max(2000), data: z.unknown().optional() });
 
 export const McpEventDeliverySchema = z.enum(["poll", "push", "webhook"]);
@@ -52,7 +52,7 @@ export type McpEventType = z.infer<typeof McpEventTypeSchema>;
 export const McpEventsListResultSchema = z.object({
   events: z.array(McpEventTypeSchema),
   nextCursor: z.string().optional(),
-}).passthrough();
+}).loose();
 
 export const McpEventOccurrenceSchema = z.object({
   eventId: z.string().min(1).max(1024),
@@ -60,7 +60,7 @@ export const McpEventOccurrenceSchema = z.object({
   timestamp: z.string().max(64),
   data: z.record(z.string(), z.unknown()),
   cursor,
-}).passthrough().refine(occurrence => Buffer.byteLength(JSON.stringify(occurrence.data), "utf8") <= MCP_EVENT_DATA_MAX_BYTES, {
+}).loose().refine(occurrence => Buffer.byteLength(JSON.stringify(occurrence.data), "utf8") <= MCP_EVENT_DATA_MAX_BYTES, {
   message: "Event data is too large.",
 });
 export type McpEventOccurrence = z.infer<typeof McpEventOccurrenceSchema>;
@@ -71,9 +71,9 @@ export const McpEventsPollResultSchema = z.object({
   truncated: z.boolean().optional().transform(value => value ?? false),
   hasMore: z.boolean().optional().transform(value => value ?? false),
   nextPollMs: z.number().int().nonnegative().optional(),
-}).passthrough();
+}).loose();
 
-export const McpEventsStreamResultSchema = z.object({}).passthrough();
+export const McpEventsStreamResultSchema = z.object({}).loose();
 
 export const McpEventStreamNotificationSchemas = {
   active: z.object({
@@ -83,14 +83,14 @@ export const McpEventStreamNotificationSchemas = {
       truncated: z.boolean().optional().transform(value => value ?? false),
       heartbeatMs: z.number().int().positive().optional(),
       _meta: meta,
-    }).passthrough(),
+    }).loose(),
   }),
   event: z.object({
     method: z.literal(MCP_EVENTS_EVENT),
     // Checked per occurrence by the receiver, so one malformed event drops alone instead of failing the notification handler.
-    params: z.object({ _meta: meta }).passthrough(),
+    params: z.object({ _meta: meta }).loose(),
   }),
-  heartbeat: z.object({ method: z.literal(MCP_EVENTS_HEARTBEAT), params: z.object({ cursor, _meta: meta }).passthrough() }),
-  error: z.object({ method: z.literal(MCP_EVENTS_ERROR), params: z.object({ error: errorShape, _meta: meta }).passthrough() }),
-  terminated: z.object({ method: z.literal(MCP_EVENTS_TERMINATED), params: z.object({ error: errorShape, _meta: meta }).passthrough() }),
+  heartbeat: z.object({ method: z.literal(MCP_EVENTS_HEARTBEAT), params: z.object({ cursor, _meta: meta }).loose() }),
+  error: z.object({ method: z.literal(MCP_EVENTS_ERROR), params: z.object({ error: errorShape, _meta: meta }).loose() }),
+  terminated: z.object({ method: z.literal(MCP_EVENTS_TERMINATED), params: z.object({ error: errorShape, _meta: meta }).loose() }),
 } as const;

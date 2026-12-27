@@ -42,10 +42,10 @@ test("a failed worker hands live canvases back to the main thread and later canv
   assert.ok(client.attach(transferableCanvas(), settings, () => failed.push("opener")));
 
   // Node has no ErrorEvent; the client only cancels the event's default report.
-  workers[0]!.onerror?.(new Event("error") as ErrorEvent);
+  workers[0].onerror?.(new Event("error") as ErrorEvent);
 
   assert.deepEqual(failed, ["backdrop", "opener"]);
-  assert.equal(workers[0]!.terminated, true);
+  assert.equal(workers[0].terminated, true);
   assert.equal(client.attach(transferableCanvas(), settings, () => failed.push("late")), null);
   assert.equal(workers.length, 1);
 });

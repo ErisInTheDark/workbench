@@ -15,7 +15,7 @@ function disk(files: Record<string, string>) {
   const port: LanguageDocumentDisk = {
     read: async (_projectId, file) => {
       await new Promise<void>(resolve => reads.push(resolve));
-      return file in files ? { text: files[file]!, mtimeMs: mtimes.get(file)! } : null;
+      return file in files ? { text: files[file], mtimeMs: mtimes.get(file)! } : null;
     },
     write: async (_projectId, file, text, expected) => {
       if ((mtimes.get(file) ?? null) !== expected) return null;

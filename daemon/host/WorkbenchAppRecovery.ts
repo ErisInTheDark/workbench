@@ -75,7 +75,7 @@ export default class WorkbenchAppRecovery {
       return;
     }
     const now = this.options.now?.() ?? Date.now();
-    while (this.launches.length && now - this.launches[0]! >= RECOVERY_WINDOW_MS) this.launches.shift();
+    while (this.launches.length && now - this.launches[0] >= RECOVERY_WINDOW_MS) this.launches.shift();
     if (this.launches.length >= RECOVERY_LAUNCH_LIMIT) {
       this.options.log({
         source: "HOST", subject: "app recovery", status: "skipped",

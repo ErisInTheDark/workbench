@@ -40,7 +40,7 @@ export function createFeedbackImportanceScorer(registry: readonly FeedbackModelT
   const scores = registry.map(({ score }) => score).sort((left, right) => left - right);
   const best = scores.at(-1) ?? 1;
   const middle = scores.length / 2;
-  const median = scores.length ? (scores[Math.floor(middle)]! + scores[Math.ceil(middle) - 1]!) / 2 : best / 2;
+  const median = scores.length ? (scores[Math.floor(middle)] + scores[Math.ceil(middle) - 1]) / 2 : best / 2;
   return ({ category, model, reasoningEffort }: FeedbackImportanceInput): FeedbackImportance => {
     const entry = model ? models.get(modelIdentity(model)) ?? null : null;
     const effort = effortKey(reasoningEffort);

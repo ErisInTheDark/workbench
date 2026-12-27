@@ -203,7 +203,7 @@ test("a selected ref behind a pruned lineage step is rejected as not leading to 
   assert.ok(current);
   const lineage = [await store.readCheckpoint(owner.threadId, current.checkpointCommit)];
   while (lineage.at(-1)!.metadata?.amendedFrom) lineage.push(await store.readCheckpoint(owner.threadId, lineage.at(-1)!.metadata!.amendedFrom!));
-  const pruned = lineage[2]!;
+  const pruned = lineage[2];
   await repository.updateRefs([], [{ ref: pruned.checkpointRef, oldValue: pruned.checkpointCommit }]);
 
   await assert.rejects(

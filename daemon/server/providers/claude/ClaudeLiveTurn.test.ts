@@ -74,7 +74,7 @@ function fixture(
       recordContextUsage: async () => undefined,
       recordSteer: async (entry: WorkbenchSteerHistoryEntry) => { steers.push(entry); },
       settleTurn: async (_turnId: string, status: string) => { log.push(`settle:${status}`); },
-    } as never,
+    },
     // The latest log entry shows whether the signal followed settlement.
     usageChanged: () => { usageSignals.push(log.at(-1) ?? "start"); },
     observe: async facts => {

@@ -72,7 +72,7 @@ export default function WorkbenchStatsActivity() {
     ? providerWeeklyUsage(limits?.rateLimits ?? [], fine).map(({ key, harness, name, values }, index, all) => {
       // A provider's first account keeps its colour; further accounts take the spare hues.
       const sameProviderBefore = all.slice(0, index).filter((other) => other.harness === harness).length;
-      const textClassName = (sameProviderBefore ? undefined : PROVIDER_TEXT[harness]) ?? SPARE_TEXT[index % SPARE_TEXT.length]!;
+      const textClassName = (sameProviderBefore ? undefined : PROVIDER_TEXT[harness]) ?? SPARE_TEXT[index % SPARE_TEXT.length];
       return { key, label: name ? `${providerLabel(harness)} · ${name.short}` : providerLabel(harness), textClassName, values };
     })
     : shown.map((entry) => ({

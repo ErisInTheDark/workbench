@@ -30,7 +30,7 @@ function isQuestionnaireFallbackAnchorItem(item: ThreadItem) {
 
 function getQuestionnaireFallbackAnchorIndex(items: readonly ThreadItem[]) {
   for (let index = items.length - 1; index >= 0; index -= 1) {
-    if (isQuestionnaireFallbackAnchorItem(items[index]!)) return index;
+    if (isQuestionnaireFallbackAnchorItem(items[index])) return index;
   }
   for (let index = items.length - 1; index >= 0; index -= 1) {
     if (items[index]?.type !== "contextCompaction") return index;

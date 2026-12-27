@@ -84,6 +84,7 @@ export function conformSelectedRow<Table extends TableDefinition>(
   }
 
   if (issues.length) return { issues, repairedPaths, success: false };
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   return { data: row as SelectRow<Table>, repairedPaths, success: true };
 }
 

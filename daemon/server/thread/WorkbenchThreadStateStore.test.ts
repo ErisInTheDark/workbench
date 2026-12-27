@@ -49,7 +49,7 @@ test("consumer objects retain thread facts, title replacement and project isolat
     }
     const first = records[0]!;
     const updated = [{ threadId: first.threadId, titles: [{ title: "renamed", usedAt: 3 }] }];
-    await store.writeChanges(fixtureIdentityValues.ProjectId["first"], { records: [{ ...first, title: "renamed", titleHistory: updated[0]!.titles }] });
+    await store.writeChanges(fixtureIdentityValues.ProjectId["first"], { records: [{ ...first, title: "renamed", titleHistory: updated[0].titles }] });
     const before = await store.readProject(fixtureIdentityValues.ProjectId["first"]);
     await assert.rejects(store.writeProject(fixtureIdentityValues.ProjectId["first"], { version: 4, records: [records[1]], drafts: [] }), /project/i);
     assert.deepEqual(await store.readProject(fixtureIdentityValues.ProjectId["first"]), before);

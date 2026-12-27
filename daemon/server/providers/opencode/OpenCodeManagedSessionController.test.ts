@@ -94,7 +94,7 @@ test("sessions outside the Workbench repository root are denied its root-only to
   await controller.refresh({ ...context, cwd: "C:/workbench" });
   const denied = updates.map(({ permissions }) => new Set(permissions.map(({ action }) => action)));
   for (const action of ["wb_tokens_instructions", "wbex_tokens_instructions"]) {
-    assert.equal(denied[0]!.has(action), true, `${action} should be denied outside the root`);
-    assert.equal(denied[1]!.has(action), false, `${action} should stay available at the root`);
+    assert.equal(denied[0].has(action), true, `${action} should be denied outside the root`);
+    assert.equal(denied[1].has(action), false, `${action} should stay available at the root`);
   }
 });

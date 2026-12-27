@@ -13,7 +13,7 @@ const attachment = z.discriminatedUnion("kind", [
     kind: z.literal("inline"), id: z.string().min(1), mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
     byteLength: z.number().int().nonnegative(), contentHash: z.string().regex(/^[a-f0-9]{64}$/u),
   }).strict(),
-  z.object({ kind: z.literal("url"), id: z.string().min(1), url: z.string().url() }).strict(),
+  z.object({ kind: z.literal("url"), id: z.string().min(1), url: z.url() }).strict(),
 ]);
 const draft = z.object({
   draftId: z.uuid(),

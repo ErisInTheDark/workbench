@@ -86,8 +86,8 @@ export default class GitPackIndex {
 
   /** Position of the first name not below `key`'s first `key.length` bytes, within its fan-out bucket. */
   #lowerBound(key: Buffer) {
-    let low = this.#fanOut(key[0]! - 1);
-    let high = this.#fanOut(key[0]!);
+    let low = this.#fanOut(key[0] - 1);
+    let high = this.#fanOut(key[0]);
     while (low < high) {
       const middle = (low + high) >>> 1;
       const start = this.#names + middle * this.idBytes;
@@ -100,7 +100,7 @@ export default class GitPackIndex {
   /** The position of the full binary `id`, or -1. */
   find(id: Buffer) {
     const position = this.#lowerBound(id);
-    if (position >= this.#fanOut(id[0]!)) return -1;
+    if (position >= this.#fanOut(id[0])) return -1;
     const start = this.#names + position * this.idBytes;
     return this.data.compare(id, 0, id.length, start, start + this.idBytes) === 0 ? position : -1;
   }
@@ -134,9 +134,9 @@ export default class GitPackIndex {
     let high = sorted.length;
     while (low < high) {
       const middle = (low + high) >>> 1;
-      if (sorted[middle]! <= offset) low = middle + 1;
+      if (sorted[middle] <= offset) low = middle + 1;
       else high = middle;
     }
-    return low < sorted.length ? sorted[low]! : dataEnd;
+    return low < sorted.length ? sorted[low] : dataEnd;
   }
 }

@@ -94,9 +94,9 @@ test("a failed read stops the parent asking, and a slower older read never overw
     f.childChanged();
     await f.settle();
     const [older, newer] = f.answers.splice(0);
-    newer!.resolve(true);
+    newer.resolve(true);
     await f.settle();
-    older!.resolve(false);
+    older.resolve(false);
     await f.settle();
     assert.deepEqual(f.asking(), [parent]);
   } finally {

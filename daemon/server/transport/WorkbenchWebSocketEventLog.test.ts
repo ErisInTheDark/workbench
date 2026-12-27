@@ -58,10 +58,10 @@ test("routine windows roll into one line a minute naming the heaviest traffic, w
   logger.record("out", "workbench", "workspace/delta", 5_000, "thread", thread);
   advance(2_000);
   assert.equal(lines.length, 1, "only the heavy window logs before the minute ends");
-  assert.match(lines[0]!, /c6c7f1bd: thread \[activityAt\] .*out: 4\.9KB/u);
+  assert.match(lines[0], /c6c7f1bd: thread \[activityAt\] .*out: 4\.9KB/u);
   advance(28_000);
   assert.equal(lines.length, 2);
-  assert.match(lines[1]!, /WS routine traffic out 60 \(1\.5KB\), in 30 \(300B\) \(60s; heaviest: c6c7f1bd: thread 900B, codex:item\/agentMessage\/delta 600B, wb:workspace\/observe 300B\)/u);
+  assert.match(lines[1], /WS routine traffic out 60 \(1\.5KB\), in 30 \(300B\) \(60s; heaviest: c6c7f1bd: thread 900B, codex:item\/agentMessage\/delta 600B, wb:workspace\/observe 300B\)/u);
   advance(120_000);
   assert.equal(lines.length, 2);
   assert.equal(timers.size, 0, "quiet periods schedule nothing");
@@ -91,7 +91,7 @@ test("event types aggregate independently without aligning their windows", () =>
   const { logger, lines, timers, advance } = fixture();
   logger.record("out", "codex", "item/agentMessage/delta", 100);
   assert.equal(lines.length, 1);
-  assert.match(lines[0]!, /count: 1, out: 100B/);
+  assert.match(lines[0], /count: 1, out: 100B/);
   advance(700);
   logger.record("out", "workbench", "workbench/reload-dirt/updated", 200);
   logger.record("out", "codex", "item/agentMessage/delta", 300);
@@ -100,12 +100,12 @@ test("event types aggregate independently without aligning their windows", () =>
   assert.equal(timers.size, 1);
   advance(1_300);
   assert.equal(lines.length, 3);
-  assert.match(lines[2]!, /codex:item\/agentMessage\/delta/);
-  assert.match(lines[2]!, /count: 1, out: 300B/);
+  assert.match(lines[2], /codex:item\/agentMessage\/delta/);
+  assert.match(lines[2], /count: 1, out: 300B/);
   advance(700);
   assert.equal(lines.length, 4);
-  assert.match(lines[3]!, /wb:reload-dirt\/updated/);
-  assert.match(lines[3]!, /count: 1, out: 400B/);
+  assert.match(lines[3], /wb:reload-dirt\/updated/);
+  assert.match(lines[3], /count: 1, out: 400B/);
   advance(10_000);
   assert.equal(lines.length, 4);
   assert.equal(timers.size, 0);
@@ -164,7 +164,7 @@ test("inner event details name and separate traffic that shares one envelope met
     " WS out wb:workspace/updated thread thread=0c866bd9",
     " WS out wb:workspace/updated projectThreads",
   ]);
-  assert.match(lines[2]!, /count: 1, out: 30B/);
+  assert.match(lines[2], /count: 1, out: 30B/);
   logger.dispose();
 });
 
@@ -191,7 +191,7 @@ test("direction and harness separate matching methods and later traffic opens a 
   advance(2_500);
   logger.record("out", "codex", "initialized", 40);
   assert.equal(lines.length, 4);
-  assert.match(lines[3]!, /count: 1, out: 40B/);
+  assert.match(lines[3], /count: 1, out: 40B/);
   logger.dispose();
 });
 
@@ -204,12 +204,12 @@ test("everything one thread did in a window logs as one line while subject-less 
   logger.record("out", "workbench", "workspace/delta", 480, "projectThreads", thread(["orderAt"], "projectThreads"));
   logger.record("out", "workbench", "workspace/delta", 300, "projectTree", { subjects: [], fields: [] });
   assert.equal(lines.length, 1, "subject lines wait for their window; the fallback logs its first event");
-  assert.match(lines[0]!, /wb:workspace\/delta projectTree/);
+  assert.match(lines[0], /wb:workspace\/delta projectTree/);
   advance(2_000);
   assert.equal(lines.length, 2);
-  assert.equal(lines[1]!.replace(/ \(.*$/u, ""),
+  assert.equal(lines[1].replace(/ \(.*$/u, ""),
     " WS out c6c7f1bd: claude:steer/history/changed, thread, summaries, projectThreads [-waitingFor, orderAt, status]");
-  assert.match(lines[1]!, /count: 4, out: 1\.6KB/);
+  assert.match(lines[1], /count: 4, out: 1\.6KB/);
   logger.dispose();
 });
 
@@ -228,8 +228,8 @@ test("workspace observations group changing thread subjects into one bounded win
   assert.equal(lines.length, 0);
   advance(2_000);
   assert.equal(lines.length, 1);
-  assert.match(lines[0]!, /c6c7f1bd, 5f6e4475: threadSummaries \[set\]/);
-  assert.match(lines[0]!, /count: 2, out: 700B/);
+  assert.match(lines[0], /c6c7f1bd, 5f6e4475: threadSummaries \[set\]/);
+  assert.match(lines[0], /count: 2, out: 700B/);
   logger.dispose();
 });
 
@@ -255,7 +255,7 @@ test("activity heartbeats never log, and a named cause reads as one line per thr
     " WS out 447d65f7 draft saved -> appState, browserState",
     " WS out 447d65f7: thread [title]",
   ]);
-  assert.match(lines[0]!, /count: 2, out: 1000B/);
+  assert.match(lines[0], /count: 2, out: 1000B/);
   logger.dispose();
 });
 
@@ -267,8 +267,8 @@ test("excluded incoming receipts schedule nothing without hiding other traffic",
   assert.equal(lines.length, 1);
   advance(2_000);
   assert.equal(lines.length, 1);
-  assert.match(lines[0]!, /out wb:event-stream\/ack/);
-  assert.match(lines[0]!, /count: 1, out: 120B/);
+  assert.match(lines[0], /out wb:event-stream\/ack/);
+  assert.match(lines[0], /count: 1, out: 120B/);
   logger.dispose();
 });
 
@@ -280,8 +280,8 @@ test("disposal flushes partial windows once and cannot resurrect logging", () =>
   logger.record("out", "codex", "thread/started", 70);
   logger.dispose();
   assert.equal(lines.length, 2);
-  assert.match(lines[0]!, /count: 1, out: 50B/);
-  assert.match(lines[1]!, /count: 1, out: 70B/);
+  assert.match(lines[0], /count: 1, out: 50B/);
+  assert.match(lines[1], /count: 1, out: 70B/);
   assert.equal(timers.size, 0);
   logger.dispose();
   logger.record("out", "codex", "thread/started", 50);

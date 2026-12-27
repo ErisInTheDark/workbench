@@ -31,7 +31,7 @@ function fixture(assets?: object) {
     },
     items: {
       admit: async (requests: { sources: { reference: string }[] }[]) =>
-        requests.map(request => ({ itemId: `item:${request.sources[0]!.reference}` })),
+        requests.map(request => ({ itemId: `item:${request.sources[0].reference}` })),
     },
     transcript: {
       record: async (observations: Recorded[]) => {
@@ -401,11 +401,11 @@ test("an explicit recovery rebuilds a retention-expired turn from its session lo
     assert.ok(snapshot);
     const projected = projectWorkbenchTranscript(snapshot);
     assert.ok(projected.success);
-    assert.deepEqual(projected.data.turns[0]!.items.map(item => [item.type, "status" in item ? item.status : null]), [
+    assert.deepEqual(projected.data.turns[0].items.map(item => [item.type, "status" in item ? item.status : null]), [
       ["userMessage", null], ["agentMessage", null], ["dynamicToolCall", "completed"], ["mcpToolCall", "failed"], ["mcpToolCall", "completed"],
     ], "empty thinking and meta context are skipped; a call without a logged result ended with its turn");
     assert.equal(database.prepare("SELECT count(*) FROM thread_turn_payload_retention").pluck().get(), 0);
-    const nativeCall = projected.data.turns[0]!.items.find(item => item.type === "dynamicToolCall");
+    const nativeCall = projected.data.turns[0].items.find(item => item.type === "dynamicToolCall");
     assert.ok(nativeCall?.type === "dynamicToolCall");
     assert.equal(nativeCall.durationMs, 4);
     const facts = new WorkbenchThreadTimelineRepository(database).read(threadId, { since: null, until: null, window: null })!;

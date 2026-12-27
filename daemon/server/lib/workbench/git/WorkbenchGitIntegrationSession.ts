@@ -177,7 +177,7 @@ export default class WorkbenchGitIntegrationSession {
         const commit = session.local[session.step]!;
         const metadata = batch.commits.get(commit);
         if (!metadata) throw new Error(batch.errors.get(commit) ?? `Unable to read commit metadata for ${commit}.`);
-        const merged = await repository.mergeWorktreeTrees(metadata.parents[0]!, session.parent, commit);
+        const merged = await repository.mergeWorktreeTrees(metadata.parents[0], session.parent, commit);
         if (merged.conflictedPaths.length) {
           await this.conflict(session, merged.tree, merged.conflictedPaths);
           break;
@@ -511,7 +511,7 @@ export default class WorkbenchGitIntegrationSession {
         const theirs = after.get(file)?.bytes ?? Buffer.alloc(0);
         const base = before.get(file)?.bytes ?? Buffer.alloc(0);
         const paths = ["current", "base", "incoming"].map(name => path.join(workspace, name));
-        await Promise.all([fs.writeFile(paths[0]!, edit), fs.writeFile(paths[1]!, base), fs.writeFile(paths[2]!, theirs)]);
+        await Promise.all([fs.writeFile(paths[0], edit), fs.writeFile(paths[1], base), fs.writeFile(paths[2], theirs)]);
         const merged = await execute("git", ["merge-file", "-p", "-L", "yours", "-L", "before", "-L", "incoming", ...paths], {
           cwd: this.repository.root, encoding: "buffer", maxBuffer: 64 * 1024 * 1024, windowsHide: true,
         }).then(result => ({ bytes: result.stdout, conflicts: 0 }), (error: { code?: number; stdout?: Buffer }) => {

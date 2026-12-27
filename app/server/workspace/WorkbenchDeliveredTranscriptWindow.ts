@@ -52,7 +52,7 @@ function browserTurns(turns: readonly Turn[], loaded: ReadonlySet<string>) {
   const ordered = [...turns].sort((left, right) => left.turn_index - right.turn_index);
   const kept = new Set(loaded);
   const first = ordered.findIndex(turn => loaded.has(turn.id));
-  if (first > 0) kept.add(ordered[first - 1]!.id);
+  if (first > 0) kept.add(ordered[first - 1].id);
   const newest = ordered.at(-1);
   if (newest) kept.add(newest.id);
   return turns.filter(turn => kept.has(turn.id));

@@ -221,7 +221,7 @@ export default class ProjectTestRunner {
     const reporter = pathToFileURL(path.join(this.projectRoot, "test", "concise-test-reporter.mjs")).href;
     const budget = Math.ceil(files.length / concurrency) * this.fileTimeoutMs;
     const label = files.length === 1
-      ? path.relative(this.projectRoot, path.resolve(testProcessRoot, files[0]!)).replaceAll("\\", "/")
+      ? path.relative(this.projectRoot, path.resolve(testProcessRoot, files[0])).replaceAll("\\", "/")
       : `${files.length} test files`;
     const services = await WorkbenchTestProcessResources.create(true, this.projectRoot);
     try {

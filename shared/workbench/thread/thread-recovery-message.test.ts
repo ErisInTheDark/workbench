@@ -92,9 +92,9 @@ test("reserved resume wrappers stay hidden regardless of body wording", () => {
     text_elements: [],
     type: "text" as const,
   }];
-  assert.equal(isWorkbenchThreadRecoveryInput([input[0]!, { text: "ordinary", text_elements: [], type: "text" }]), false);
-  assert.equal(isWorkbenchThreadRecoveryInput([{ ...input[0]!, text: `before\n${input[0]!.text}` }]), false);
-  assert.equal(isWorkbenchThreadRecoveryInput([{ ...input[0]!, text: input[0]!.text.replace(/<\/wb:resume>$/u, "") }]), false);
+  assert.equal(isWorkbenchThreadRecoveryInput([input[0], { text: "ordinary", text_elements: [], type: "text" }]), false);
+  assert.equal(isWorkbenchThreadRecoveryInput([{ ...input[0], text: `before\n${input[0].text}` }]), false);
+  assert.equal(isWorkbenchThreadRecoveryInput([{ ...input[0], text: input[0].text.replace(/<\/wb:resume>$/u, "") }]), false);
 });
 
 test("only the reserved continue signal is a bare resume", () => {
@@ -184,7 +184,7 @@ test("background answers are quiet only when reaction picks are all they carry, 
   assert.equal(isWorkbenchQuietAnswerInput([...picksOnly, ...background]), false, "one answer that wakes wakes the steer");
   assert.equal(isWorkbenchQuietAnswerInput(createWorkbenchQuestionnaireResponseInput({ answers: { swap: { answers: ["never"] } } })), false,
     "a blocking questionnaire's answer is never quiet");
-  const joined = [{ ...picksOnly[0]!, text: `${(picksOnly[0] as { text: string }).text}\n\nalso this` }];
+  const joined = [{ ...picksOnly[0], text: `${(picksOnly[0] as { text: string }).text}\n\nalso this` }];
   assert.deepEqual(unwrapWorkbenchSteerDisplayInput(joined).map(part => part.type === "text" && part.text), ["also this"]);
   assert.equal(isWorkbenchQuietAnswerInput(joined), false, "typed words beside picks wake");
   for (const input of [picksOnly, background]) assert.equal(isWorkbenchHiddenSystemSteerInput(input), true);

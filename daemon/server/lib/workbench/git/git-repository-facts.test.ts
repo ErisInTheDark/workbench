@@ -27,7 +27,7 @@ async function revParseFacts(root: string) {
     "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--git-path", "objects", "--show-object-format", "--show-ref-format",
   ])).split(/\r?\n/u).map(line => line.trim());
   return {
-    gitDirectory: path.resolve(lines[0]!), commonDirectory: path.resolve(lines[1]!), objectsDirectory: path.resolve(lines[2]!),
+    gitDirectory: path.resolve(lines[0]), commonDirectory: path.resolve(lines[1]), objectsDirectory: path.resolve(lines[2]),
     format: lines[3], refFormat: lines[4] === "reftable" ? "reftable" : "files",
   };
 }

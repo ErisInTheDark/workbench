@@ -58,7 +58,7 @@ function isCrud(character: string) {
 
 /** Only fields Git would store unchanged are written in-process; anything Git would rewrite goes through Git. */
 function storesVerbatim(value: string) {
-  return value.length > 0 && !/[<>\n\0]/u.test(value) && !isCrud(value[0]!) && !isCrud(value.at(-1)!);
+  return value.length > 0 && !/[<>\n\0]/u.test(value) && !isCrud(value[0]) && !isCrud(value.at(-1)!);
 }
 
 export default class GitObjectWriter {

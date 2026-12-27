@@ -14,7 +14,7 @@ const DAEMON = "00000000-0000-4000-8000-0000000000da";
 
 async function fixture(context: TestContext, sources: Record<string, {
   available: boolean;
-  finish(params: McpServerSignInFinishParams): Promise<McpServerSignInFinishResult>;
+  finish: (params: McpServerSignInFinishParams) => Promise<McpServerSignInFinishResult>;
 }>) {
   const events: McpSignInEvent[] = [];
   const routes = new WorkbenchMcpSignInRoutes({

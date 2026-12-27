@@ -12,7 +12,7 @@ test("a sheet shows the story as picked, then each other option of each of its q
     { id: "counts", label: "counts", values: ["button", "label", "both"], picked: "label" },
     { id: "wedge", label: "wedge", values: ["wide", "bar"], picked: "wide" },
   ] })]);
-  assert.deepEqual(sheets[0]!.frames, [
+  assert.deepEqual(sheets[0].frames, [
     { label: "as picked", controls: {} },
     { label: "counts: button", controls: { counts: "\"button\"" } },
     { label: "counts: both", controls: { counts: "\"both\"" } },
@@ -22,15 +22,15 @@ test("a sheet shows the story as picked, then each other option of each of its q
 
 test("each state gets a frame; while a state is picked, the demo gets one instead of that state", () => {
   const states = ["menu open", "empty"];
-  assert.deepEqual(visSheets([story({ states })]).sheets[0]!.frames.map(frame => frame.controls), [
+  assert.deepEqual(visSheets([story({ states })]).sheets[0].frames.map(frame => frame.controls), [
     {}, { "story-view:code": "\"menu open\"" }, { "story-view:code": "\"empty\"" },
   ]);
-  assert.deepEqual(visSheets([story({ states, view: "empty" })]).sheets[0]!.frames, [
+  assert.deepEqual(visSheets([story({ states, view: "empty" })]).sheets[0].frames, [
     { label: "as picked (state: empty)", controls: {} },
     { label: "demo", controls: { "story-view:code": "null" } },
     { label: "state: menu open", controls: { "story-view:code": "\"menu open\"" } },
   ]);
-  assert.equal(visSheets([story({ states, view: "removed" })]).sheets[0]!.frames.length, 3, "a vanished state reads as the demo");
+  assert.equal(visSheets([story({ states, view: "removed" })]).sheets[0].frames.length, 3, "a vanished state reads as the demo");
 });
 
 test("stories narrow by id or title, once each, and names matching nothing come back", () => {

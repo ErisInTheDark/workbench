@@ -303,7 +303,7 @@ test("an obsolete canonical read cannot reopen a turn interrupted while its iden
       state: "interrupted", observedAt: 3 });
   } finally { release.resolve(); }
   await stale;
-  const turn = repository.read({ threadId: admitted.threadId, turnLimit: 1 })!.turns[0]!;
+  const turn = repository.read({ threadId: admitted.threadId, turnLimit: 1 })!.turns[0];
   assert.equal(turn.state, "interrupted");
   assert.equal(turn.ended_at, 3);
 });
@@ -335,7 +335,7 @@ for (const outcome of ["succeeded", "failed", "interrupted"] as const) {
     await adapter.record(session, messages, project, { window });
     const expected = outcome === "succeeded" ? "completed" : outcome;
     assert.equal(recorded.latestTurnState, expected);
-    assert.equal(repository.read({ threadId: recorded.threadId, turnLimit: 1 })!.turns[0]!.state, expected);
+    assert.equal(repository.read({ threadId: recorded.threadId, turnLimit: 1 })!.turns[0].state, expected);
     const stillTerminal = await adapter.record(session, messages, project, { window, keepLatestTurnOpen: true });
     assert.equal(stillTerminal.latestTurnState, expected, "a native idle marker must win over an active snapshot");
     const next = await adapter.record(session, [...messages,
@@ -382,7 +382,7 @@ test("native reasoning streams through SQLite identity and live projection befor
   await events.accept({ type: "session.reasoning.started", created: 2, data } as never);
   const projected = projectWorkbenchTranscript(repository.read({ threadId: active.threadId, turnLimit: 1 })!);
   assert.ok(projected.success);
-  const reasoning = projected.data.turns[0]!.items.find(item => item.type === "reasoning")!;
+  const reasoning = projected.data.turns[0].items.find(item => item.type === "reasoning")!;
   live.open("view", repository.read({ threadId: active.threadId, turnLimit: 1 }), update => {
     if (update.kind === "text" && update.itemId === reasoning.id) writeTranscriptText(reasoning, update);
   });
@@ -394,7 +394,7 @@ test("native reasoning streams through SQLite identity and live projection befor
   assert.equal(readTranscriptText(reasoning, "reasoningSummary", 0), "partial thought");
   const reopened = projectWorkbenchTranscript(repository.read({ threadId: active.threadId, turnLimit: 1 })!);
   assert.ok(reopened.success);
-  assert.equal(readTranscriptText(reopened.data.turns[0]!.items.find(item => item.id === reasoning.id)!, "reasoningSummary", 0), "partial thought");
+  assert.equal(readTranscriptText(reopened.data.turns[0].items.find(item => item.id === reasoning.id)!, "reasoningSummary", 0), "partial thought");
   live.dispose();
 });
 
@@ -425,14 +425,14 @@ test("complete windows settle steers, usage and cursors in SQLite without histor
   const saved = repository.read({ threadId: latest.threadId, turnLimit: 1 })!;
   const projected = projectWorkbenchTranscript(saved);
   assert.ok(projected.success);
-  assert.deepEqual(projected.data.turns[0]!.items.map(item => item.type === "userMessage"
+  assert.deepEqual(projected.data.turns[0].items.map(item => item.type === "userMessage"
     ? item.content.flatMap(input => input.type === "text" ? [input.text] : []).join("")
     : item.type === "agentMessage" ? item.text : item.type), ["hello", "continue", "answer"]);
   assert.equal(repository.readProviderPreviousCursor(latest.threadId, latest.latestTurnId), "native-cursor");
   const usage = repository.readContextUsage(latest.threadId);
   assert.ok(usage?.tokenUsage);
   assert.equal(latest.deliveredSteerClientMessageIds[0], "steer-request");
-  const successor = saved.turns[0]!;
+  const successor = saved.turns[0];
   await adapter.record(session, [
     { id: "old-root", type: "user", text: "older", time: { created: 1 } },
     { id: "old-answer", type: "assistant", agent: "agent", model: { id: "old-model", providerID: "provider" },
@@ -464,7 +464,7 @@ test("child capture retains complete MCP evidence with Workbench provenance and 
     },
     transcript: { record: async (observations, options) => {
       recorded.push(...observations);
-      origins.push(options!.source);
+      origins.push(options.source);
       return { changedThreadIds: [] };
     } },
   });
@@ -580,7 +580,7 @@ test("keeps a delivered steer in its active WB turn and starts the next root sep
     },
     items: {
       admit: async inputs => inputs.map((input, index) => {
-        admittedSources.push(input.sources[0]!);
+        admittedSources.push(input.sources[0]);
         return {
           ...input,
           sources: input.sources.map(source => ({

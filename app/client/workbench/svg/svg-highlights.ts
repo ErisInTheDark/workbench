@@ -66,7 +66,7 @@ export function buildSvgHighlights(
   for (let index = 0; index < points.length - 1; index += 1) {
     const start = points[index]!;
     const end = points[index + 1]!;
-    while (tokens[tokenIndex] && tokens[tokenIndex]!.end <= start) tokenIndex += 1;
+    while (tokens[tokenIndex] && tokens[tokenIndex].end <= start) tokenIndex += 1;
     const token = tokens[tokenIndex];
     const tokenClass = token && token.start <= start && end <= token.end ? TOKEN_CLASS_NAMES[token.kind] : "";
     const emphasisClasses = emphases.filter(emphasis => emphasis.start <= start && end <= emphasis.end).map(emphasis => emphasis.className);

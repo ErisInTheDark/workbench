@@ -70,7 +70,7 @@ export const TextSearch = {
     const found: Array<[number, number]> = [];
     for (const term of search.include) {
       for (let at = folded.indexOf(term); at >= 0; at = folded.indexOf(term, at + 1)) {
-        found.push([starts[at]!, ends[at + term.length - 1]!]);
+        found.push([starts[at], ends[at + term.length - 1]]);
       }
     }
     found.sort((left, right) => left[0] - right[0]);

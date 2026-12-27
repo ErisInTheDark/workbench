@@ -13,7 +13,7 @@ const blobs = [{ id: ID_A, path: "a b.txt" }, { id: ID_B, path: "b.bin" }];
 
 function respond({ requests }: FilteredBlobBatch, bodies: readonly Buffer[]) {
   return Buffer.concat(requests.flatMap(({ id, marker }, index) => [
-    Buffer.from(`${id} blob 999\0`), bodies[index]!, Buffer.from(`\0${marker} missing\0`),
+    Buffer.from(`${id} blob 999\0`), bodies[index], Buffer.from(`\0${marker} missing\0`),
   ]));
 }
 

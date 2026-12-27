@@ -47,7 +47,7 @@ test("failed edits ending a run fold into the edit that then succeeded", () => {
 test("a failed edit nobody retried is one more step of its run", () => {
   const blocks = fold([cli("lanes"), edit("failed", "failed"), cli("status")]);
   assert.deepEqual(blocks.map(block => block.kind), ["activityRun"]);
-  assert.deepEqual(getRenderableBlockItems(blocks[0]!).map(item => item.id), ["lanes", "failed", "status"]);
+  assert.deepEqual(getRenderableBlockItems(blocks[0]).map(item => item.id), ["lanes", "failed", "status"]);
 });
 
 test("words to the user keep a failure apart from the edit after them", () => {

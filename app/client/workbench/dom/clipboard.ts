@@ -31,6 +31,7 @@ export function readTransferFiles(items: DataTransferItemList): File[] {
 }
 
 function writeTextWithLegacyClipboard(text: string) {
+  // dxlint-ignore es-no-deprecated -- clipboard fallback
   if (typeof document === "undefined" || !document.body || typeof document.execCommand !== "function") {
     return false;
   }
@@ -57,6 +58,7 @@ function writeTextWithLegacyClipboard(text: string) {
     textarea.focus({ preventScroll: true });
     textarea.select();
     textarea.setSelectionRange(0, textarea.value.length);
+    // dxlint-ignore es-no-deprecated -- clipboard fallback
     return document.execCommand("copy");
   } catch {
     return false;

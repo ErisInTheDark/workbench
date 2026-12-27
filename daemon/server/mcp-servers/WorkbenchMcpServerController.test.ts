@@ -561,7 +561,7 @@ test("a call's timeout runs only once it is forwarded, past the user's decision,
     const timedOut = owner.call({ server: "docs", tool: "DELETE_FILE", arguments: {}, timeoutMs: 5_000 }, caller, ask, signal());
     while (!docs.calls.length) await new Promise<void>(resolve => { setImmediate(resolve); });
     assert.equal(deadlines[0]?.timeoutMs, 5_000);
-    deadlines[0]!.controller.abort(new DOMException("deadline", "TimeoutError"));
+    deadlines[0].controller.abort(new DOMException("deadline", "TimeoutError"));
     const outcome = await timedOut;
     assert.equal(outcome.isError, true);
     assert.match(outcome.text, /DELETE_FILE timed out after 5s/u);
@@ -1144,10 +1144,10 @@ test("releasing a project closes only its servers, and reload restarts only a se
     await owner.update({ action: "addCommand", command: "sim-bin", args: [], projectId: "project-a" });
     await owner.update({ action: "add", url: "https://drive.example/mcp" });
     await owner.read();
-    owner.releaseProject("project-b");
+    void owner.releaseProject("project-b");
     await settle();
     assert.deepEqual([sim.closed, drive.closed], [0, 0]);
-    owner.releaseProject("project-a");
+    void owner.releaseProject("project-a");
     await settle();
     assert.deepEqual([sim.closed, drive.closed], [1, 0]);
 
@@ -1341,9 +1341,9 @@ test("disposal closes server connections while an event delivery is still waitin
     const subscribed = owner.subscribe({ server: "discord", event: "message.mention", arguments: {}, maxPerHour: 3 },
       inProject("thread-a", "project-a"), async () => "approve", signal());
     for (let round = 0; round < 20 && !streams.length; round += 1) await settle();
-    streams[0]!.active({ cursor: null, truncated: false });
+    streams[0].active({ cursor: null, truncated: false });
     await subscribed;
-    streams[0]!.event({ eventId: "m1", name: "message.mention", timestamp: "2026-11-13T00:00:00Z", data: {}, cursor: "after-m1" });
+    streams[0].event({ eventId: "m1", name: "message.mention", timestamp: "2026-11-13T00:00:00Z", data: {}, cursor: "after-m1" });
     for (let round = 0; round < 20 && !delivering.length; round += 1) await settle();
     assert.deepEqual(delivering, ["thread-a"]);
 
@@ -1402,7 +1402,7 @@ test("Workbench's own events subscribe as server wb: asked about with their stor
     };
     assert.deepEqual(asked, [subject],
       "the user approves the arguments as they will be stored, presented from those stored arguments, under its title with its notes");
-    assert.deepEqual(streams[0]!.request, { name: "timer", arguments: { at: "2026-11-14T09:00:00.000Z" }, cursor: null });
+    assert.deepEqual(streams[0].request, { name: "timer", arguments: { at: "2026-11-14T09:00:00.000Z" }, cursor: null });
     const [held] = await owner.threadSubscriptions("thread-a");
     assert.deepEqual({ server: held?.server, title: held?.title }, { server: "wb", title: "Morning check" });
     // An edit answers with the subscription as it now stands, so its card draws it without the server.
@@ -1419,12 +1419,12 @@ test("Workbench's own events subscribe as server wb: asked about with their stor
       ...withoutNotes, arguments: "{\"at\":\"2026-11-15T09:00:00.000Z\"}", maxPerHour: 5, presentation: { at: "2026-11-15T09:00:00.000Z" },
     });
     assert.deepEqual(accepted.at(-1), { event: "timer", args: { at: "2026-11-15T09:00:00.000Z" }, caller });
-    assert.equal(streams[0]!.signal.aborted, true, "the feed it left stops");
+    assert.equal(streams[0].signal.aborted, true, "the feed it left stops");
     streams.shift();
     assert.deepEqual((await owner.read({ configuredOnly: true })).workbench?.events, { subscriptions: 1, failure: null });
 
     await owner.update({ action: "clearSubscriptions", id: "wb" });
-    assert.equal(streams[0]!.signal.aborted, true);
+    assert.equal(streams[0].signal.aborted, true);
     assert.deepEqual(await owner.threadSubscriptions("thread-a"), []);
   } finally { await owner.dispose(); close(); }
 });

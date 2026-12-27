@@ -38,8 +38,10 @@ class FakeNavigationTarget extends EventTarget implements BrowserNavigationTarge
   dispatchClick(event: Event) {
     for (const listener of this.clickListeners.capture) listener(event);
     for (const component of this.components) {
+      // dxlint-ignore es-no-deprecated -- fake reads stopPropagation
       if (!event.cancelBubble) component(event);
     }
+    // dxlint-ignore es-no-deprecated -- fake reads stopPropagation
     if (!event.cancelBubble) for (const listener of this.clickListeners.bubble) listener(event);
   }
   history = {

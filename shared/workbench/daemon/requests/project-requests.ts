@@ -89,10 +89,10 @@ export type WorkbenchProjectFileFingerprint = z.infer<typeof WorkbenchProjectFil
 export const WorkbenchProjectFileLocateResultSchema = z.object({ path: z.string().min(1).nullable() }).strict();
 export type WorkbenchProjectFileLocateResult = z.infer<typeof WorkbenchProjectFileLocateResultSchema>;
 
-const recordSchema = z.object({}).passthrough();
+const recordSchema = z.object({}).loose();
 const fileWriteSchema = z.union([
-  z.object({ actualMtimeMs: z.number(), error: z.string(), expectedMtimeMs: z.number(), path: z.string() }).passthrough(),
-  z.object({ changes: z.record(z.string(), recordSchema), mtimeMs: z.number(), path: z.string(), projectId: z.string(), updatedAt: z.string() }).passthrough(),
+  z.object({ actualMtimeMs: z.number(), error: z.string(), expectedMtimeMs: z.number(), path: z.string() }).loose(),
+  z.object({ changes: z.record(z.string(), recordSchema), mtimeMs: z.number(), path: z.string(), projectId: z.string(), updatedAt: z.string() }).loose(),
 ]);
 
 export const projectDaemonRequests = {
@@ -140,10 +140,10 @@ export const projectDaemonRequests = {
   "project/create": defineDaemonRequest<ProjectCreateRequest, ProjectCreateResult>()({ route: "installation", result: ProjectCreateResultSchema }),
   "search/query": defineDaemonRequest<WorkbenchSearchRequest, WorkbenchSearchResponse>()({ route: "folder", result: WorkbenchSearchResponseSchema }),
   "native/file/open": defineDaemonRequest<OpenFileInEditorRequest, OpenFileInEditorResponse>()({
-    route: "folder", result: z.object({ ok: z.literal(true), path: z.string(), projectId: z.string().nullable() }).passthrough(),
+    route: "folder", result: z.object({ ok: z.literal(true), path: z.string(), projectId: z.string().nullable() }).loose(),
   }),
   "native/file/reveal": defineDaemonRequest<RevealProjectEntryRequest, RevealProjectEntryResponse>()({
-    route: "folder", result: z.object({ ok: z.literal(true), path: z.string(), projectId: z.string().nullable() }).passthrough(),
+    route: "folder", result: z.object({ ok: z.literal(true), path: z.string(), projectId: z.string().nullable() }).loose(),
   }),
   "native/file/link-roots": defineDaemonRequest<ResolveExternalFileLinkRootsRequest, ResolveExternalFileLinkRootsResponse>()({
     route: "folder", result: z.object({ roots: z.array(recordSchema) }).strict(),

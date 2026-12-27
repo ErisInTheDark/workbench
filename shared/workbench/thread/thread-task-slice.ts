@@ -22,7 +22,7 @@ export const WorkbenchTaskSliceStateSchema = z.enum(["pending", "completed", "do
 export type WorkbenchTaskSliceState = z.infer<typeof WorkbenchTaskSliceStateSchema>;
 
 export const WorkbenchTaskSliceSchema = z.object({
-  id: z.string().uuid(),
+  id: z.uuid(),
   threadId: WorkbenchThreadIdSchema,
   title: z.string().min(1),
   brief: z.string().min(1),

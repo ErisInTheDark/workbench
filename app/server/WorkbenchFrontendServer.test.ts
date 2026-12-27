@@ -19,7 +19,7 @@ test("terminal close also force-closes requests on a retiring listener", async (
     requests: { handleRequest: async (request) => { socket = request.socket; enter(); } },
   });
   const address = await server.start();
-  const request = fetch(address.url).then(() => null, error => error);
+  const request = fetch(address.url).then(() => null, (error: unknown) => error);
   await entered;
   await server.moveToPort(0, async () => {});
   assert.equal(socket.destroyed, false, "Ordinary port moves must preserve admitted requests");

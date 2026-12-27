@@ -87,7 +87,7 @@ test("reviews go to the selected reviewer and refuse without a selection or usab
       review: async state => { states.push(state); return { decision: "allow", assessment: "low risk", rationale: null }; },
     }) });
     assert.equal((await codex.review(subject, new AbortController().signal)).decision, "allow");
-    assert.match(states[0]!, /winget install foo/u);
+    assert.match(states[0], /winget install foo/u);
   } finally { close(); }
 });
 

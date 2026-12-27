@@ -335,7 +335,7 @@ test("a stuck upstream handler is named in the log until it finishes, and health
   assert.deepEqual(errors, []);
   advance(1);
   assert.equal(errors.length, 1);
-  assert.match(errors[0]!, /upstream request model\/list id=7 handler pending after 10\.0s/u);
+  assert.match(errors[0], /upstream request model\/list id=7 handler pending after 10\.0s/u);
   advance(30_000);
   assert.equal(errors.length, 2);
   release.resolve();
@@ -351,24 +351,24 @@ test("slow-but-moving ingress names the message that waited too long in the queu
   runtime.attachBridge({
     async handleUpstreamMessage() {
       const index = calls++;
-      entered[index]!.resolve();
-      await releases[index]!.promise;
+      entered[index].resolve();
+      await releases[index].promise;
     },
   } as unknown as CodexStdioBridge);
   deliver({ method: "item/commandExecution/outputDelta" });
   deliver({ method: "item/commandExecution/outputDelta" });
   deliver({ id: 9, result: {} });
-  await entered[0]!.promise;
+  await entered[0].promise;
   advance(6_000);
-  releases[0]!.resolve();
-  await entered[1]!.promise;
+  releases[0].resolve();
+  await entered[1].promise;
   assert.deepEqual(errors, []);
   advance(6_000);
-  releases[1]!.resolve();
-  await entered[2]!.promise;
+  releases[1].resolve();
+  await entered[2].promise;
   assert.equal(errors.length, 1, "no single handler stalled, but the queue did");
-  assert.match(errors[0]!, /upstream response id=9 ingress queue slow in 12\.0s/u);
-  releases[2]!.resolve();
+  assert.match(errors[0], /upstream response id=9 ingress queue slow in 12\.0s/u);
+  releases[2].resolve();
   await runtime.stop();
 });
 
@@ -382,6 +382,6 @@ test("a message held behind a closed handoff gate is named in the log", async ()
   await Promise.resolve();
   advance(10_000);
   assert.equal(errors.length, 1);
-  assert.match(errors[0]!, /upstream notification turn\/completed waiting for the bridge handoff gate/u);
+  assert.match(errors[0], /upstream notification turn\/completed waiting for the bridge handoff gate/u);
   await runtime.stop();
 });

@@ -13,11 +13,11 @@ import {
 } from "./workbench-event-source";
 
 const TimerArgumentsSchema = z.object({
-  at: z.string().datetime({ offset: true }).optional().describe("When to fire, as an ISO timestamp."),
+  at: z.iso.datetime({ offset: true }).optional().describe("When to fire, as an ISO timestamp."),
   in: WorkbenchEventDurationSchema.optional().describe("Fire after this long, such as 90s, 15m, 2h or 1d."),
   every: WorkbenchEventIntervalSchema.optional().describe("Fire repeatedly this often, from 30s to 1d, until unsubscribed."),
   /** Set at subscribe time: the anchor recurring slots count from. */
-  from: z.string().datetime({ offset: true }).optional(),
+  from: z.iso.datetime({ offset: true }).optional(),
 }).strict()
   .refine(args => [args.at, args.in, args.every].filter(value => value !== undefined).length === 1, "Give exactly one of at, in or every.")
   .refine(args => args.from === undefined || args.every !== undefined, "from belongs to every.");

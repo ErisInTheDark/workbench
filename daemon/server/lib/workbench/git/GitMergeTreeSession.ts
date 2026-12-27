@@ -32,18 +32,18 @@ export function mergeTreeArgs({ favorCurrent = false, renames = true }: GitMerge
 function readConflicts(fields: readonly string[], start: number) {
   let index = start;
   const conflictedPaths: string[] = [];
-  while (index < fields.length && fields[index]) conflictedPaths.push(fields[index++]!);
+  while (index < fields.length && fields[index]) conflictedPaths.push(fields[index++]);
   if (index >= fields.length) return null;
   index += 1;
   const conflictTypes: string[] = [];
   while (index < fields.length) {
-    const count = fields[index]!;
+    const count = fields[index];
     if (!count) return { conflictTypes, conflictedPaths, end: index + 1 };
     const pathCount = Number(count);
     if (!Number.isSafeInteger(pathCount) || pathCount < 0) throw new Error("Git returned invalid merge conflict metadata.");
     if (index + pathCount + 3 > fields.length) return null;
-    const conflictType = fields[index + pathCount + 1]!;
-    const message = fields[index + pathCount + 2]!;
+    const conflictType = fields[index + pathCount + 1];
+    const message = fields[index + pathCount + 2];
     if (conflictType.startsWith("CONFLICT")) conflictTypes.push(conflictType);
     if (message.includes("Cannot merge binary files:")) conflictTypes.push("CONFLICT (binary)");
     index += pathCount + 3;

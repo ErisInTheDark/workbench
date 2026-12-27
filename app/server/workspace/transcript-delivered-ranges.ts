@@ -68,7 +68,7 @@ export function addTranscriptRangeRead(ranges: readonly TranscriptDeliveredRange
 export function fitTranscriptRanges(ranges: readonly TranscriptDeliveredRange[], delivered: readonly Cursor[]): TranscriptDeliveredRange[] {
   const newest = delivered.at(-1);
   if (!newest) return [];
-  if (!ranges.length) return [{ first: delivered[0]!, last: newest }];
+  if (!ranges.length) return [{ first: delivered[0], last: newest }];
   return ranges.flatMap((range, index) => {
     const tail = index === ranges.length - 1;
     const first = delivered.find(cursor => order(cursor, range.first) >= 0);

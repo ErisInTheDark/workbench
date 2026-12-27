@@ -123,7 +123,7 @@ export async function compileSkillTemplate(file: string, rootPath = path.dirname
     }
     inputs.push(resolved);
   }
-  return { code: built.outputFiles[0]!.text, inputs: [...new Set([...inputs, ...entries])] };
+  return { code: built.outputFiles[0].text, inputs: [...new Set([...inputs, ...entries])] };
 }
 
 async function stylesheetInputs(file: string, seen = new Set<string>()): Promise<string[]> {
@@ -216,7 +216,7 @@ export async function compileSkillMcpMatchers(files: readonly string[], rootPath
     }
     inputs.push(resolved);
   }
-  return { code: built.outputFiles[0]!.text, inputs: [...new Set([...inputs, ...entries])] };
+  return { code: built.outputFiles[0].text, inputs: [...new Set([...inputs, ...entries])] };
 }
 
 /**

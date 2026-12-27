@@ -10,7 +10,7 @@ import type { ThreadItem } from "./workbench-thread-items.ts";
 
 export const USER_FILE_MESSAGE_TOOL = "message_user_file";
 
-const StructuredSchema = z.object({ markdown: z.string() }).passthrough();
+const StructuredSchema = z.object({ markdown: z.string() }).loose();
 
 export function createUserFileMessageResult(markdown: string) {
   return { text: `Delivered ${markdown.split("\n").length} lines to the user.`, rowFacts: { markdown } };

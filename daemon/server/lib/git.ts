@@ -187,7 +187,7 @@ export async function resolveGitDirectory(rootDir: string): Promise<string | nul
     const contents = await fs.readFile(markerPath, "utf8");
     const match = /^gitdir:\s*(.+)\s*$/imu.exec(contents);
     if (!match) throw new Error("Git directory marker is invalid.");
-    gitDirectory = path.resolve(rootDir, match[1]!.trim());
+    gitDirectory = path.resolve(rootDir, match[1].trim());
   }
   try {
     // Git init creates HEAD before the first commit; the referenced branch need not exist.
@@ -275,12 +275,12 @@ export function readGitConfigValue(text: string, section: string, subsection: st
   let value: string | null = null;
   const lines = text.split(/\r?\n/u);
   for (let index = 0; index < lines.length; index += 1) {
-    let line = lines[index]!.trimStart();
+    let line = lines[index].trimStart();
     const header = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]/u.exec(line);
     if (header) {
-      const [name, dotted] = header[1]!.split(/\.(.*)/u);
+      const [name, dotted] = header[1].split(/\.(.*)/u);
       const headerSubsection = header[2] !== undefined ? header[2].replace(/\\(.)/gu, "$1") : dotted?.toLowerCase() ?? null;
-      inSection = name!.toLowerCase() === section.toLowerCase() && headerSubsection === subsection;
+      inSection = name.toLowerCase() === section.toLowerCase() && headerSubsection === subsection;
       sectionSeen = true;
       line = line.slice(header[0].length).trimStart();
     }
@@ -289,8 +289,8 @@ export function readGitConfigValue(text: string, section: string, subsection: st
     // Git itself refuses malformed files rather than guessing; identity derived from one must fail too.
     if (!assignment || !sectionSeen) throw new Error(`Git config is malformed at line ${index + 1}.`);
     let raw = assignment[3] ?? null;
-    while (raw !== null && /(^|[^\\])(\\\\)*\\$/u.test(raw) && index + 1 < lines.length) raw = raw.slice(0, -1) + lines[++index]!;
-    if (!inSection || assignment[1]!.toLowerCase() !== key.toLowerCase()) continue;
+    while (raw !== null && /(^|[^\\])(\\\\)*\\$/u.test(raw) && index + 1 < lines.length) raw = raw.slice(0, -1) + lines[++index];
+    if (!inSection || assignment[1].toLowerCase() !== key.toLowerCase()) continue;
     value = raw === null ? "true" : parseGitConfigText(raw);
   }
   return value;
@@ -301,7 +301,7 @@ function parseGitConfigText(raw: string) {
   let quoted = false;
   let pendingSpace = "";
   for (let index = 0; index < raw.length; index += 1) {
-    const character = raw[index]!;
+    const character = raw[index];
     if (character === "\\") {
       const next = raw[++index];
       const escaped = next === "n" ? "\n" : next === "t" ? "\t" : next === "b" ? "\b" : next ?? "";
@@ -490,11 +490,11 @@ export async function getGitChanges(rootDir: string): Promise<Record<string, Cha
   await Promise.all(Array.from({ length: Math.min(UNTRACKED_COUNT_CONCURRENCY, visibleUntracked.length) }, async () => {
     while (next < visibleUntracked.length) {
       const index = next++;
-      counts[index] = await countUntrackedAdditions(path.resolve(rootDir, visibleUntracked[index]!)).catch(() => 1);
+      counts[index] = await countUntrackedAdditions(path.resolve(rootDir, visibleUntracked[index])).catch(() => 1);
     }
   }));
   // Merged in status order, so the summary's key order does not depend on which count finished first.
-  visibleUntracked.forEach((filePath, index) => mergeChange(changes, filePath, counts[index]!, 0));
+  visibleUntracked.forEach((filePath, index) => mergeChange(changes, filePath, counts[index], 0));
 
   return Object.fromEntries(changes);
 }

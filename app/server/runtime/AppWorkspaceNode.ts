@@ -124,7 +124,7 @@ export default ReloadableNode.define<AppProcessContext, AppRuntimeObjects, never
         workspace.start();
         workspaceThreads.start();
         threadPlacements.start();
-        presentationImport.start();
+        void presentationImport.start();
         workspaceDrafts.start();
         sources.start();
         stopObservingAvailability = availability.subscribe(() => sources.resendPresence());

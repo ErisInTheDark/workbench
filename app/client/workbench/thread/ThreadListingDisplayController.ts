@@ -32,6 +32,7 @@ interface Held {
 const EMPTY: WorkbenchThreadListing = { members: {}, rows: [], archivedCount: 0, status: { listed: false, loading: false, error: "", settled: false } };
 
 function rowKey(row: WorkbenchLogicalThreadRow) {
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   return getWorkbenchHomeThreadKey(row.logicalProjectId, row.entry) as string;
 }
 

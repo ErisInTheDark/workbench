@@ -67,9 +67,9 @@ export function parseWorkbenchThreadRecallOutput(markdown: string): WorkbenchThr
   };
 
   for (let index = 0; index < lines.length;) {
-    const opening = OPEN_TAG_PATTERN.exec(lines[index]!.trim());
+    const opening = OPEN_TAG_PATTERN.exec(lines[index].trim());
     if (!opening?.[1] || opening[2] === undefined) {
-      markdownLines.push(lines[index]!);
+      markdownLines.push(lines[index]);
       index += 1;
       continue;
     }
@@ -77,11 +77,11 @@ export function parseWorkbenchThreadRecallOutput(markdown: string): WorkbenchThr
     const id = readAttribute(opening[2], "id");
     const closingTag = `</${kind}>`;
     let closingIndex = index + 1;
-    while (closingIndex < lines.length && lines[closingIndex]!.trim() !== closingTag) {
+    while (closingIndex < lines.length && lines[closingIndex].trim() !== closingTag) {
       closingIndex += 1;
     }
     if (!id?.startsWith("ref:") || closingIndex >= lines.length) {
-      markdownLines.push(lines[index]!);
+      markdownLines.push(lines[index]);
       index += 1;
       continue;
     }

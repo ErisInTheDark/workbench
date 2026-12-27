@@ -59,7 +59,7 @@ const outline = defineWorkbenchAgentCommand({
   parseCliArgs(args) {
     const { operands, rest } = splitOperands(args, 1, "wb html outline <path|url>");
     new WorkbenchAgentCommandFlags(rest, {});
-    return { target: operands[0]! };
+    return { target: operands[0] };
   },
   buildRequest(input, context) {
     return postWorkbenchAgentCommand("/internal/html", { action: "outline", target: input.target, ...callerBody(context) }, "tool-result");
@@ -79,7 +79,7 @@ const find = defineWorkbenchAgentCommand({
     const { operands, rest } = splitOperands(args, 2, "wb html find <path|url> <pattern> [--regex] [--limit <n>]");
     const flags = new WorkbenchAgentCommandFlags(rest, { boolean: ["--regex"], values: ["--limit"] });
     const limit = readInteger(flags, "--limit");
-    return { target: operands[0]!, pattern: operands[1]!, ...flags.has("--regex") ? { regex: true } : {}, ...limit === undefined ? {} : { limit } };
+    return { target: operands[0], pattern: operands[1], ...flags.has("--regex") ? { regex: true } : {}, ...limit === undefined ? {} : { limit } };
   },
   buildRequest(input, context) {
     return postWorkbenchAgentCommand("/internal/html", {
@@ -109,7 +109,7 @@ const read = defineWorkbenchAgentCommand({
     const start = readInteger(flags, "--offset");
     const limit = readInteger(flags, "--limit");
     return {
-      target: operands[0]!,
+      target: operands[0],
       ...chosen.length ? { sections: chosen } : {},
       ...formatValue === null ? {} : { format: format.parse(formatValue) },
       ...start === undefined ? {} : { offset: start },

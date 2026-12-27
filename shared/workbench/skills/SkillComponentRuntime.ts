@@ -57,8 +57,8 @@ function resolveResults(value: ThreadComponentValue, results: Readonly<Record<st
   if (typeof value === "string") {
     const reference = /^@result:([A-Za-z0-9_-]{1,64})$/u.exec(value);
     if (!reference) return value;
-    if (!Object.hasOwn(results, reference[1]!)) throw new Error(`No kept MCP result named ${reference[1]} in this thread.`);
-    return results[reference[1]!] as ThreadComponentValue;
+    if (!Object.hasOwn(results, reference[1])) throw new Error(`No kept MCP result named ${reference[1]} in this thread.`);
+    return results[reference[1]] as ThreadComponentValue;
   }
   if (Array.isArray(value)) return value.map(item => resolveResults(item, results));
   if (value && typeof value === "object") {
@@ -201,7 +201,7 @@ export default class SkillComponentRuntime {
   }
 
   #load(index: number): Extract<SkillState, { kind: "ready" | "broken" }> {
-    const state = this.#states[index]!;
+    const state = this.#states[index];
     if (state.kind !== "unloaded") return state;
     const bundle = this.#bundles[index]!;
     const runtime = this.#module.newRuntime();

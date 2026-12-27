@@ -57,7 +57,7 @@ function sectionsBetween(items: readonly PlacedItem[], obstacles: Obstacles): Ma
   sections.push({ bottom: Infinity, items: [], top });
   for (const item of [...items].sort((left, right) => left.top - right.top)) {
     const index = sorted.findIndex((obstacle) => item.top < obstacle.bottom);
-    sections[index < 0 ? sections.length - 1 : index]!.items.push(item);
+    sections[index < 0 ? sections.length - 1 : index].items.push(item);
   }
   return sections;
 }
@@ -83,31 +83,31 @@ function placeCards(
     const sectionTop = Math.max(section.top, floor);
     const placed = sorted.map((item) => Math.max(item.top, sectionTop));
     for (let index = 1; index < sorted.length; index += 1) {
-      placed[index] = Math.max(placed[index]!, placed[index - 1]! + height(sorted[index - 1]!.id) + CARD_GAP_PX);
+      placed[index] = Math.max(placed[index], placed[index - 1] + height(sorted[index - 1].id) + CARD_GAP_PX);
     }
 
     const focusIndex = sorted.findIndex((item) => item.id === focusId);
     if (focusIndex >= 0) {
-      placed[focusIndex] = Math.max(sorted[focusIndex]!.top, sectionTop);
+      placed[focusIndex] = Math.max(sorted[focusIndex].top, sectionTop);
       for (let index = focusIndex + 1; index < sorted.length; index += 1) {
-        placed[index] = Math.max(sorted[index]!.top, placed[index - 1]! + height(sorted[index - 1]!.id) + CARD_GAP_PX);
+        placed[index] = Math.max(sorted[index].top, placed[index - 1] + height(sorted[index - 1].id) + CARD_GAP_PX);
       }
       for (let index = focusIndex - 1; index >= 0; index -= 1) {
-        placed[index] = Math.min(placed[index]!, placed[index + 1]! - height(sorted[index]!.id) - CARD_GAP_PX);
+        placed[index] = Math.min(placed[index], placed[index + 1] - height(sorted[index].id) - CARD_GAP_PX);
       }
     }
 
     // Slide up out of the obstacle below, but never above the section's top.
     let limit = section.bottom;
     for (let index = sorted.length - 1; index >= 0; index -= 1) {
-      placed[index] = Math.max(sectionTop, Math.min(placed[index]!, limit - height(sorted[index]!.id)));
-      limit = placed[index]! - CARD_GAP_PX;
+      placed[index] = Math.max(sectionTop, Math.min(placed[index], limit - height(sorted[index].id)));
+      limit = placed[index] - CARD_GAP_PX;
     }
     for (let index = 1; index < sorted.length; index += 1) {
-      placed[index] = Math.max(placed[index]!, placed[index - 1]! + height(sorted[index - 1]!.id) + CARD_GAP_PX);
+      placed[index] = Math.max(placed[index], placed[index - 1] + height(sorted[index - 1].id) + CARD_GAP_PX);
     }
 
-    sorted.forEach((item, index) => tops.set(item.id, placed[index]!));
+    sorted.forEach((item, index) => tops.set(item.id, placed[index]));
     const last = sorted.at(-1);
     if (last) floor = tops.get(last.id)! + height(last.id) + CARD_GAP_PX;
   }

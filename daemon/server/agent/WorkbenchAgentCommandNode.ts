@@ -84,7 +84,7 @@ import { WorkbenchMirrorShellRuns } from "../exec/WorkbenchMirrorShell";
 import type { WorkbenchAdmittedExecution } from "../providers/provider-execution";
 import { prepareWorkbenchShellExecution } from "../exec/host-shell-command";
 
-const ThreadSummaryRequestSchema = z.object({ threadIds: z.array(z.string().trim().min(1)).min(1).max(64) }).passthrough();
+const ThreadSummaryRequestSchema = z.object({ threadIds: z.array(z.string().trim().min(1)).min(1).max(64) }).loose();
 
 /** One line per requested thread: sidebar facts, or why it was not found. Names come from other daemons, so they are marked as such. */
 function formatRemoteSummaries(threadIds: readonly string[], summaries: Record<string, RelayRemoteSummary | null>) {

@@ -73,7 +73,7 @@ export function parseSvgPathData(data: string): SvgPathSegment[] | null {
   for (;;) {
     skip();
     if (offset >= data.length) break;
-    const letter = data[offset]!;
+    const letter = data[offset];
     const start = offset;
     if (/[MLHVCSQTAZ]/iu.test(letter)) {
       command = letter.toUpperCase() as SvgPathCommand;
@@ -97,14 +97,14 @@ export function parseSvgPathData(data: string): SvgPathSegment[] | null {
     const segmentStart = current;
     let points: SvgPoint[];
     switch (command) {
-      case "H": points = [{ x: relative ? current.x + values[0]! : values[0]!, y: current.y }]; break;
-      case "V": points = [{ x: current.x, y: relative ? current.y + values[0]! : values[0]! }]; break;
-      case "A": points = [at(values[5]!, values[6]!)]; break;
+      case "H": points = [{ x: relative ? current.x + values[0] : values[0], y: current.y }]; break;
+      case "V": points = [{ x: current.x, y: relative ? current.y + values[0] : values[0] }]; break;
+      case "A": points = [at(values[5], values[6])]; break;
       default: points = [];
-        for (let index = 0; index < values.length; index += 2) points.push(at(values[index]!, values[index + 1]!));
+        for (let index = 0; index < values.length; index += 2) points.push(at(values[index], values[index + 1]));
     }
     const segment: SvgPathSegment = { type: command, relative, start: segmentStart, points, range: { start, end: offset } };
-    if (command === "A") segment.arc = [values[0]!, values[1]!, values[2]!, values[3]!, values[4]!];
+    if (command === "A") segment.arc = [values[0], values[1], values[2], values[3], values[4]];
     segments.push(segment);
     current = points.at(-1)!;
     if (command === "M") {

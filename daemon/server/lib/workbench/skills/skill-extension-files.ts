@@ -32,7 +32,7 @@ export function readSkillFrontmatterList(content: string, field: string): string
   const fieldPattern = new RegExp(`^${field}\\s*:`, "u");
   const index = lines.findIndex(line => fieldPattern.test(line));
   if (index < 0) return [];
-  const raw = lines[index]!.replace(fieldPattern, "").trim();
+  const raw = lines[index].replace(fieldPattern, "").trim();
   const inline = raw.startsWith("#") ? "" : raw;
   if (inline) {
     const list = /^\[([\s\S]*)\]\s*(?:#.*)?$/u.exec(inline)?.[1];
@@ -45,7 +45,7 @@ export function readSkillFrontmatterList(content: string, field: string): string
     if (!line.trim() || /^\s*#/u.test(line)) continue;
     const item = /^\s+-\s+(.+)$/u.exec(line);
     if (!item) break;
-    const value = readScalar(item[1]!);
+    const value = readScalar(item[1]);
     if (!value) throw new Error(`${field} paths cannot be empty.`);
     paths.push(value);
   }

@@ -436,9 +436,9 @@ test("a parent's message to a forwarded child moves its question to the backgrou
       callerThreadId: "reviewer", cwd: "C:/repo", message: "Try the second oracle.", userVisibleSimpleVersion: "Try it.", name: "luna",
     });
     assert.equal(background.kept.length, 1);
-    assert.equal(background.kept[0]!.question, "continue?");
-    assert.equal(background.kept[0]!.askedAfterItemId, h.question.itemId);
-    assert.notEqual(background.kept[0]!.requestKey, h.question.requestKey, "a fresh key, so ending the blocking question leaves it");
+    assert.equal(background.kept[0].question, "continue?");
+    assert.equal(background.kept[0].askedAfterItemId, h.question.itemId);
+    assert.notEqual(background.kept[0].requestKey, h.question.requestKey, "a fresh key, so ending the blocking question leaves it");
     assert.deepEqual(background.removed, []);
     assert.equal((await h.read())?.pendingQuestionnaire, null, "the blocking question ends so the child reads the message");
     const delivery = h.calls.find(call => call.method === "messageAgent")?.params as AgentTurnCall;

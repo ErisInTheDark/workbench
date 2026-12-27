@@ -131,7 +131,7 @@ test("the user promotes only forwarded children not running a slice; promotion e
     assert.deepEqual(promoted, ["mira"]);
     assert.deepEqual(removed, ["mira"]);
     assert.equal(notices.length, 1);
-    assert.match(notices[0]!, /promoted your forwarded subagent mira/u);
+    assert.match(notices[0], /promoted your forwarded subagent mira/u);
     await assert.rejects(controller.promoteForUser(projectId, id("managed")), /Only forwarded subagents/u);
     await assert.rejects(controller.promoteForUser(projectId, id("slice")), /task slice/u);
     await assert.rejects(controller.promoteForUser(projectId, id("broken")), /only an unsettled/u);
@@ -466,7 +466,7 @@ test("the list asks only for unsettled children's live facts, and settle lanes n
       }) as never,
       mutate: async () => ({ accepted: true }),
       subscribe: () => () => {},
-    } as never,
+    },
     readChildActivity: async threadId => {
       activityReads.push(threadId);
       return { lastEditAt: 4, runningCalls: [] };

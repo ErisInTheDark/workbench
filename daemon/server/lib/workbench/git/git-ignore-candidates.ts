@@ -40,7 +40,7 @@ function escapeRegExp(value: string) {
 function wideSource(body: string) {
   let source = "";
   for (let index = 0; index < body.length; index += 1) {
-    const character = body[index]!;
+    const character = body[index];
     if (character === "*") {
       let end = index;
       while (body[end + 1] === "*") end += 1;

@@ -51,13 +51,13 @@ test("background reads fan out across idle readers but always leave one free for
   const f = await fixture(3);
   const stats = [f.read("stats"), f.read("stats"), f.read("stats")];
   // Two of three readers take stats sections at once; the third waits for interactive reads.
-  assert.deepEqual(f.running(), [stats[0]!.id, stats[1]!.id]);
+  assert.deepEqual(f.running(), [stats[0].id, stats[1].id]);
   const sidebar = f.read("core");
-  assert.deepEqual(f.running(), [stats[0]!.id, stats[1]!.id, sidebar.id], "an interactive read starts on the reserved reader at once");
+  assert.deepEqual(f.running(), [stats[0].id, stats[1].id, sidebar.id], "an interactive read starts on the reserved reader at once");
   f.busy(sidebar.id).answer();
-  assert.deepEqual(f.running(), [stats[0]!.id, stats[1]!.id, sidebar.id], "the freed reader is still the last one free");
-  f.busy(stats[0]!.id).answer(stats[0]!.id);
-  assert.ok(f.running().includes(stats[2]!.id));
+  assert.deepEqual(f.running(), [stats[0].id, stats[1].id, sidebar.id], "the freed reader is still the last one free");
+  f.busy(stats[0].id).answer(stats[0].id);
+  assert.ok(f.running().includes(stats[2].id));
 });
 
 test("a freed reader takes the most urgent queued read, then the earliest within a class", async () => {

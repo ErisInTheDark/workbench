@@ -43,7 +43,7 @@ function fixture(releaseRequest: () => Promise<unknown> = async () => ({ accepte
     },
   });
   function snapshot(index: number, revision: number, present = true): WorkbenchThreadObservationSnapshot {
-    const open = opens[index]!;
+    const open = opens[index];
     return {
       projectId: fixtureIdentitySchemas.ProjectIdSchema.parse(open.projectId), subscriptionId: open.subscriptionId, target: open.target,
       entries: present ? [{
@@ -61,8 +61,8 @@ test("a family opens without settled subagents and widens its view in place, alw
   const { owner, opens, retargets, anchors } = fixture();
   const child = { ...target, kind: "subagent" as const, parentThreadId: target.threadId, threadId: fixtureIdentityValues.WorkbenchThreadId["child"] };
   const { key } = owner.acquire("project", child);
-  assert.equal(opens[0]!.view.focusThreadId, "child", "the opened subagent tab stays listed however long ago it settled");
-  assert.equal(opens[0]!.view.settledSince, 500, "settled subagents start hidden from the family's anchor");
+  assert.equal(opens[0].view.focusThreadId, "child", "the opened subagent tab stays listed however long ago it settled");
+  assert.equal(opens[0].view.settledSince, 500, "settled subagents start hidden from the family's anchor");
   assert.deepEqual(anchors, ["thread"], "the anchor is the family root's, so any view of the family can lend it");
   owner.setView(key, { settledSince: 1_000 });
   owner.setView(key, { settledSince: 1_000 });
@@ -78,7 +78,7 @@ test("root and child consumers share a subscription until the final lease releas
   assert.equal(opens.length, 1);
   assert.equal(root.key, child.key);
   assert.equal(owner.getSnapshot(root.key).status, "loading");
-  await opens[0]!.resolve(snapshot(0, 1));
+  await opens[0].resolve(snapshot(0, 1));
   assert.equal(owner.getSnapshot(root.key).status, "ready");
   assert.ok(changes > 0);
   root.release();
@@ -94,7 +94,7 @@ test("an invalid observation target does not masquerade as an older protocol", a
   t.mock.method(console, "warn", () => {});
   const { owner, opens } = fixture();
   const lease = owner.acquire("project", target);
-  await opens[0]!.reject(new WorkbenchDaemonRequestError(
+  await opens[0].reject(new WorkbenchDaemonRequestError(
     "Invalid observation target", "invalidThreadStateMutation" as never,
   ));
   assert.equal(opens.length, 1);
@@ -116,7 +116,7 @@ test("a child on another provider opens its real family and shares the root leas
 test("an absent family becomes available through pushed facts", async () => {
   const { owner, opens, snapshot } = fixture();
   const lease = owner.acquire("project", target);
-  await opens[0]!.resolve(snapshot(0, 1, false));
+  await opens[0].resolve(snapshot(0, 1, false));
   assert.equal(owner.getSnapshot(lease.key).status, "absent");
   owner.accept(snapshot(0, 2));
   assert.equal(opens.length, 1);
@@ -127,7 +127,7 @@ test("an absent family becomes available through pushed facts", async () => {
 test("stale workspace facts retain mounted content without opening another subscription", async () => {
   const { owner, opens, snapshot } = fixture();
   const lease = owner.acquire("project", target);
-  await opens[0]!.resolve(snapshot(0, 9));
+  await opens[0].resolve(snapshot(0, 9));
   owner.accept({ ...snapshot(0, 10), freshness: "loading" });
   assert.equal(owner.getSnapshot(lease.key).status, "loading");
   assert.equal(owner.getSnapshot(lease.key).observation?.entries.length, 1);
@@ -144,8 +144,8 @@ test("newer pushes beat bootstrap and other projects do not invalidate a consume
   assert.equal(opens.length, 2);
   owner.accept(snapshot(0, 3));
   const stable = owner.getSnapshot(first.key);
-  await opens[0]!.resolve(snapshot(0, 1));
-  await opens[1]!.resolve(snapshot(1, 2));
+  await opens[0].resolve(snapshot(0, 1));
+  await opens[1].resolve(snapshot(1, 2));
   assert.equal(owner.getSnapshot(first.key), stable);
   assert.equal(owner.getSnapshot(second.key).observation?.revision, 2);
   owner.dispose();
@@ -160,11 +160,11 @@ test("replacing a view ignores retired replies and leaves other released views c
   retained.release();
   const replacement = owner.acquire("project", target);
   assert.equal(opens.length, 3);
-  assert.notEqual(opens[0]!.subscriptionId, opens[2]!.subscriptionId);
-  await opens[0]!.resolve(snapshot(0, 90));
-  await opens[1]!.resolve(snapshot(1, 90));
+  assert.notEqual(opens[0].subscriptionId, opens[2].subscriptionId);
+  await opens[0].resolve(snapshot(0, 90));
+  await opens[1].resolve(snapshot(1, 90));
   owner.accept(snapshot(0, 91));
-  await opens[2]!.resolve(snapshot(2, 1, false));
+  await opens[2].resolve(snapshot(2, 1, false));
   assert.equal(owner.getSnapshot(replacement.key).status, "absent");
   assert.equal(owner.getSnapshot(closed.key).status, "idle");
   owner.dispose();
@@ -175,14 +175,14 @@ test("failed bootstrap waits for a new view lease and disposal fences its replac
   const { owner, opens, snapshot } = fixture();
   const lease = owner.acquire("project", target);
   assert.equal(opens.length, 1);
-  await opens[0]!.reject(new Error("unsupported operation"));
+  await opens[0].reject(new Error("unsupported operation"));
   assert.equal(owner.getSnapshot(lease.key).status, "failed");
   assert.equal(opens.length, 1);
   lease.release();
   owner.acquire("project", target);
   assert.equal(opens.length, 2);
   owner.dispose();
-  await opens[1]!.resolve(snapshot(1, 1));
+  await opens[1].resolve(snapshot(1, 1));
   assert.equal(owner.getSnapshot(lease.key).status, "idle");
   assert.equal(owner.getObservations().length, 0);
 });
@@ -192,7 +192,7 @@ test("a mismatched reply cannot install a different project's state", async t =>
   const { owner, opens, snapshot } = fixture();
   const lease = owner.acquire("project", target);
   assert.equal(opens.length, 1);
-  await opens[0]!.resolve({ ...snapshot(0, 1), projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("other") });
+  await opens[0].resolve({ ...snapshot(0, 1), projectId: fixtureIdentitySchemas.ProjectIdSchema.parse("other") });
   assert.equal(owner.getSnapshot(lease.key).status, "failed");
   assert.equal(owner.getObservations().length, 0);
   owner.dispose();
@@ -202,7 +202,7 @@ test("a recovered publication clears a source failure without replacing its read
   const warnings = t.mock.method(console, "warn", () => {});
   const { owner, opens, releases, snapshot } = fixture();
   const lease = owner.acquire("project", target);
-  await opens[0]!.resolve({ ...snapshot(0, 1), freshness: "partial", error: "Provider state unavailable." });
+  await opens[0].resolve({ ...snapshot(0, 1), freshness: "partial", error: "Provider state unavailable." });
   assert.equal(owner.getSnapshot(lease.key).status, "failed");
   assert.equal(warnings.mock.callCount(), 1);
   owner.accept(snapshot(0, 2));
@@ -219,7 +219,7 @@ test("release failures surface rather than assuming ownership of a shared connec
     const release = new Promise<unknown>((_resolve, reject) => { fail = reject; });
     const { owner, opens, snapshot } = fixture(() => release);
     const lease = owner.acquire("project", target);
-    await opens[0]!.resolve(snapshot(0, 1));
+    await opens[0].resolve(snapshot(0, 1));
     lease.release();
     fail(new Error("connection closed"));
     await release.catch(() => {});

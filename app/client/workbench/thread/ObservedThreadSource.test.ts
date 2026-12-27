@@ -222,10 +222,10 @@ test("an optimistic input stays local until the transcript delivers it, then lea
   f.publish(projection([{ id: "turn-1" }]));
   const sending = f.source.actions.send([{ type: "text", text: "hello", text_elements: [] }]);
   await flush();
-  const clientId = f.submits[0]!.clientMessageId;
+  const clientId = f.submits[0].clientMessageId;
   const pendingSelection = f.selections.at(-1)!;
   assert.equal(pendingSelection.thread.turns.length, 1);
-  assert.equal(pendingSelection.thread.turns[0]!.items[0]?.type === "userMessage" && pendingSelection.thread.turns[0]!.items[0].clientId, clientId);
+  assert.equal(pendingSelection.thread.turns[0].items[0]?.type === "userMessage" && pendingSelection.thread.turns[0].items[0].clientId, clientId);
 
   f.resolveSubmit({ kind: "started", turn: { id: "turn-2" } });
   await sending;
@@ -249,7 +249,7 @@ test("an admitted message keeps its place until the transcript shows where routi
     f.publish(projection([{ id: "turn-1" }]));
     const sending = f.source.actions.send([{ type: "text", text: "hello", text_elements: [] }]);
     await flush();
-    const clientId = f.submits[0]!.clientMessageId;
+    const clientId = f.submits[0].clientMessageId;
     f.resolveSubmit({ kind: "queued" });
     await sending;
     f.publish(projection([{ id: "turn-1" }], false, [{ entryKey: "admission:m", clientId }]));
@@ -297,7 +297,7 @@ test("a message carrying a saved file shows uploading until the file reaches the
   const saved = "/api/workbench-client-state/attachment?attachmentId=a&browserStateId=b&daemonRegistrationId=d&kind=composerDraft&projectId=p&threadId=t";
   const sending = f.source.actions.send([{ type: "file", name: "repo.zip", path: saved }]);
   await flush();
-  const shown = () => f.selections.at(-1)!.thread.turns[0]!.items[0]!;
+  const shown = () => f.selections.at(-1)!.thread.turns[0].items[0];
   assert.equal(f.submits.length, 0, "nothing sends before the file is delivered");
   assert.equal(getWorkbenchInputState(shown())?.kind === "optimistic" && getWorkbenchInputState(shown())?.status, "uploading");
   f.deliverFiles();

@@ -281,8 +281,8 @@ test("plan-selected release passes its edits to the workspace owner and tells th
   assert.equal(response.ok, true, await response.text());
   assert.deepEqual(captured!.fromPlan, fromPlan);
   assert.equal(notices.length, 1);
-  assert.match(notices[0]!, /extra\.txt/u);
-  assert.match(notices[0]!, /keep\.txt/u);
+  assert.match(notices[0], /extra\.txt/u);
+  assert.match(notices[0], /keep\.txt/u);
 });
 
 test("a thread with no Git arc identity for the repository gets a typed rejection tools can match", async () => {
@@ -438,8 +438,8 @@ test("conflicted unstash passively informs the owner without changing the succes
   assert.equal((await response.json() as { conflictedPaths: string[] }).conflictedPaths.length, 1);
   assert.equal(admitted.length, 1);
   assert.equal(admitted[0]?.threadId, wbThreadId("codex", "thread"));
-  assert.match(admitted[0]!.text, /conflict/u);
-  assert.doesNotMatch(admitted[0]!.text, /selected\.txt/u);
+  assert.match(admitted[0].text, /conflict/u);
+  assert.doesNotMatch(admitted[0].text, /selected\.txt/u);
 
   admission = "failed";
   assert.equal((await feature.executeRequest(request)).ok, true);
@@ -1728,7 +1728,7 @@ test("nested worktree registries resolve owners bound at the containing checkout
     settleThreadRelocation: async () => { throw new Error("Git fixtures never relocate."); },
     // Like the identity database, a canonical thread scoped to another project rejects instead of resolving to null.
     resolveThreadIdentity: async input => {
-      const found = records.find(candidate => candidate.threadId === input.threadId || candidate.bindings[0]!.nativeThreadId === input.threadId);
+      const found = records.find(candidate => candidate.threadId === input.threadId || candidate.bindings[0].nativeThreadId === input.threadId);
       if (found && input.projectId && found.projectId !== input.projectId) throw new Error("Workbench thread does not belong to the requested project.");
       return found ?? null;
     },
@@ -1740,7 +1740,7 @@ test("nested worktree registries resolve owners bound at the containing checkout
   const projects = new Map([[main, "main"], [lab, "lab"], [outside, "outside"]]);
   const feature = waitFeature({
     identities,
-    resolveProjectFromCwd: async (cwd: string) => ({ cwd, project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse(projects.get(cwd)!) } }),
+    resolveProjectFromCwd: async (cwd: string) => ({ cwd, project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse(projects.get(cwd)) } }),
   });
   const owner = async (threadId: string) => await feature.resolveThreadIdentity({ repositoryRoot: lab, threadId });
   assert.deepEqual(await owner("main-thread"), { threadId: wbThreadId("codex", "main-thread", "main") });

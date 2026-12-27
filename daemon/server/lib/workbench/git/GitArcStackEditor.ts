@@ -126,7 +126,7 @@ export default class GitArcStackEditor {
       const targetIndex = located.get(into)!;
       const sourceProposal = byId.get(source)!;
       // A same-layer fold cannot conflict, and an unsealed source off the old top has no base holding moved hunks.
-      const residualFits = targetIndex > sourceIndex || Boolean(groups[sourceIndex]!.layer) || sourceProposal.metadata.baseCommit === oldTop;
+      const residualFits = targetIndex > sourceIndex || Boolean(groups[sourceIndex].layer) || sourceProposal.metadata.baseCommit === oldTop;
       folds.set(source, {
         into, partial: Boolean(edit.partial) && sourceIndex !== targetIndex && residualFits, proposalId: source, retracted: new Set(), sourceIndex, targetIndex,
       });
@@ -175,7 +175,7 @@ export default class GitArcStackEditor {
       const stacked = async (tip: string | null, proposals: ReadonlyArray<{ paths: string[]; tree: string }>) => (
         await this.repository.writeTreeWithPathSources(tip, proposals.map(({ paths, tree }) => ({ paths, source: tree })))
       ).tree;
-      const before = await stacked(oldTop, groups[top]!.proposals.filter(proposal => !isCopy(proposal, top)).map(({ metadata, tree }) => ({ paths: metadata.paths, tree })));
+      const before = await stacked(oldTop, groups[top].proposals.filter(proposal => !isCopy(proposal, top)).map(({ metadata, tree }) => ({ paths: metadata.paths, tree })));
       const after = await stacked(pass.topLayerTip, pass.rebuilt.filter(({ proposal }) => located.get(proposal.metadata.proposalId) === top));
       const changed = await this.repository.listAllChangedPaths(before, after);
       if (changed.length) {
@@ -217,7 +217,7 @@ export default class GitArcStackEditor {
     const mapIds = (ids: readonly string[]) => ids.flatMap(id => fullyMoved.has(id) ? [] : [replace.get(id) ?? id]);
     const proposalIds = mapIds(entry.proposalIds ?? []);
     for (const [from, to] of replace) if (!storedIds.has(from) && !proposalIds.includes(to)) proposalIds.push(to);
-    const stackTip = pass.layerCommits.size || groups[startIndex]!.layer ? pass.topLayerTip : entry.stackTip ?? null;
+    const stackTip = pass.layerCommits.size || groups[startIndex].layer ? pass.topLayerTip : entry.stackTip ?? null;
     const guards = new GitArcPathSet(getGitArcLiveClaimPaths(entry));
     const releasedClaims = [...new Set(pass.released)].filter(candidate => guards.covers(candidate)).sort();
     if (edit.dryRun) return { dryRun: true, layers: pass.resultLayers, proposals: outcomes, releasedClaims, replacements: new Map(), stackTip };

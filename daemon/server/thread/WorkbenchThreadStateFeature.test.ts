@@ -223,7 +223,7 @@ test("project reads reject unknown owners before loading or writing state", asyn
     database,
     getProjectCatalog: () => ({
       ...discoveredProject("C:/project"),
-      data: [{ ...discoveredProject("C:/project").data[0]!, kind: "daemon" }],
+      data: [{ ...discoveredProject("C:/project").data[0], kind: "daemon" }],
       aliases: [{ alias: "old/project", projectId }],
     }),
     gitArcs: {
@@ -277,7 +277,7 @@ test("Workbench Library threads project their Git arc proposals", async () => {
     database: createThreadStateDatabase("C:/library", [["thread", "codex"]]),
     getProjectCatalog: () => ({
       ...discoveredProject("C:/library"),
-      data: [{ ...discoveredProject("C:/library").data[0]!, kind: "workbench-library" }],
+      data: [{ ...discoveredProject("C:/library").data[0], kind: "workbench-library" }],
     }),
     gitArcs: { ...noGitArcs, findLifecycleState: async () => lifecycle },
     listSubagents: async () => ({ subagents: [] }),

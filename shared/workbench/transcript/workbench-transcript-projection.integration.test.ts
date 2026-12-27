@@ -302,7 +302,7 @@ test("real SQLite rows project the renderer facts used by current command, file,
       threadId: "thread",
       turnId: "turn-1",
     }]);
-    const projected = result.data.turns[0]!.items;
+    const projected = result.data.turns[0].items;
     assert.deepEqual(projected.find(({ id }) => id === itemId("reasoning")), {
       content: [],
       id: itemId("reasoning"),
@@ -515,7 +515,7 @@ test("projection reads an augmentation collection linearly as item count grows",
     snapshot.rows.threadItemAssistantMessages = new Proxy(assistantMessages, {
       get(target, property, receiver) {
         if (typeof property === "string" && /^\d+$/u.test(property)) rowReads += 1;
-        return Reflect.get(target, property, receiver);
+        return Reflect.get(target, property, receiver) as unknown;
       },
     });
 

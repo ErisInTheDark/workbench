@@ -114,7 +114,7 @@ function analyseHunk(hunk: UnifiedDiffHunk, index: number, file: ReturnType<type
     reason: old.invalid || next.invalid ? "Invalid final-newline evidence."
       : before.length || after.length ? "Repeated or conflicting contextual matches." : "No complete contextual match.",
   };
-  const start = (applied ? after : before)[0]!;
+  const start = (applied ? after : before)[0];
   return {
     ...base,
     additions: applied ? hunk.lines.filter(({ type }) => type === "addition").length : 0,
@@ -134,8 +134,8 @@ function analyseUpdate(diff: string, text: string): FileChangeAnalysis {
   const conflicts = new Set<number>();
   for (let left = 0; left < hunks.length; left += 1) {
     for (let right = left + 1; right < hunks.length; right += 1) {
-      const before = hunks[left]!;
-      const after = hunks[right]!;
+      const before = hunks[left];
+      const after = hunks[right];
       if (before.currentEnd !== null && after.currentStart !== null && before.currentEnd >= after.currentStart) {
         conflicts.add(left);
         conflicts.add(right);
@@ -144,7 +144,7 @@ function analyseUpdate(diff: string, text: string): FileChangeAnalysis {
   }
   for (const index of conflicts) {
     hunks[index] = {
-      ...hunks[index]!, additions: 0, deletions: 0, currentStart: null, currentEnd: null,
+      ...hunks[index], additions: 0, deletions: 0, currentStart: null, currentEnd: null,
       outcome: "uncertain", reason: "Hunk evidence overlaps or appears out of order.",
     };
   }

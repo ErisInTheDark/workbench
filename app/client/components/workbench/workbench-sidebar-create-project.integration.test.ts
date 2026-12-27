@@ -44,7 +44,7 @@ test("persisted creation history survives browsing other selected projects and r
   const save = (project: typeof logicalA) => {
     const id = crypto.randomUUID();
     return repository.mutate({ kind: "putDraft", expectedRevision: null, draft: {
-      id, logicalProjectId: project.id, target: project.locations[0]!.target,
+      id, logicalProjectId: project.id, target: project.locations[0].target,
       prompt: "create", selection, updatedAt: 1,
     } }).drafts.find(draft => draft.id === id)!;
   };
@@ -67,7 +67,7 @@ test("persisted creation history survives browsing other selected projects and r
         selectedProjectIds,
       });
       assert.equal(resolved?.project.id, expected.id, "browsing cannot replace the last successfully created project");
-      assert.deepEqual(resolved.location, expected.locations[0]!.target);
+      assert.deepEqual(resolved.location, expected.locations[0].target);
       const current = withProjectSelection(createLogicalExistingThreadRoute(null, {
         kind: "provider", threadId: WorkbenchThreadIdSchema.parse(crypto.randomUUID()),
       }), selectedProjectIds);

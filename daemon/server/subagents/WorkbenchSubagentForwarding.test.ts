@@ -47,12 +47,12 @@ test("forwarding switches a child to the default workflow once, and taking it ba
   await flush();
   assert.deepEqual(events, ["reset:kiko", "switch:kiko:default:-"]);
   assert.equal(notices.length, 1);
-  assert.match(notices[0]!.text, /now forwarded[^]*default workflow text$/u);
+  assert.match(notices[0].text, /now forwarded[^]*default workflow text$/u);
   told = noticed();
   publish("kiko", false);
   await told;
   assert.deepEqual(events.slice(2), ["reset:kiko", "switch:kiko:subagent:kiko"], "the subagent workflow names the child");
-  assert.match(notices[1]!.text, /no longer forwarded[^]*subagent workflow text$/u);
+  assert.match(notices[1].text, /no longer forwarded[^]*subagent workflow text$/u);
 });
 
 test("a reload's first sighting switches only a forwarded child still on the subagent workflow; settled children are skipped", async () => {
@@ -80,7 +80,7 @@ test("a child whose parent lives elsewhere keeps the default workflow and is onl
   await flush();
   assert.deepEqual(events, [], "handover never crosses folders, so its workflow stays the default one");
   assert.equal(notices.length, 2);
-  assert.match(notices[0]!.text, /now forwarded/u);
-  assert.doesNotMatch(notices[0]!.text, /workflow text/u);
-  assert.match(notices[1]!.text, /no longer forwarded/u);
+  assert.match(notices[0].text, /now forwarded/u);
+  assert.doesNotMatch(notices[0].text, /workflow text/u);
+  assert.match(notices[1].text, /no longer forwarded/u);
 });

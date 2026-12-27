@@ -329,11 +329,11 @@ test("a long wait is reported once with holder and waiter sites, and keeps waiti
   await settle();
   assert.equal(scheduled.length, 1);
   now = 61_000;
-  scheduled[0]!();
+  scheduled[0]();
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0]!.subject!, /^read .*repo/u);
-  assert.equal(warnings[0]!.elapsedMs, 61_000);
-  assert.match(warnings[0]!.trace!, /held write for 61s at:\n[^\n]*holdRepositories/u);
+  assert.match(warnings[0].subject!, /^read .*repo/u);
+  assert.equal(warnings[0].elapsedMs, 61_000);
+  assert.match(warnings[0].trace!, /held write for 61s at:\n[^\n]*holdRepositories/u);
   held.open();
   assert.equal(await waiter, "granted");
   await holder;
@@ -358,8 +358,8 @@ test("a long wait names each holder's tracked operation and what it has done so 
   const waiter = coordinator.run("repo", async () => "granted");
   await settle();
   now = 61_000;
-  scheduled[0]!();
-  assert.match(warnings[0]!.trace!, /held read for 61s by arc arcHeld \(thread holder01\) \[git: 1 run[^\]]*\] at:/u);
+  scheduled[0]();
+  assert.match(warnings[0].trace!, /held read for 61s by arc arcHeld \(thread holder01\) \[git: 1 run[^\]]*\] at:/u);
   held.open();
   assert.equal(await waiter, "granted");
   await holding.completion;

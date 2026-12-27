@@ -121,7 +121,7 @@ test("owner lookups stay linear as displays observe many threads", () => {
   assert.ok(snapshotReads <= ids.length * 3, `${snapshotReads} snapshot reads for ${ids.length} observes`);
   assert.ok(presentationReads <= ids.length * 3, `${presentationReads} presentation reads for ${ids.length} observes`);
   snapshotReads = 0;
-  identityChanged.get(ids[0]!)!();
+  identityChanged.get(ids[0])!();
   assert.ok(snapshotReads <= 3, `one thread's identity change read ${snapshotReads} snapshots`);
   owner.dispose();
 });

@@ -41,7 +41,7 @@ function translatePattern(pattern: string) {
   let source = pattern.replace(/\(\?P</gu, "(?<");
   const leading = /^\(\?([a-zA-Z]+)\)/u.exec(source);
   if (leading) {
-    const flags = leading[1]!;
+    const flags = leading[1];
     if (/[^ims]/u.test(flags)) throw new RipgrepPatternError(`Unsupported inline flags (?${flags}); only i, m and s are available.`);
     source = `(?${flags}:${source.slice(leading[0].length)})`;
   }
@@ -69,7 +69,7 @@ function lineAt(starts: readonly number[], offset: number) {
   let high = starts.length - 1;
   while (low < high) {
     const middle = (low + high + 1) >> 1;
-    if (starts[middle]! <= offset) low = middle;
+    if (starts[middle] <= offset) low = middle;
     else high = middle - 1;
   }
   return low;
@@ -146,7 +146,7 @@ export function compileRipgrepMatcher(query: RipgrepQuery): RipgrepMatcher {
         existing.count += 1;
       } else {
         if (byLine.size >= limit) break;
-        byLine.set(first, { line: first, column: start - starts[first]! + 1, texts: [match[0]], count: 1 });
+        byLine.set(first, { line: first, column: start - starts[first] + 1, texts: [match[0]], count: 1 });
       }
       for (let line = first + 1; line <= last && line < lines.length; line += 1) {
         if (!byLine.has(line)) byLine.set(line, { line, column: 1, texts: [], count: 0 });

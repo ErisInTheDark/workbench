@@ -127,7 +127,7 @@ test("a sweep packs every loose object; expiry then drops only what nothing name
 
   const now = Date.now();
   await maintainGitObjectsIfDue(root, { now });
-  for (const id of [history[0]!, ...linkedArc, stale]) {
+  for (const id of [history[0], ...linkedArc, stale]) {
     assert.equal(await present(git, id), true);
     assert.equal(await exists(looseObject(gitDir, id)), false);
   }

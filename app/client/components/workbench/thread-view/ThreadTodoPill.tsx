@@ -21,7 +21,7 @@ export default function ThreadTodoPill({ id, onRemove, removeLabel, required, te
   /** Absent for a removal, which knows only the id. */
   text?: string;
 }) {
-  const label = text ? (workbenchThreadTodoTitle(text) ?? text.split("\n")[0]!).replace(/[*_`~]+/gu, "") : "";
+  const label = text ? (workbenchThreadTodoTitle(text) ?? text.split("\n")[0]).replace(/[*_`~]+/gu, "") : "";
   return (
     <WorkbenchPill
       className={TONE}

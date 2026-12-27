@@ -48,7 +48,7 @@ function lines(socket: Socket) {
 }
 
 async function connectRelay(admission: SandboxRelayAdmission, token?: string) {
-  const config = JSON.parse(admission.env[RELAY_ENV_KEY]!) as { broker: string; token: string };
+  const config = JSON.parse(admission.env[RELAY_ENV_KEY]) as { broker: string; token: string };
   const port = Number(config.broker.split(":")[1]);
   const socket = connect(port, "127.0.0.1");
   await once(socket, "connect");
@@ -156,5 +156,5 @@ test("an unavailable relay sidecar leaves commands unwrapped and is reported onc
   assert.equal(await h.broker.admit(["true"]), null);
   assert.equal(await h.broker.admit(["true"]), null);
   assert.equal(h.errors.length, 1);
-  assert.match(h.errors[0]!, /rebuild the bundled executable/u);
+  assert.match(h.errors[0], /rebuild the bundled executable/u);
 });

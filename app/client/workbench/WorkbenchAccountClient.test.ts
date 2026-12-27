@@ -56,7 +56,7 @@ test("model reads reuse the owned cache until force refresh", async () => {
   const reads: WorkbenchModelOption[][] = [[model("first")], [model("second")]];
   let readCount = 0;
   const client = new WorkbenchAccountClient({
-    listModels: async () => reads[readCount++]!,
+    listModels: async () => reads[readCount++],
     observeRateLimits: unusedLimits,
   });
 
@@ -168,7 +168,7 @@ test("watched providers hold one daemon observation each, keep the last limits t
   client.watchRateLimits("codex");
   assert.equal(observations.length, 3);
   client.dispose();
-  assert.ok(observations[2]!.released);
+  assert.ok(observations[2].released);
 });
 
 function watched(now: () => number) {

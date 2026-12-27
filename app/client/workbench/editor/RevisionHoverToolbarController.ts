@@ -220,7 +220,7 @@ function RevisionHoverToolbarController(
 
     const caretMarker = document.createElement("span");
     caretMarker.hidden = true;
-    targets[0]!.parentNode!.insertBefore(caretMarker, targets[0]!);
+    targets[0].parentNode!.insertBefore(caretMarker, targets[0]);
 
     onSyncEditorAfterStructuralChange(() => {
       for (const target of targets) {

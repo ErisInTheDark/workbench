@@ -416,8 +416,8 @@ test("opening an existing browser database backs it up before upgrading", async 
   old.close();
   assert.equal(globalPreference(records(await registry.readBrowser(BROWSER_A)), "theme")?.preference.value, "retained");
   const backups = path.join(browserDirectory, "backups", path.basename(databasePath));
-  const files = await fs.readdir(backups).catch(error => {
-    if (error.code === "ENOENT") return [];
+  const files = await fs.readdir(backups).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   });
   assert.equal(files.length, 1, "lazy browser opening must preserve its pre-upgrade database");

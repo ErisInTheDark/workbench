@@ -42,9 +42,9 @@ function samePath(left: string, right: string) {
 function ancestorPaths(path: string) {
   const drive = /^([A-Za-z]:)(?:[\\/]|$)/u.exec(path);
   const separator = drive ? "\\" : "/";
-  const segments = (drive ? path.slice(drive[1]!.length) : path).split(/[\\/]+/u).filter(Boolean);
+  const segments = (drive ? path.slice(drive[1].length) : path).split(/[\\/]+/u).filter(Boolean);
   const paths = [drive ? `${drive[1]}\\` : "/"];
-  let current = drive ? drive[1]! : "";
+  let current = drive ? drive[1] : "";
   for (const segment of segments) {
     current = `${current}${separator}${segment}`;
     paths.push(current);
@@ -61,7 +61,7 @@ export function displayFolderPath(path: string) {
   const drive = /^([A-Za-z]):(?:[\\/](.*))?$/u.exec(path);
   if (!drive) return path.replace(/\\/gu, "/");
   const rest = (drive[2] ?? "").replace(/\\/gu, "/").replace(/\/+$/u, "");
-  return `/${drive[1]!.toLowerCase()}${rest ? `/${rest}` : ""}`;
+  return `/${drive[1].toLowerCase()}${rest ? `/${rest}` : ""}`;
 }
 
 export namespace FolderPickerState {

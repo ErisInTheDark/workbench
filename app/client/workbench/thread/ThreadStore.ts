@@ -177,8 +177,8 @@ export interface ThreadStoreActions {
   submitDraft(input: UserInput[], submit: (accept: () => void) => Promise<boolean>, options?: { stayInCreate?: boolean }): Promise<boolean>;
   stop(): Promise<void>;
   compact(): Promise<void>;
-  resendSteer(itemId: string): Promise<void>;
-  dismissSteer(itemId: string): Promise<void>;
+  resendSteer: (itemId: string) => Promise<void>;
+  dismissSteer: (itemId: string) => Promise<void>;
   stopCall(itemId: string): Promise<void>;
   /** Start a wb shell waiting in the expensive queue now, as though it was never expensive. */
   startShellNow(itemId: string): Promise<void>;
@@ -187,7 +187,7 @@ export interface ThreadStoreActions {
   /** Make a sidebar thread this thread's promote item promoted its subagent again. */
   takeBackPromotedSubagent(itemId: string, childThreadId: string): Promise<void>;
   /** Lists the family's settled subagents active since `since` (epoch ms); 0 lists every one. */
-  showSettledSubagentsSince(since: number): void;
+  showSettledSubagentsSince: (since: number) => void;
   /** Answers the pending questionnaire, or the open background questionnaire `requestKey` names. */
   submitQuestionnaire(response: WorkbenchUserInputResponse, options?: WorkbenchSubmitUserInputRequestOptions & { requestKey?: string }): Promise<void>;
   /** Sets an open background questionnaire aside unanswered, dismissed or kept as a thread todo carrying `todo`. */
@@ -201,12 +201,12 @@ export interface ThreadStoreActions {
   changeServiceTier(value: string | null): void;
   changeSettings(value: Parameters<WorkbenchControls["setCurrentThreadComposerSettings"]>[1]): void;
   /** Loads one older turn window; resolves with the newly loaded turn ids, or null when nothing loaded. */
-  loadOlder(): Promise<readonly string[] | null>;
+  loadOlder: () => Promise<readonly string[] | null>;
   /**
    * Loads history at a place inside one unloaded gap, or around one item. Resolves once the read answered: an item
    * target with the loaded item that draws at its place (itself unless hidden), anything else with null.
    */
-  loadHistoryAt(target: WorkspaceTranscriptDemandTarget): Promise<string | null>;
+  loadHistoryAt: (target: WorkspaceTranscriptDemandTarget) => Promise<string | null>;
   /** Demands one Git arc proposal card, or one read variant of it, until released. */
   observeGitArcProposal(proposalId: string, variant?: ThreadGitArcProposalVariant): () => void;
   /** Demands the active claim's change state until released. */
@@ -215,15 +215,15 @@ export interface ThreadStoreActions {
   refreshGitArcClaimChanges(): void;
   /** Cancels and suspends the claim comparison while a claim mutation runs, so the mutation never waits behind it. */
   holdGitArcClaimChanges(): () => void;
-  setGoal(objective: string): Promise<void>;
-  clearGoal(): Promise<void>;
-  deactivateSkill(path: string): Promise<void>;
-  addTodo(text: string, required: boolean): Promise<void>;
+  setGoal: (objective: string) => Promise<void>;
+  clearGoal: () => Promise<void>;
+  deactivateSkill: (path: string) => Promise<void>;
+  addTodo: (text: string, required: boolean) => Promise<void>;
   removeTodo(id: number): Promise<void>;
   setTodoRequired(id: number, required: boolean): Promise<void>;
   setTodoText(id: number, text: string): Promise<void>;
   /** The thread stops addressing these reports in one write; the reports stay with their machines. */
-  detachAddressedFeedback(reports: readonly { daemonId: string; id: number }[]): Promise<void>;
+  detachAddressedFeedback: (reports: readonly { daemonId: string; id: number }[]) => Promise<void>;
   /** Runs a pending slice as a locked subagent on the profile, with the user's brief. */
   startTaskSlice(sliceId: string, profileId: string, brief: string): Promise<void>;
   stopTaskSliceRun(sliceId: string): Promise<void>;

@@ -213,7 +213,7 @@ test("activated skill bodies are filtered fresh from disk and pinned as the thre
   assert.doesNotMatch(catalog, /INACTIVE BRAINSTORM BODY|\nname: iterate\n|<skill filename=/u);
   assert.ok(catalog.includes('<skill name="iterate" trigger="Use when the user says /iterate &amp; the project allows it.">'));
   assert.equal(pins.length, 1);
-  assert.ok("skills" in pins[0]!.pin && pins[0]!.pin.skills.length === 1);
+  assert.ok("skills" in pins[0].pin && pins[0].pin.skills.length === 1);
 
   await fs.writeFile(iterate, skill("iterate", "Use when the user says /iterate.", "REVISED ITERATE BODY"), "utf8");
   const revised = await owner.skills(request, [iterate]) ?? "";

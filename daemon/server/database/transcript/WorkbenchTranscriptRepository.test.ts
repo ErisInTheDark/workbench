@@ -307,13 +307,13 @@ test("settlement publishes only affected bodies, including augmentation replacem
     const settlement = repository.settle([item("reasoning-50", "updated")]);
     assert.ok(settlement.changes, "settlement must carry committed changes, not require a window reread");
     assert.equal(settlement.changes.length, 1);
-    const change = settlement.changes[0]!;
+    const change = settlement.changes[0];
     assert.deepEqual(rootsWithReferences(change.snapshot).map(row => row.reference), ["reasoning-50"]);
     const projected = projectWorkbenchTranscriptItems(change.snapshot.rows);
     assert.equal(projected.success, true);
     if (projected.success) {
       assert.equal(projected.data.length, 1);
-      const updated = projected.data[0]!.item;
+      const updated = projected.data[0].item;
       assert.equal(updated.type, "reasoning");
       if (updated.type === "reasoning") assert.deepEqual(updated.summary, ["updated"]);
     }
@@ -433,8 +433,8 @@ test("body recording reuses admitted identities and keeps provisional source reu
       threadId: fixtureIdentityValues.WorkbenchThreadId["thread"], sources: [{ turnId: fixtureIdentityValues.WorkbenchTurnId["second"], reference: "bad", kind: "stable" }],
     });
     assert.throws(() => repository.settle([{
-      ...observations[1]!, publicItemId: failedIdentity.itemId, itemPosition: -1,
-      item: { ...observations[1]!.item, id: "bad" },
+      ...observations[1], publicItemId: failedIdentity.itemId, itemPosition: -1,
+      item: { ...observations[1].item, id: "bad" },
     }]));
     assert.equal(identities.resolve({ threadId: fixtureIdentityValues.WorkbenchThreadId["thread"], itemId: failedIdentity.itemId })?.itemId, failedIdentity.itemId);
     assert.deepEqual(repository.read({ threadId: "thread", turnLimit: 2 }), afterReread);
@@ -602,7 +602,7 @@ test("patch observations retain partial evidence and failed feedback through ech
       const projection = projectWorkbenchTranscriptItems(snapshot.rows);
       assert.ok(projection.success);
       assert.equal(projection.data.length, 1);
-      return projection.data[0]!.item;
+      return projection.data[0].item;
     };
       assert.deepEqual(withoutItemId(readItem()), withoutItemId(item), "initial enrichment");
     const native: WorkbenchFileChangeItem = {
@@ -635,7 +635,7 @@ test("native output content and queue acceptance survive echoes and omitted prov
     const snapshot = repository.read({ threadId: "thread", turnLimit: 1 })!;
     const projected = projectWorkbenchTranscriptItems(snapshot.rows);
     assert.ok(projected.success);
-    assert.deepEqual(withoutItemId(projected.data[0]!.item), withoutItemId(item));
+    assert.deepEqual(withoutItemId(projected.data[0].item), withoutItemId(item));
     const originalRoot = snapshot.rows.threadItems[0]!;
     const { workbenchInjectionAcceptedAt: _, ...native } = item;
     repository.settle([providerTurnScope([turnObservation("turn", 0), { ...observation, item: native }], ["turn"])]);
@@ -646,7 +646,7 @@ test("native output content and queue acceptance survive echoes and omitted prov
     ]);
     const afterProjection = projectWorkbenchTranscriptItems(after.rows);
     assert.ok(afterProjection.success);
-    assert.deepEqual(withoutItemId(afterProjection.data[0]!.item), withoutItemId(item));
+    assert.deepEqual(withoutItemId(afterProjection.data[0].item), withoutItemId(item));
   } finally {
     database.close();
   }
@@ -673,7 +673,7 @@ test("selected legacy opaque outputs become supported without losing identity or
       rootsWithReferences(original).map(({ id, reference, item_position }) => ({ id, reference, item_position })));
     const projected = projectWorkbenchTranscriptItems(after.rows);
     assert.ok(projected.success);
-    assert.deepEqual(withoutItemId(projected.data[0]!.item), withoutItemId(supported));
+    assert.deepEqual(withoutItemId(projected.data[0].item), withoutItemId(supported));
     assert.equal(projected.data[1]?.item.type, "generic");
   } finally {
     database.close();
@@ -1239,7 +1239,7 @@ test("source replacement keeps canonical identity and Browse enrichment while re
     repository.settle([{
       ...browseObservation,
       asset: { ...browseAsset, storageKey: canonicalAssetUrl },
-      entry: { ...browseObservation.entry, threadId: identity.threadId, turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse(converted.turns[0]!.id), assetUrl: canonicalAssetUrl },
+      entry: { ...browseObservation.entry, threadId: identity.threadId, turnId: fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse(converted.turns[0].id), assetUrl: canonicalAssetUrl },
     }]);
     const repeated = repository.read({ threadId: identity.threadId, turnLimit: 10 });
     assert.ok(repeated);
@@ -1554,7 +1554,7 @@ test("held steers persist outside the transcript, never fall back to pending, en
     assert.equal(projected.success, true);
     if (!projected.success) throw new Error("Held steer projection failed.");
     assert.deepEqual(projected.data.map(({ item }) => item.id), [delivered]);
-    const item = projected.data[0]!.item;
+    const item = projected.data[0].item;
     assert.deepEqual(item.type === "userMessage" ? getWorkbenchInputState(item) : null, { kind: "steer", status: "sent" });
   } finally {
     database.close();
@@ -1867,7 +1867,7 @@ test("retains callable grouping, provider metadata and recorded CLI arguments bu
     repository.settle([threadObservation(), turnObservation("turn", 0), item]);
     const projection = projectWorkbenchTranscript(repository.read({ threadId: "thread", turnLimit: 1 })!);
     assert.ok(projection.success);
-    const actual = projection.data.turns[0]!.items[0]!;
+    const actual = projection.data.turns[0].items[0];
     assert.equal(actual.type, "dynamicToolCall");
     if (actual.type !== "dynamicToolCall") assert.fail("missing native tool");
     assert.equal(actual.toolCallGroupId, "parent");
@@ -1887,7 +1887,7 @@ test("retains callable grouping, provider metadata and recorded CLI arguments bu
     const reopened = new WorkbenchTranscriptRepository(database);
     const reread = projectWorkbenchTranscript(reopened.read({ threadId: "thread", turnLimit: 1 })!);
     assert.ok(reread.success);
-    const retained = reread.data.turns[0]!.items.find(candidate => candidate.type === "mcpToolCall");
+    const retained = reread.data.turns[0].items.find(candidate => candidate.type === "mcpToolCall");
     assert.ok(retained?.type === "mcpToolCall");
     assert.deepEqual(retained.result, result);
     assert.equal(retained.toolCallGroupId, "parent");
@@ -3615,7 +3615,7 @@ test("agent messages held for the user survive a restart's abandoned-hold sweep 
       [`${HELD_STEER_ENTRY_PREFIXES.agentHold}one:pending`, `${HELD_STEER_ENTRY_PREFIXES.agentHold}two:pending`, "stale:interrupted"]);
     assert.deepEqual(repository.readAbandonedHoldThreadIds(200), []);
     repository.settle([{ kind: "steer", entry: { ...held(`${HELD_STEER_ENTRY_PREFIXES.agentHold}one`, 110), status: "dismissed", resolvedAt: 300 },
-      publicItemId: fixtureIdentitySchemas.WorkbenchItemIdSchema.parse(heldSteerRows(database)[0]!.public_id), observedAt: 300 }]);
+      publicItemId: fixtureIdentitySchemas.WorkbenchItemIdSchema.parse(heldSteerRows(database)[0].public_id), observedAt: 300 }]);
     assert.equal(repository.countHeldAgentMessages(thread), 1);
   } finally {
     database.close();

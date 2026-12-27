@@ -89,7 +89,7 @@ function start(request: Extract<GitProcessWorkerRequest, { kind: "open" | "run" 
   child.stdout.on("data", (chunk: Buffer) => {
     if (request.kind === "open") {
       const data = bytes(chunk);
-      post({ kind: "chunk", id: request.id, data }, [data.buffer as ArrayBuffer]);
+      post({ kind: "chunk", id: request.id, data }, [data.buffer]);
       return;
     }
     size += chunk.byteLength;
@@ -111,7 +111,7 @@ function start(request: Extract<GitProcessWorkerRequest, { kind: "open" | "run" 
     post({
       kind: "result", id: request.id, code, signal, overflow,
       stdout: out, stderr: Buffer.concat(stderr).toString("utf8"),
-    }, [out.buffer as ArrayBuffer]);
+    }, [out.buffer]);
   });
   child.stdin.on("error", () => { /* An early-exiting git closes stdin; its exit code reports the failure. */ });
   if (request.kind === "run") child.stdin.end(request.input ?? undefined);

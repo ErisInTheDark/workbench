@@ -257,7 +257,7 @@ test("recall shows filed proofs in order, by kind, by ref and by search, without
     assert.match(filtered, /zebrafinding/u);
     assert.doesNotMatch(filtered, /words before filing/u);
 
-    const ref = /<proof-of-work id="ref:([^"]+)"/u.exec(page)![1]!;
+    const ref = /<proof-of-work id="ref:([^"]+)"/u.exec(page)![1];
     assert.match(await (await harness.get({ around: ref })).text, /zebrafinding/u);
 
     assert.match(await (await harness.search({ action: "search", query: "zebrafinding" })).text, /<proof-of-work [^>]*>\n[^\n]*zebrafinding/u);

@@ -27,6 +27,6 @@ test("thread fixtures keep their turn and item order and carry item timelines", 
   assert.deepEqual(projection.display.segments.map(segment => [segment.turnId, segment.items.map(item => item.id)]), [
     ["t1", ["a", "b"]], ["t2", []], ["t3", ["c"]],
   ]);
-  assert.deepEqual(projection.turns[0]!.itemTimeline, timeline);
-  assert.deepEqual(projection.turns[2]!.itemTimeline, []);
+  assert.deepEqual(projection.turns[0].itemTimeline, timeline);
+  assert.deepEqual(projection.turns[2].itemTimeline, []);
 });

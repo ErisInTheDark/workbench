@@ -42,16 +42,16 @@ test("structural admission enables every delta without another database lookup",
     resolveTranscriptItemIdentity: async () => { throw new Error("Unexpected live database lookup"); },
   };
   const controller = new WorkbenchTranscriptIdentityController(database);
-  assert.throws(() => controller.itemIdForSource(identity.threadId, identity.sources[0]!), /not been admitted/iu);
+  assert.throws(() => controller.itemIdForSource(identity.threadId, identity.sources[0]), /not been admitted/iu);
   await controller.admit([identity]);
   for (let delta = 0; delta < 20; delta += 1) {
-    assert.equal(controller.itemIdForSource(identity.threadId, identity.sources[0]!), identity.itemId);
+    assert.equal(controller.itemIdForSource(identity.threadId, identity.sources[0]), identity.itemId);
   }
   assert.equal(admissions, 1);
-  assert.throws(() => controller.itemIdForSource(fixtureIdentityValues.WorkbenchThreadId["another-thread"], identity.sources[0]!), /not been admitted/iu);
-  assert.throws(() => controller.itemIdForSource(identity.threadId, { ...identity.sources[0]!, turnId: fixtureIdentityValues.WorkbenchTurnId["another-turn"] }), /not been admitted/iu);
+  assert.throws(() => controller.itemIdForSource(fixtureIdentityValues.WorkbenchThreadId["another-thread"], identity.sources[0]), /not been admitted/iu);
+  assert.throws(() => controller.itemIdForSource(identity.threadId, { ...identity.sources[0], turnId: fixtureIdentityValues.WorkbenchTurnId["another-turn"] }), /not been admitted/iu);
   controller.dispose();
-  assert.throws(() => controller.itemIdForSource(identity.threadId, identity.sources[0]!), /disposed/iu);
+  assert.throws(() => controller.itemIdForSource(identity.threadId, identity.sources[0]), /disposed/iu);
 });
 
 test("threads idle past the window drop out of memory while active threads stay", async () => {
@@ -64,14 +64,14 @@ test("threads idle past the window drop out of memory while active threads stay"
   await controller.admit([identity, other]);
   now = 900;
   // A lookup keeps a thread warm.
-  assert.equal(controller.itemIdForSource(identity.threadId, identity.sources[0]!), identity.itemId);
+  assert.equal(controller.itemIdForSource(identity.threadId, identity.sources[0]), identity.itemId);
   now = 1_500;
   await controller.admit([identity]);
-  assert.equal(controller.findItemIdForSource(other.threadId, other.sources[0]!), undefined);
-  assert.equal(controller.itemIdForSource(identity.threadId, identity.sources[0]!), identity.itemId);
+  assert.equal(controller.findItemIdForSource(other.threadId, other.sources[0]), undefined);
+  assert.equal(controller.itemIdForSource(identity.threadId, identity.sources[0]), identity.itemId);
   // An evicted thread behaves as after a restart: the next admission warms it again.
   await controller.admit([other]);
-  assert.equal(controller.itemIdForSource(other.threadId, other.sources[0]!), other.itemId);
+  assert.equal(controller.itemIdForSource(other.threadId, other.sources[0]), other.itemId);
   controller.dispose();
 });
 
@@ -91,7 +91,7 @@ test("failed or late identity admission cannot become a live mapping", async () 
     resolveTranscriptItemIdentity: async () => null,
   });
   await assert.rejects(failed.admit([identity]), /identity write failed/iu);
-  assert.throws(() => failed.itemIdForSource(identity.threadId, identity.sources[0]!), /not been admitted/iu);
+  assert.throws(() => failed.itemIdForSource(identity.threadId, identity.sources[0]), /not been admitted/iu);
   failed.dispose();
 });
 

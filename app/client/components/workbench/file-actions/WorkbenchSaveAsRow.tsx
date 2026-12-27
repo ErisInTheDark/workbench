@@ -5,7 +5,7 @@
  */
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 
 import type { ProjectLocationReference } from "workbench-shared/workbench/project/project-location";
 import PrimaryButton from "../../ui/PrimaryButton";
@@ -34,7 +34,7 @@ export default function WorkbenchSaveAsRow({ initialPath, location, onCancel, on
   const inputRef = useRef<HTMLInputElement>(null);
   const extension = extensionOf(initialPath);
 
-  async function submit(event: FormEvent) {
+  async function submit(event: SubmitEvent) {
     event.preventDefault();
     const target = path.trim().replace(/^\/+/u, "");
     if (!controls || saving) return;

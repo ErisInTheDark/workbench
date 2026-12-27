@@ -190,7 +190,7 @@ test("a failed provider recovery still answers from stored history and names its
   }, new AbortController().signal);
   const data = await (await run(true)).json() as ReturnType<typeof transcriptPageOutput>;
   assert.equal(data.warnings.length, 1);
-  assert.match(data.warnings[0]!, /settlement failed.*does not belong to its admitted identity/u);
+  assert.match(data.warnings[0], /settlement failed.*does not belong to its admitted identity/u);
   const text = await (await run(false)).text();
   assert.match(text, /does not belong to its admitted identity/u);
 });

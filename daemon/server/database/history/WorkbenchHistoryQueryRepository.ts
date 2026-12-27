@@ -648,7 +648,7 @@ export default class WorkbenchHistoryQueryRepository {
     // Items holding every clause rank first even when no single clause ranked them in its top hits.
     const all = expressions.length > 1
       ? this.scopedHits(query, expressions.map(expression => `(${expression})`).join(" AND "), exclusion, cursor.ceiling)
-      : perClause[0]!;
+      : perClause[0];
     const any = expressions.length > 1
       ? this.scopedHits(query, expressions.map(expression => `(${expression})`).join(" OR "), exclusion, cursor.ceiling).total
       : all.total;
@@ -659,7 +659,7 @@ export default class WorkbenchHistoryQueryRepository {
       let matched = 0;
       let quality = 0;
       for (const [index, clause] of positives.entries()) {
-        const rank = perClause[index]!.hits.get(row.id);
+        const rank = perClause[index].hits.get(row.id);
         if (rank === undefined) {
           if (clause.kind === "phrase") return [];
           continue;
@@ -676,7 +676,7 @@ export default class WorkbenchHistoryQueryRepository {
       partial: any - all.total,
       terms: positives.map((clause, index) => ({
         term: clause.kind === "phrase" ? `"${clause.value}"` : clause.value,
-        hits: perClause[index]!.total,
+        hits: perClause[index].total,
       })),
       corrections,
       indexed: index.progress(),

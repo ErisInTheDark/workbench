@@ -90,10 +90,10 @@ test("submission immediately renders the initial input and connecting activity b
     return admission.promise;
   });
   const pending = store.getSlice("turns");
-  const turn = pending.turns[0]!;
+  const turn = pending.turns[0];
   assert.equal(pending.liveTurnId, turn.id);
   assert.equal(turn.items.length, 1);
-  const message = turn.items[0]!;
+  const message = turn.items[0];
   assert.equal(message.type, "userMessage");
   assert.deepEqual(message.content, input);
   assert.deepEqual(getWorkbenchInputState(message), { kind: "optimistic", placement: "initial", status: "pending" });
@@ -105,9 +105,9 @@ test("submission immediately renders the initial input and connecting activity b
   assert.equal(submissions, 1);
   admission.resolve(true);
   assert.equal(await sending, true);
-  const accepted = store.getSlice("turns").turns[0]!;
-  assert.equal(accepted.items[0]!.id, message.id, "acceptance retains the same message");
-  assert.equal(getWorkbenchInputState(accepted.items[0]!), null, "accepted input no longer has a pending halo");
+  const accepted = store.getSlice("turns").turns[0];
+  assert.equal(accepted.items[0].id, message.id, "acceptance retains the same message");
+  assert.equal(getWorkbenchInputState(accepted.items[0]), null, "accepted input no longer has a pending halo");
   assert.equal(getLiveThreadVerb({ context: { cwd: "." }, pendingUserInputRequest: null, turn: accepted }), "Thinking");
   assert.equal(await store.actions.submitDraft(input, async () => { submissions++; return true; }), false);
   assert.equal(submissions, 1, "an accepted draft cannot launch again");
@@ -119,7 +119,7 @@ test("a launch reads uploading while the app delivers its files, then connecting
   const admission = Promise.withResolvers<boolean>();
   let accept = () => {};
   const sending = store.actions.submitDraft(input, accepted => { accept = accepted; return admission.promise; });
-  const verb = () => getLiveThreadVerb({ context: { cwd: "." }, pendingUserInputRequest: null, turn: store.getSlice("turns").turns[0]! });
+  const verb = () => getLiveThreadVerb({ context: { cwd: "." }, pendingUserInputRequest: null, turn: store.getSlice("turns").turns[0] });
   assert.equal(verb(), "Connecting");
   setUploading(true);
   assert.equal(verb(), "Uploading");
@@ -127,7 +127,7 @@ test("a launch reads uploading while the app delivers its files, then connecting
   assert.equal(verb(), "Connecting");
   accept();
   setUploading(true);
-  assert.equal(getWorkbenchInputState(store.getSlice("turns").turns[0]!.items[0]!), null, "an accepted launch keeps no upload state");
+  assert.equal(getWorkbenchInputState(store.getSlice("turns").turns[0].items[0]), null, "an accepted launch keeps no upload state");
   admission.resolve(true);
   assert.equal(await sending, true);
 });
@@ -161,8 +161,8 @@ test("provider acceptance clears pending decoration before draft cleanup complet
   });
   try {
     accept();
-    const turn = store.getSlice("turns").turns[0]!;
-    assert.equal(getWorkbenchInputState(turn.items[0]!), null);
+    const turn = store.getSlice("turns").turns[0];
+    assert.equal(getWorkbenchInputState(turn.items[0]), null);
     assert.equal(getLiveThreadVerb({ context: { cwd: "." }, pendingUserInputRequest: null, turn }), "Thinking");
   } finally {
     cleanup.resolve(true);
@@ -195,7 +195,7 @@ for (const failure of ["rejected", "not-sent"] as const) {
     context.after(() => store.dispose());
     const admission = Promise.withResolvers<boolean>();
     const sending = store.actions.submitDraft(input, () => admission.promise);
-    const original = store.getSlice("turns").turns[0]!;
+    const original = store.getSlice("turns").turns[0];
     if (failure === "rejected") {
       const rejected = assert.rejects(sending, /save failed/);
       admission.reject(new Error("save failed"));
@@ -208,6 +208,6 @@ for (const failure of ["rejected", "not-sent"] as const) {
     assert.equal(store.getSlice("turns").liveTurnId, null);
     assert.equal(store.getSlice("summary").draftDocument?.isDraft, true);
     assert.equal(await store.actions.submitDraft(input, async () => true), true);
-    assert.notEqual(store.getSlice("turns").turns[0]!.id, original.id);
+    assert.notEqual(store.getSlice("turns").turns[0].id, original.id);
   });
 }

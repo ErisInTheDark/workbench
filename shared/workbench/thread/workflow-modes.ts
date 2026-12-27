@@ -135,8 +135,8 @@ export type WorkflowLedgerEntry =
   | { readonly kind: "wait" }
   | { readonly kind: "questionnaire" };
 
-const ParentMessageSchema = z.object({ parent: z.literal(true) }).passthrough();
-const StopSettleSchema = z.object({ settle: z.literal(true) }).passthrough();
+const ParentMessageSchema = z.object({ parent: z.literal(true) }).loose();
+const StopSettleSchema = z.object({ settle: z.literal(true) }).loose();
 
 /** A settle, or a stop asked to settle. */
 export function isSettleCall(tool: string, args: unknown) {
@@ -253,7 +253,7 @@ export function findWorkflowMode(modes: readonly WorkflowMode[], name: string | 
 
 export function currentWorkflowMode(ledger: readonly WorkflowLedgerEntry[]) {
   for (let index = ledger.length - 1; index >= 0; index -= 1) {
-    const entry = ledger[index]!;
+    const entry = ledger[index];
     if (entry.kind === "mode") return entry.mode;
   }
   return null;
@@ -271,7 +271,7 @@ export function awaitsFirstMode(ledger: readonly WorkflowLedgerEntry[], modes: r
 /** The entries after the latest `boundary` entry; null without such an entry. */
 function sinceLatest(ledger: readonly WorkflowLedgerEntry[], boundary: WorkflowLedgerEntry["kind"]) {
   let index = ledger.length - 1;
-  while (index >= 0 && ledger[index]!.kind !== boundary) index -= 1;
+  while (index >= 0 && ledger[index].kind !== boundary) index -= 1;
   return index < 0 ? null : ledger.slice(index + 1);
 }
 
@@ -326,7 +326,7 @@ export function describeCompactionRecovery(proofs: readonly string[]) {
 
 function messagedSinceModeEntry(ledger: readonly WorkflowLedgerEntry[], audience: MessageAudience) {
   for (let index = ledger.length - 1; index >= 0; index -= 1) {
-    const entry = ledger[index]!;
+    const entry = ledger[index];
     if (entry.kind === "message" && entry.audience === audience) return true;
     if (entry.kind === "mode") return false;
   }
@@ -337,7 +337,7 @@ function messagedSinceModeEntry(ledger: readonly WorkflowLedgerEntry[], audience
 function proofsSinceReset(ledger: readonly WorkflowLedgerEntry[], resetOn: readonly string[]) {
   let boundary = ledger.length - 1;
   while (boundary >= 0) {
-    const entry = ledger[boundary]!;
+    const entry = ledger[boundary];
     if (entry.kind === "mode" && resetOn.some(mode => sameMode(mode, entry.mode))) break;
     boundary -= 1;
   }

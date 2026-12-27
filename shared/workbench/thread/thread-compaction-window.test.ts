@@ -56,7 +56,7 @@ test("an unselected window compacts at the model's default; no maximum and no re
 test("the provider's reported window caps the full window, and alone stands in for an unknown model", () => {
   const capped = readCompactionWindow(models, { model: "wide", contextWindowTokens: 800_000 }, 475_000);
   assert.deepEqual(capped, { fullTokens: 475_000, selectedTokens: 800_000 });
-  assert.equal(readCompactionEdge(capped!), 445_000);
+  assert.equal(readCompactionEdge(capped), 445_000);
   assert.deepEqual(readCompactionWindow(models, { model: "wide", contextWindowTokens: 400_000 }, 1_000_000), { fullTokens: 1_000_000, selectedTokens: 400_000 });
   assert.deepEqual(readCompactionWindow(models, { model: "missing", contextWindowTokens: 400_000 }, 475_000), { fullTokens: 475_000, selectedTokens: null },
     "a selection is only a window for a model whose bounds are known");

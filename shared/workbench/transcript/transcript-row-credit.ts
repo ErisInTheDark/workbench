@@ -26,10 +26,10 @@ export function isTranscriptRunItemType(type: string) {
 function* rowStarts(types: readonly string[]) {
   let runIndex = 0;
   for (let index = types.length - 1; index >= 0; index -= 1) {
-    const continuesRun = isTranscriptRunItemType(types[index]!) && index < types.length - 1
-      && isTranscriptRunItemType(types[index + 1]!);
+    const continuesRun = isTranscriptRunItemType(types[index]) && index < types.length - 1
+      && isTranscriptRunItemType(types[index + 1]);
     runIndex = continuesRun ? runIndex + 1 : 0;
-    const startsRow = index === 0 || !isTranscriptRunItemType(types[index]!) || !isTranscriptRunItemType(types[index - 1]!)
+    const startsRow = index === 0 || !isTranscriptRunItemType(types[index]) || !isTranscriptRunItemType(types[index - 1])
       || (runIndex + 1) % RUN_ITEMS_PER_ROW === 0;
     if (startsRow) yield index;
   }

@@ -126,7 +126,7 @@ function mergeQueuedMessages(clientMessageId: string, queued: readonly QueuedThr
   const context = mergeContexts(messages);
   return {
     clientMessageId,
-    intent: messages[0]!.intent,
+    intent: messages[0].intent,
     input: messages.flatMap(message => message.input),
     ...(context ? { context } : {}),
   };

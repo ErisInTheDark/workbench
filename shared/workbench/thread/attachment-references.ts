@@ -30,7 +30,7 @@ export function parseFileAttachmentFrame(text: string): { number: number; name: 
   const match = FILE_FRAME.exec(text);
   if (!match) return null;
   const number = Number(match[1]);
-  return Number.isSafeInteger(number) ? { number, name: unescapeAttribute(match[2]!), path: unescapeAttribute(match[3]!) } : null;
+  return Number.isSafeInteger(number) ? { number, name: unescapeAttribute(match[2]), path: unescapeAttribute(match[3]) } : null;
 }
 
 export interface AttachmentReference {

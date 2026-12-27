@@ -63,7 +63,7 @@ test("one skill's failing part is reported without hiding its other parts or oth
   const extensions = await controller({
     skills: async () => { reads += 1; return [broken, devops]; },
     compileMatchers: async files => {
-      if ((await readFile(files[0]!, "utf8")) === "broken") throw new Error("Unexpected token");
+      if ((await readFile(files[0], "utf8")) === "broken") throw new Error("Unexpected token");
       return { code: "var __wbSkillMcpMatchers = { default: [] };", inputs: [...files] };
     },
   }).extensions("thread");

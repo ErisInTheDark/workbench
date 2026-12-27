@@ -129,22 +129,22 @@ function batchFixture(context: TestContext) {
 test("concurrent reads share one project snapshot and cached summaries need no new snapshot", async context => {
   const f = batchFixture(context);
   f.cache();
-  const values = await Promise.all([f.index.read(f.ids[0]!), f.index.read(f.ids[1]!), f.index.read(f.ids[0]!)]);
+  const values = await Promise.all([f.index.read(f.ids[0]), f.index.read(f.ids[1]), f.index.read(f.ids[0])]);
   assert.deepEqual(f.peeks, [f.firstProject]);
   assert.deepEqual(f.reads, []);
   assert.equal(values[0], values[2]);
   assert.deepEqual(values.slice(0, 2).map(value => value?.summary.row.threadId), f.ids.slice(0, 2));
-  assert.equal(await f.index.read(f.ids[0]!), values[0]);
+  assert.equal(await f.index.read(f.ids[0]), values[0]);
   assert.deepEqual(f.peeks, [f.firstProject]);
 });
 
 test("reads joining a held project share its snapshot without blocking other projects", async context => {
   const f = batchFixture(context);
-  const first = f.index.read(f.ids[0]!);
+  const first = f.index.read(f.ids[0]);
   await f.entered.promise;
-  const joined = f.index.read(f.ids[1]!);
-  const duplicate = f.index.read(f.ids[0]!);
-  const independent = await f.index.read(f.ids[2]!);
+  const joined = f.index.read(f.ids[1]);
+  const duplicate = f.index.read(f.ids[0]);
+  const independent = await f.index.read(f.ids[2]);
   assert.equal(independent?.projectId, f.secondProject);
   f.held.resolve(f.snapshot(f.firstProject));
   const values = await Promise.all([first, joined, duplicate]);
@@ -155,23 +155,23 @@ test("reads joining a held project share its snapshot without blocking other pro
 
 test("a failed project batch rejects its readers and a later read can retry", async context => {
   const f = batchFixture(context);
-  const reads = [f.index.read(f.ids[0]!), f.index.read(f.ids[1]!)];
+  const reads = [f.index.read(f.ids[0]), f.index.read(f.ids[1])];
   const rejected = reads.map(read => assert.rejects(read, /project unavailable/u));
   await f.entered.promise;
   f.held.reject(new Error("project unavailable"));
   await Promise.all(rejected);
   assert.deepEqual(f.reads, [f.firstProject]);
   f.cache();
-  assert.equal((await f.index.read(f.ids[0]!))?.projectId, f.firstProject);
+  assert.equal((await f.index.read(f.ids[0]))?.projectId, f.firstProject);
 });
 
 test("disposing a held project batch cannot populate retired summaries", async context => {
   const f = batchFixture(context);
-  const read = f.index.read(f.ids[0]!);
+  const read = f.index.read(f.ids[0]);
   await f.entered.promise;
   f.index.dispose();
   f.held.resolve(f.snapshot(f.firstProject));
   assert.equal(await read, null);
-  assert.equal(f.index.peek(f.ids[0]!), null);
-  assert.equal(await f.index.read(f.ids[1]!), null);
+  assert.equal(f.index.peek(f.ids[0]), null);
+  assert.equal(await f.index.read(f.ids[1]), null);
 });

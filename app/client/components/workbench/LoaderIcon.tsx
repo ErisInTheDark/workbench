@@ -44,7 +44,7 @@ export default function LoaderIcon({ className = "", size = 16 }: Pick<IconProps
     if (!element || !brakeElement || !jitterElement) return;
     // Per spoke: turn > shift > self-spin; the ninth turn is the traveller.
     const turns = [...jitterElement.children];
-    const shift = (index: number) => turns[index]!.firstElementChild!;
+    const shift = (index: number) => turns[index].firstElementChild!;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let controller: LoaderAnimationController | null = null;
     const update = () => {
@@ -55,9 +55,9 @@ export default function LoaderIcon({ className = "", size = 16 }: Pick<IconProps
         const node = target === "spin" ? element
           : target === "brake" ? brakeElement
           : target === "jitter" ? jitterElement
-          : target === "traveller" ? turns[spokes.length]!
+          : target === "traveller" ? turns[spokes.length]
           : typeof target === "number" ? shift(target)
-          : "rotation" in target ? turns[target.rotation]!
+          : "rotation" in target ? turns[target.rotation]
           : shift(target.selfRotation).firstElementChild!;
         return node.animate(frames, options);
       });
@@ -83,14 +83,14 @@ export default function LoaderIcon({ className = "", size = 16 }: Pick<IconProps
             {spokes.map((path, index) => (
               <span className={layerClassName} key={path}>
                 <span className={layerClassName}>
-                  <span className={layerClassName} style={{ transformOrigin: midpoints[index]!.map(percent).join(" ") }}>
+                  <span className={layerClassName} style={{ transformOrigin: midpoints[index].map(percent).join(" ") }}>
                     <Spoke path={path} strokeWidth={strokeWidth} />
                   </span>
                 </span>
               </span>
             ))}
             <span className={layerClassName} style={{ opacity: 0 }}>
-              <Spoke path={spokes[0]!} strokeWidth={strokeWidth} />
+              <Spoke path={spokes[0]} strokeWidth={strokeWidth} />
             </span>
           </span>
         </span>

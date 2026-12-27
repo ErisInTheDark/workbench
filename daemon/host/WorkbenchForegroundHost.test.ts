@@ -123,12 +123,12 @@ test("replacement keeps foreground ownership when the retired control cannot clo
   try {
     await spawned.promise;
     child.stdout.emit("data", Buffer.from(`\u001eWORKBENCH_HOST_V1 ${JSON.stringify({ pid: endpoint.pid })}\n`));
-    await wakes[0]!.promise;
+    await wakes[0].promise;
     child.stdout.emit("data", Buffer.from(`\u001eWORKBENCH_HOST_V1 ${JSON.stringify({ pid: replacement.pid })}\n`));
     await closeAttempted.promise;
     await warned.promise;
     assert.equal(child.stdin.writableEnded, false);
-    await wakes[1]!.promise;
+    await wakes[1].promise;
     assert.ok(warnings.some(message => message.includes("retired endpoint vanished")));
     await host.stop();
     await running;

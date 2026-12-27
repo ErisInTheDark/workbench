@@ -42,7 +42,7 @@ function parseClaimsCommandArguments(args: readonly string[]) {
   let pathsFile: string | undefined;
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] !== "--paths-file") {
-      remaining.push(args[index]!);
+      remaining.push(args[index]);
       continue;
     }
     if (pathsFile !== undefined) throw new Error("--paths-file was supplied twice.");
@@ -707,7 +707,7 @@ const historyRewind = defineWorkbenchAgentCommand({
   inputSchema: z.object({ step: z.number().int().positive(), ...rootOption }).strict(),
   parseCliArgs(args) {
     const flags = new WorkbenchAgentCommandFlags(args, { trailing: true, values: ["--root"] });
-    if (flags.trailing.length !== 1 || !/^\d+$/u.test(flags.trailing[0]!)) throw new Error("wb git arc history rewind takes one step number.");
+    if (flags.trailing.length !== 1 || !/^\d+$/u.test(flags.trailing[0])) throw new Error("wb git arc history rewind takes one step number.");
     return { step: Number(flags.trailing[0]), ...historyRoot(flags) };
   },
   buildRequest(input, { callerThreadId, cwd }) {
@@ -743,7 +743,7 @@ const historyDiff = defineWorkbenchAgentCommand({
   parseCliArgs(args) {
     const flags = new WorkbenchAgentCommandFlags(args, { trailing: true, values: ["--root"] });
     if (flags.trailing.length !== 1) throw new Error("wb git arc history diff takes one proposal number or title.");
-    return { proposal: flags.trailing[0]!, ...historyRoot(flags) };
+    return { proposal: flags.trailing[0], ...historyRoot(flags) };
   },
   buildRequest(input, { callerThreadId, cwd }) {
     return historyRequest("diff", callerThreadId, cwd, { proposal: input.proposal, ...input.rootId ? { rootId: input.rootId } : {} });

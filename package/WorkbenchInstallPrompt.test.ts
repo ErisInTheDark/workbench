@@ -50,7 +50,7 @@ test("the cube animates in place and stops whenever the prompt settles", async (
     const result = prompt.choose("Install?", ["Let's go!", "Cancel"]);
     assert.equal(io.animation.ticks.length, 1);
     io.frames.length = 0;
-    io.animation.ticks[0]!();
+    io.animation.ticks[0]();
     const tick = io.frames.join("");
     assert.ok(tick.startsWith("\u001b7\u001b[H") && tick.endsWith("\u001b8"), "frames save and restore the prompt cursor");
     if (settle === "accept") {
@@ -62,7 +62,7 @@ test("the cube animates in place and stops whenever the prompt settles", async (
     }
     assert.equal(io.animation.stopped, 1);
     io.frames.length = 0;
-    io.animation.ticks[0]!();
+    io.animation.ticks[0]();
     assert.deepEqual(io.frames, [], "a late tick never draws over the restored terminal");
   }
 });
@@ -105,7 +105,7 @@ test("a pinned header always releases its scroll region, animation and interrupt
     assert.equal(io.animation.stopped, 1);
     assert.equal(process.listenerCount("SIGINT"), interruptListeners);
     io.frames.length = 0;
-    io.animation.ticks[0]!();
+    io.animation.ticks[0]();
     assert.deepEqual(io.frames, [], "a late tick never draws over later output");
   }
 });

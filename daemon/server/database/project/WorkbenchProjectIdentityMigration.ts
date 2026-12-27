@@ -15,7 +15,7 @@ import WorkbenchSearchDocumentRepository from "../search/WorkbenchSearchDocument
 import type { WorkbenchProjectDiscovery } from "./workbench-project-persistence.ts";
 import WorkbenchProjectRepository, { FIXED_PROJECT_IDS } from "./WorkbenchProjectRepository.ts";
 
-const uuid = z.string().uuid();
+const uuid = z.uuid();
 const isLegacy = (project: ProjectSchemaRows["projects"]) => !FIXED_PROJECT_IDS.has(project.id) && !uuid.safeParse(project.id).success;
 const shadowTables = new Set([
   "workbench_project_roots", "workbench_project_aliases", "git_claim_thread_file_days",

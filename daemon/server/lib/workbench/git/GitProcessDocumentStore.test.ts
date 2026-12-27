@@ -151,8 +151,8 @@ test("scratch documents back up through their own chain beside a same-named proj
   const controller = new WorkbenchGitCheckpointController();
   const commits = await controller.backupProcessDocuments({ cwd: root, paths: ["notes.md"], scratch: { root: scratch, paths: [scratchNotes] }, threadId: "thread" });
   assert.equal(commits.length, 2);
-  assert.deepEqual(await repository.listTreePaths((await repository.readRef(threadStorageRef("thread", "process-documents-scratch")))!), ["notes/HOME.md"]);
-  assert.deepEqual(await repository.listTreePaths((await repository.readRef(ref))!), ["notes.md"]);
+  assert.deepEqual(await repository.listTreePaths((await repository.readRef(threadStorageRef("thread", "process-documents-scratch")))), ["notes/HOME.md"]);
+  assert.deepEqual(await repository.listTreePaths((await repository.readRef(ref))), ["notes.md"]);
   await fs.writeFile(scratchNotes, "scratch two\n");
   assert.equal((await controller.backupProcessDocuments({ cwd: root, paths: [], scratch: { root: scratch, paths: [scratchNotes] }, threadId: "thread" })).length, 1);
   await fs.rm(scratchNotes);

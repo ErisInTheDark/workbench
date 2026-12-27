@@ -46,13 +46,13 @@ test("documents of one project share its session, which stops only after the idl
   const b = controller.observe("p", "b.ts", () => {});
   assert.equal((await opened(a)).status.phase, "running");
   assert.equal(sessions.length, 1);
-  assert.deepEqual(sessions[0]!.observed, ["a.ts", "b.ts"]);
+  assert.deepEqual(sessions[0].observed, ["a.ts", "b.ts"]);
 
   a.release();
   b.release();
-  assert.deepEqual(sessions[0]!.observed, []);
+  assert.deepEqual(sessions[0].observed, []);
   assert.equal(timers.length, 1);
-  assert.equal(sessions[0]!.disposed, false);
+  assert.equal(sessions[0].disposed, false);
 
   const again = controller.observe("p", "a.ts", () => {});
   await opened(again);
@@ -60,9 +60,9 @@ test("documents of one project share its session, which stops only after the idl
   assert.equal(sessions.length, 1);
 
   again.release();
-  timers[0]!();
+  timers[0]();
   await opened(again);
-  assert.equal(sessions[0]!.disposed, true);
+  assert.equal(sessions[0].disposed, true);
   await opened(controller.observe("p", "a.ts", () => {}));
   assert.equal(sessions.length, 2, "an observer after the stop gets a fresh session");
 });

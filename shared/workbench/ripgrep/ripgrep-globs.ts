@@ -37,7 +37,7 @@ function globBodyToSource(glob: string) {
     let source = "";
     const alternatives: string[] = [];
     while (index < glob.length) {
-      const character = glob[index]!;
+      const character = glob[index];
       if (insideBraces && character === "}") {
         index += 1;
         alternatives.push(source);
@@ -55,7 +55,7 @@ function globBodyToSource(glob: string) {
         continue;
       }
       if (character === "\\" && index + 1 < glob.length) {
-        source += escapeRegExp(glob[index + 1]!);
+        source += escapeRegExp(glob[index + 1]);
         index += 2;
         continue;
       }
@@ -141,7 +141,7 @@ function hasUnsplittableSlash(glob: string) {
   let braces = 0;
   let inClass = false;
   for (let index = 0; index < glob.length; index += 1) {
-    const character = glob[index]!;
+    const character = glob[index];
     if (character === "\\") return glob.includes("/", index);
     if (character === "[") inClass = true;
     else if (character === "]") inClass = false;
@@ -171,7 +171,7 @@ function segmentReach(glob: string, flags: string): (relativeDirectory: string) 
       if (states.has(segments.length)) return true;
       const next = new Set<number>();
       for (const state of states) {
-        const segment = segments[state]!;
+        const segment = segments[state];
         if (segment === "**") next.add(state);
         else if (segment.test(name)) next.add(state + 1);
       }
@@ -192,7 +192,7 @@ export function createRipgrepDirectoryPruner(globs: readonly RipgrepGlobSpec[]):
   const hasPositiveGlob = compiled.some(glob => !glob.negated);
   return (relativeDirectory) => {
     for (let index = compiled.length - 1; index >= 0; index -= 1) {
-      const glob = compiled[index]!;
+      const glob = compiled[index];
       if (!glob.negated) {
         if (glob.reachesBeneath(relativeDirectory)) return false;
       } else if (glob.directory.test(relativeDirectory)) {

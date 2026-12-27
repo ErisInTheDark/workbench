@@ -128,7 +128,7 @@ test("refresh yields to a message admitted after the interruption, but reports a
   stuck.owner.refresh("opencode", { threadId, turnId });
   await stuck.idle();
   assert.deepEqual(stuck.failures, [`opencode:${threadId}`]);
-  assert.match(stuck.logs[0]!, /did not stop/u);
+  assert.match(stuck.logs[0], /did not stop/u);
   assert.deepEqual(stuck.events, ["interrupt", "end applied"]);
 });
 
@@ -220,7 +220,7 @@ test("a failed hidden admission reports recovery failure once and logs it", asyn
   await idle();
   assert.deepEqual(failures, [`claude:${threadId}`]);
   assert.equal(logs.length, 1);
-  assert.match(logs[0]!, /admission rejected/u);
+  assert.match(logs[0], /admission rejected/u);
 });
 
 test("cancel stops a pending hidden turn at its check and waits for one the provider is already admitting", async () => {

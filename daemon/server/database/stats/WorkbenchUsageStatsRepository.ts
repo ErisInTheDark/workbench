@@ -163,8 +163,8 @@ export default class WorkbenchUsageStatsRepository {
         continue;
       }
       const position = Math.min(shape.count - 1, Math.floor((row.occurred_at - shape.startedAt) / shape.bucketMs));
-      cacheBuckets[position]!.inputTokens += usage.inputTokens;
-      cacheBuckets[position]!.cachedInputTokens += cached;
+      cacheBuckets[position].inputTokens += usage.inputTokens;
+      cacheBuckets[position].cachedInputTokens += cached;
       const threadRow = threadRows.get(row.thread_id) ?? {
         ...emptyShare(), harness: firstHarness.get(row.thread_id)!, models: new Set<string>(), providers: new Set<WorkbenchHarness>(), modelShares: new Map(),
         projectId: row.project_id, title: row.title, inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0,
@@ -176,15 +176,15 @@ export default class WorkbenchUsageStatsRepository {
       if (values.all === 0) continue;
       for (const key of Object.keys(totals) as Array<keyof typeof totals>) {
         totals[key] += values[key];
-        tokenBuckets[position]![key] += values[key];
+        tokenBuckets[position][key] += values[key];
       }
       if (estimate) {
         for (const key of STATS_TOKEN_TYPES) {
           const value = selected.has(key) ? estimate.byTokenType[key] : 0;
           costs[key] += value;
-          costBuckets[position]!.byTokenType[key] += value;
+          costBuckets[position].byTokenType[key] += value;
         }
-        costBuckets[position]!.totalUsd += costUsd ?? 0;
+        costBuckets[position].totalUsd += costUsd ?? 0;
       }
       if (!estimate) basis.unpricedTokens += values.all;
       else if (basisKind === "exact") basis.exactModelTokens += values.all;
@@ -192,8 +192,8 @@ export default class WorkbenchUsageStatsRepository {
       else basis.threadInferredModelTokens += values.all;
       threads.add(row.thread_id);
       turnCount += 1;
-      activityBuckets[position]!.threads.add(row.thread_id);
-      activityBuckets[position]!.turnCount += 1;
+      activityBuckets[position].threads.add(row.thread_id);
+      activityBuckets[position].turnCount += 1;
       const modelKey = `${row.harness_id}\0${model ?? ""}`;
       const modelRow = models.get(modelKey) ?? { ...emptyShare(), inferredModelTokens: 0, model, provider: row.harness_id };
       addShare(modelRow, row.thread_id, values.all, costUsd);
@@ -254,7 +254,7 @@ export default class WorkbenchUsageStatsRepository {
       startedAt: shape.startedAt,
       summary: {
         buckets: tokenBuckets.map(({ startedAt }, index) => ({
-          startedAt, threadCount: activityBuckets[index]!.threads.size, turnCount: activityBuckets[index]!.turnCount,
+          startedAt, threadCount: activityBuckets[index].threads.size, turnCount: activityBuckets[index].turnCount,
         })),
         threadCount: threads.size,
         turnCount,

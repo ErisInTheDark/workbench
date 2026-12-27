@@ -231,7 +231,7 @@ function logRecord(line: string): { text: string; error: boolean } | null {
     if (message === null) return null;
     // pino writes numeric levels; 50 and up are error and fatal.
     const error = typeof record.level === "number" ? record.level >= 50 : /^(error|fatal|crit)/iu.test(String(record.level ?? ""));
-    return { text: message.split(/\r?\n/u)[0]!.trim(), error };
+    return { text: message.split(/\r?\n/u)[0].trim(), error };
   } catch {
     return null;
   }

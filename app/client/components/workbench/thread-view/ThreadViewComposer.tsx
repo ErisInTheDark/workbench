@@ -140,7 +140,7 @@ export default function ThreadViewComposer ({
   }, [activeProfileSlot, composerProfileController]);
   const projectedProfile = activeSidebarEntry && "profile" in activeSidebarEntry ? activeSidebarEntry.profile : undefined;
   useEffect(() => {
-    if (activeProfileSlot && projectedProfile !== undefined) composerProfileController.observeSelection(activeProfileSlot, projectedProfile);
+    if (activeProfileSlot && projectedProfile !== undefined) void composerProfileController.observeSelection(activeProfileSlot, projectedProfile);
   }, [activeProfileSlot, composerProfileController, projectedProfile]);
 
   const onSendMessage = useComposer.send(composerProfileController);

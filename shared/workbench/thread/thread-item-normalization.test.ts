@@ -100,11 +100,11 @@ test("patch findings survive matching provider echoes but never attach to a chan
   assert.equal(merged.workbenchPolicy, stored.workbenchPolicy);
   assert.deepEqual(merged.workbenchRecovery, stored.workbenchRecovery);
   assert.deepEqual(merged.changes, stored.changes);
-  const changed = { ...native, changes: [{ ...native.changes[0]!, diff: "different patch" }] };
+  const changed = { ...native, changes: [{ ...native.changes[0], diff: "different patch" }] };
   const unrelated = mergeThreadItem(changed, stored) as WorkbenchFileChangeItem;
   assert.equal(unrelated.workbenchPolicy, undefined);
   assert.equal(unrelated.workbenchRecovery, undefined);
-  assert.equal(unrelated.changes[0]!.workbenchAnalysis, undefined);
+  assert.equal(unrelated.changes[0].workbenchAnalysis, undefined);
 });
 
 test("native output echoes retain matching acceptance without merging separate deliveries", () => {
@@ -281,8 +281,8 @@ test("an alias followed by its own richer observation retains one item and all i
   for (const incoming of [[alias, updated], [updated, alias]]) {
     const result = reconcileCompleteThreadItems([stored], incoming, { mergeDuplicateItems: mergeThreadItem });
     assert.deepEqual(result.map(({ item }) => item), [updated]);
-    assert.equal(result[0]!.incomingItemId, stored.id);
-    assert.deepEqual(result[0]!.aliases, [alias.id]);
+    assert.equal(result[0].incomingItemId, stored.id);
+    assert.deepEqual(result[0].aliases, [alias.id]);
   }
 });
 

@@ -517,11 +517,11 @@ test("peers are the other daemons' visible folders, fetched once per peer HEAD e
   emit(peer, { branch: "main", head: sha("b"), peers: [] });
   assert.deepEqual(handle.read().data?.peers.map(item => [item.projectId, item.state]), [[peer.projectId, "pending"]]);
   assert.equal(fetches.length, 1);
-  assert.deepEqual([fetches[0]!.sender, fetches[0]!.receiver], [peer, own]);
+  assert.deepEqual([fetches[0].sender, fetches[0].receiver], [peer, own]);
 
   emit(peer, { branch: "main", head: sha("b"), peers: [] });
   assert.equal(fetches.length, 1);
-  fetches[0]!.settle(new Error("server dropped the stream"));
+  fetches[0].settle(new Error("server dropped the stream"));
   await settled();
   assert.equal(handle.read().data?.peers[0]?.state, "failed");
   emit(peer, { branch: "main", head: sha("b"), peers: [] });
@@ -529,7 +529,7 @@ test("peers are the other daemons' visible folders, fetched once per peer HEAD e
 
   emit(peer, { branch: "main", head: sha("c"), peers: [] });
   assert.equal(fetches.length, 2);
-  fetches[1]!.settle();
+  fetches[1].settle();
   await settled();
   emit(own, { branch: "main", head: sha("a"), peers: [{ ...peer, tip: sha("c"), ahead: 1, behind: 2 }] });
   assert.deepEqual(handle.read().data?.peers.map(({ state, ahead, behind }) => ({ state, ahead, behind })),
@@ -554,7 +554,7 @@ test("a peer daemon predating peer transfers reads as unsupported, and other bra
   assert.equal(fetches.length, 0);
 
   emit(peer, { branch: "main", head: sha("b"), peers: [] });
-  fetches[0]!.settle(new GitPeerUnsupportedError("Update Workbench on server to sync with it."));
+  fetches[0].settle(new GitPeerUnsupportedError("Update Workbench on server to sync with it."));
   await settled();
   assert.equal(handle.read().data?.peers[0]?.state, "unsupported");
   handle.release();

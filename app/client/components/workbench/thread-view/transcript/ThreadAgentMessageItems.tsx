@@ -103,7 +103,7 @@ export function ThreadAgentCommentarySequence ({
           {(animate) => (
             <ThreadEntryAnimation play={animate}>
               <ThreadAgentMessageItem
-                copyRuns={index === lastIndex && stampCopyMarkdown ? { ...copyRuns[index]!, endCopyMarkdown: null } : copyRuns[index]}
+                copyRuns={index === lastIndex && stampCopyMarkdown ? { ...copyRuns[index], endCopyMarkdown: null } : copyRuns[index]}
                 isMostRecent={isMostRecent && index === lastIndex}
                 item={item}
               />
@@ -138,7 +138,7 @@ export function ThreadIncomingAgentMessageRuns ({
         const userItems = run.items.filter((item): item is Extract<ThreadItem, { type: "userMessage" }> => item.type === "userMessage");
         return (
           <ThreadIncomingAgentMessageItem
-            key={run.items[0]!.id}
+            key={run.items[0].id}
             messages={run.messages}
             steerActions={run.deliveryState === "unsent" ? <UndeliveredSteerActions items={userItems} /> : undefined}
             steerState={run.deliveryState}

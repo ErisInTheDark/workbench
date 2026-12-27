@@ -46,7 +46,7 @@ test("unread stretches are sized from turn extents and a place inside one names 
     [[null, "2.0", 20], ["2.4", "4.5", 20]], "two whole turns lead; half of turn 2, turn 3 and half of turn 4 sit between");
   assert.deepEqual(listTranscriptUnreadStretches([island, late], extents, true).map(stretch => stretch.before.itemId), ["4.5"],
     "nothing leads a thread read to its start");
-  const between = stretches[1]!;
+  const between = stretches[1];
   assert.deepEqual(placeInTranscriptStretch(between, extents, 0), { turnIndex: 2, itemPosition: 5 });
   assert.deepEqual(placeInTranscriptStretch(between, extents, 0.5), { turnIndex: 3, itemPosition: 5 });
   assert.deepEqual(placeInTranscriptStretch(between, extents, 1), { turnIndex: 4, itemPosition: 5 });

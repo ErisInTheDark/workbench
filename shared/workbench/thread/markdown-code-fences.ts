@@ -13,15 +13,15 @@ export interface ParsedCodeFenceOpenLine {
 
 export function parseCodeFenceOpenLine(line: string): ParsedCodeFenceOpenLine | null {
   const match = line.match(/^( {0,3})(`{3,})(.*)$/);
-  if (!match || match[3]!.includes("`")) return null;
-  return { fenceLength: match[2]!.length, indent: match[1]!, language: match[3]!.trim() };
+  if (!match || match[3].includes("`")) return null;
+  return { fenceLength: match[2].length, indent: match[1], language: match[3].trim() };
 }
 
 export function parseListLine(line: string) {
   const match = line.replaceAll("\t", "  ").match(/^(\s*)([-*+]|\d+[.)])(?:(\s+)(.*))?$/);
   if (!match) return null;
-  const markerIndent = match[1]!.length;
-  const marker = match[2]!;
+  const markerIndent = match[1].length;
+  const marker = match[2];
   const markerSpacing = match[3] ?? " ";
   return {
     contentIndent: markerIndent + marker.length + markerSpacing.length,
@@ -34,7 +34,7 @@ export function parseListLine(line: string) {
 
 export function isCodeFenceCloseLine(line: string, opener: ParsedCodeFenceOpenLine) {
   const match = line.match(/^( *)(`{3,})[ \t]*$/);
-  return !!match && match[1] === opener.indent && match[2]!.length >= opener.fenceLength;
+  return !!match && match[1] === opener.indent && match[2].length >= opener.fenceLength;
 }
 
 export function createCodeFenceTracker() {

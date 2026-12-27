@@ -2,16 +2,17 @@
  * Exports:
  * - default reportClientSchemaError: log bounded nested Zod issue paths and messages without serializing rejected payload values.
  */
-import type { ZodError, ZodIssue } from "workbench-shared/schema";
+import type { ZodError } from "workbench-shared/schema";
+import type { z } from "zod";
 
 const MAX_LOGGED_ISSUES = 5;
 const MAX_LOGGED_CHARACTERS = 1_000;
 
-type ReportedIssue = { code: ZodIssue["code"]; path: PropertyKey[]; message: string };
+type ReportedIssue = { code: z.core.$ZodIssue["code"]; path: PropertyKey[]; message: string };
 
 // Zod stores union branch issues relative to the union, so prefix the union's own path while flattening.
 // A union without branch issues (no matching discriminator) is kept so the failure never disappears.
-function flattenIssue(issue: ZodIssue, prefix: PropertyKey[] = []): ReportedIssue[] {
+function flattenIssue(issue: z.core.$ZodIssue, prefix: PropertyKey[] = []): ReportedIssue[] {
   const path = [...prefix, ...issue.path];
   if (issue.code === "invalid_union") {
     const branches = issue.errors.flatMap((branch) => branch.flatMap((nested) => flattenIssue(nested, path)));

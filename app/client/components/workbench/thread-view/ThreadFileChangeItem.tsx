@@ -562,11 +562,11 @@ function getNativePieceLabel({ entry, item }: StitchedNativeFilePiece) {
 }
 
 function mergeParsedDiffs(diffs: ParsedUnifiedDiff[]): ParsedUnifiedDiff {
-  return diffs.length === 1 ? diffs[0]! : {
+  return diffs.length === 1 ? diffs[0] : {
     additions: diffs.reduce((total, part) => total + part.additions, 0),
     binary: diffs.some(part => part.binary),
     deletions: diffs.reduce((total, part) => total + part.deletions, 0),
-    headers: diffs[0]!.headers,
+    headers: diffs[0].headers,
     hunks: diffs.flatMap(part => part.hunks),
   };
 }
@@ -584,7 +584,7 @@ export function getStitchedNativeRowChange({ pieces }: StitchedNativeFileRow): T
   const diffs = shown.map(piece => parseFileChangeDiff(piece.entry.change));
   const diff = mergeParsedDiffs(diffs);
   const summaryTotals = shown.reduce((total, piece, index) => {
-    const counts = piece.entry.summaryTotals ?? diffs[index]!;
+    const counts = piece.entry.summaryTotals ?? diffs[index];
     return { additions: total.additions + counts.additions, deletions: total.deletions + counts.deletions };
   }, { additions: 0, deletions: 0 });
   const evidence = getNativeFileEvidence(pieces.filter(piece => piece.primary).map(piece => piece.item));

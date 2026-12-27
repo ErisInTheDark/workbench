@@ -317,7 +317,7 @@ export default class WorkbenchThreadTransitionCoordinator {
   }
 
   private drain(key: string, state: KeyState) {
-    while (state.queue.length && this.grantable(state, state.queue[0]!, 0)) {
+    while (state.queue.length && this.grantable(state, state.queue[0], 0)) {
       const waiter = state.queue.shift()!;
       waiter.grant();
       if (waiter.kind === "write") break;

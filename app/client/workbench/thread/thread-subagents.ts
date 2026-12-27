@@ -190,7 +190,7 @@ export function getWorkbenchSubagentCommandTargetKey(target: WorkbenchSubagentCo
 function latestHolder(namesakes: readonly WorkbenchSubagentSummary[]) {
   const newest = Math.max(...namesakes.map(subagent => subagent.createdAt));
   const holders = namesakes.filter(subagent => subagent.createdAt === newest);
-  return holders.length === 1 ? holders[0]! : null;
+  return holders.length === 1 ? holders[0] : null;
 }
 
 /** Identities Workbench's own call results recorded, oldest first; other servers' results are never trusted for them. */
@@ -218,7 +218,7 @@ export function resolveWorkbenchSubagentCommandTargets(
       : subagents.filter((subagent) => sameName(subagent.name, target.value));
     // Settled subagents release their names, so a running command's name means its one unsettled holder.
     const holders = live && matches.length > 1 ? matches.filter(subagent => !subagent.lifecycle?.settled) : matches;
-    const subagent = holders.length === 1 ? holders[0]! : latestHolder(holders);
+    const subagent = holders.length === 1 ? holders[0] : latestHolder(holders);
     const recorded = subagent ? null : subagentIdentities.findLast(identity => target.kind === "id"
       ? identity.threadId === target.value : sameName(identity.name, target.value)) ?? null;
     return {

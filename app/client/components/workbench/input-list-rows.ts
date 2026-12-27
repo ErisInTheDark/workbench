@@ -63,7 +63,7 @@ export const InputListRows = {
     const to = Math.max(0, Math.min(filled.length - 1, index));
     if (to === from) return [...rows];
     const next = filled.filter(row => row.id !== id);
-    next.splice(to, 0, filled[from]!);
+    next.splice(to, 0, filled[from]);
     return withTrailingBlank([...next, ...rows.filter(isBlank)], limit);
   },
 

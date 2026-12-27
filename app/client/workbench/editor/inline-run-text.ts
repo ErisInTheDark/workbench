@@ -150,7 +150,7 @@ export function rebuildRunSpan(span: RunSpan, rewrite: (leaf: TextLeaf) => TextL
 export function wordAt(text: string, offset: number) {
   let start = offset;
   let end = offset;
-  while (start > 0 && WORD_CHARACTER.test(text[start - 1]!)) start -= 1;
-  while (end < text.length && WORD_CHARACTER.test(text[end]!)) end += 1;
+  while (start > 0 && WORD_CHARACTER.test(text[start - 1])) start -= 1;
+  while (end < text.length && WORD_CHARACTER.test(text[end])) end += 1;
   return start === end ? null : { end, start };
 }

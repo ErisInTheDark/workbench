@@ -55,7 +55,7 @@ export function isVisPath(path: string) {
   return /\.(?:html?|svg|[jt]sx)$/iu.test(path);
 }
 
-const timestamp = z.number().finite().nonnegative();
+const timestamp = z.number().nonnegative();
 const failure = z.string().max(2_000).nullable();
 const path = z.string().min(1).max(1_000);
 

@@ -39,7 +39,6 @@ import {
 } from "./thread/thread-identity-workbench-mapping";
 import type { NativeTranscriptIdentityOwners } from "./transcript/thread-identity-transcript-mapping";
 import { WorkbenchThreadStateRequestSchema } from "workbench-shared/workbench/thread/thread-state";
-import type WorkbenchHarnessController from "./providers/WorkbenchHarnessController";
 import type WorkbenchDaemonRequestController from "./transport/WorkbenchDaemonRequestController";
 import type WorkbenchDaemonReloadController from "./WorkbenchDaemonReloadController";
 import type WorkbenchThreadStateController from "./thread/WorkbenchThreadStateController";
@@ -192,8 +191,6 @@ export interface WorkbenchWebSocketRequestControllerOptions {
   clearTimeout?: (timer: Timer) => void;
   daemonRequests?: Pick<WorkbenchDaemonRequestController, "accepts" | "handle">;
   threadActions?: Pick<import("./thread/WorkbenchThreadActionController").default, "materialize">;
-  harnesses: Pick<WorkbenchHarnessController, "resolveHarness">
-    & Partial<Pick<WorkbenchHarnessController, "resolveThreadIdentity" | "resolveTurnIdentity">>;
   identities?: NativeTranscriptIdentityOwners;
   initialState?: WorkbenchWebSocketRequestControllerState;
   now?: () => number;
@@ -243,7 +240,6 @@ export default class WorkbenchWebSocketRequestController {
   private generation = new AbortController();
   private readonly reportDelivery: WorkbenchWebSocketRequestControllerOptions["reportDelivery"];
   private readonly eventLog: WorkbenchWebSocketEventLog;
-  private readonly harnesses: WorkbenchWebSocketRequestControllerOptions["harnesses"];
   private readonly identities: WorkbenchWebSocketRequestControllerOptions["identities"];
   private readonly daemonRequests: NonNullable<WorkbenchWebSocketRequestControllerOptions["daemonRequests"]>;
   private readonly now: NonNullable<WorkbenchWebSocketRequestControllerOptions["now"]>;
@@ -280,7 +276,6 @@ export default class WorkbenchWebSocketRequestController {
       accepts: () => false,
       handle: async (request) => ({ id: request.id ?? null, error: { code: -32601, message: "Daemon method not found." } }),
     },
-    harnesses,
     identities,
     initialState,
     now = Date.now,
@@ -302,7 +297,6 @@ export default class WorkbenchWebSocketRequestController {
       clearTimeout: cancel, now, quietBelowBytes: quietTrafficBelowBytes, setTimeout: schedule, writeLine,
     });
     this.daemonRequests = daemonRequests;
-    this.harnesses = harnesses;
     this.identities = identities;
     this.now = now;
     this.reload = reload;
@@ -496,7 +490,7 @@ export default class WorkbenchWebSocketRequestController {
           if (!this.voice) throw new Error("Voice support is unavailable or reloading.");
           let result: object = { ok: true };
           const params = message.params;
-          const session = () => z.object({ sessionId: z.string().uuid() }).strict().parse(params).sessionId;
+          const session = () => z.object({ sessionId: z.uuid() }).strict().parse(params).sessionId;
           switch (method) {
             case "voice/configuration/read": result = await this.voice.settings.read(); break;
             case "voice/configuration/write": {

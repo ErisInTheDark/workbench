@@ -15,21 +15,21 @@ export const WorkbenchRateLimitWindowSchema = z.object({
   /** Stable within its source across reads, so history follows the window: "5h", "weekly", "monthly", "extra". */
   key: z.string().min(1).max(40),
   label: z.string().min(1).max(40),
-  usedPercent: z.number().finite().min(0).max(100),
-  durationMins: z.number().finite().positive().nullable(),
+  usedPercent: z.number().min(0).max(100),
+  durationMins: z.number().positive().nullable(),
   /** Epoch ms: the reset, or for a refilling window its next refill. */
   resetsAt: z.number().int().nonnegative().nullable(),
   /** Used quota returns `percent` at a time every `everyMins` instead of all at once at the reset. */
   refill: z.object({
-    percent: z.number().finite().positive().max(100),
-    everyMins: z.number().finite().positive(),
+    percent: z.number().positive().max(100),
+    everyMins: z.number().positive(),
   }).nullable().default(null),
   /** The models that spend this window, as the provider names them ("Fable"); absent when every model does. */
   models: z.string().min(1).max(40).nullish(),
   /** Its use also spends the window keyed `key`, and its whole allowance is `percent` of that window's. */
   within: z.object({
     key: z.string().min(1).max(40),
-    percent: z.number().finite().positive().max(100),
+    percent: z.number().positive().max(100),
   }).nullish(),
 });
 export type WorkbenchRateLimitWindow = z.infer<typeof WorkbenchRateLimitWindowSchema>;
@@ -55,7 +55,7 @@ export const WorkbenchRateLimitSnapshotSchema = z.object({
   limitName: z.string().min(1).max(80).nullable(),
   windows: z.array(WorkbenchRateLimitWindowSchema).max(8),
   /** Purchased balance in the provider's own units, kept apart from included quota. */
-  extraCredits: z.number().finite().nonnegative().nullable().default(null),
+  extraCredits: z.number().nonnegative().nullable().default(null),
   /** The provider says turns are refused now, whatever the windows show. */
   capped: z.boolean().default(false),
   /** The last good read, shown after a later refresh of this source failed. */

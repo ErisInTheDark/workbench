@@ -209,17 +209,17 @@ test("a running shell's output publishes as one windowed tail per thread, intact
     output("stderr", Buffer.from("warn\n"));
     assert.equal(pending.length, 1, "a burst arms one publication for the thread");
     assert.equal(published.length, 0);
-    pending[0]!.publish();
+    pending[0].publish();
     assert.deepEqual(published, ["Selected 3 tests\n♡\nwarn\n"]);
     output("stdout", Buffer.from("x".repeat(20_000)));
-    pending[1]!.publish();
+    pending[1].publish();
     assert.equal(published.at(-1)!.length, 16_384, "the tail keeps only the newest output");
     output("stdout", Buffer.from("last line\n"));
   } finally {
     shell.unregister();
     stop();
   }
-  assert.equal(pending[2]!.cancelled, true, "a finished shell publishes now instead of one window later");
+  assert.equal(pending[2].cancelled, true, "a finished shell publishes now instead of one window later");
   assert.equal(published.at(-1), "<none>", "and its tail leaves with it");
   assert.equal(published.length, 3);
 });
@@ -388,7 +388,7 @@ test("a yield window opening later takes no steer before it opens, then one held
   const shell = (requestId: number) => registry.register("client-1", requestId, {
     owner, toolName: "shell", yields: { opensAfterMs: 15_000 }, shellItem: { threadId, references: [`item-${requestId}`] },
   });
-  const opening = (index: number) => timers.filter(timer => timer.delayMs === 15_000)[index]!;
+  const opening = (index: number) => timers.filter(timer => timer.delayMs === 15_000)[index];
 
   const running = shell(1);
   assert.equal(registry.interruptForSteer(threadId), 0, "a steer before the window opens waits for it");

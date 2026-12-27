@@ -103,7 +103,7 @@ class Lines {
   next() { return this.lines[this.#index++]; }
   quoted() {
     const taken: string[] = [];
-    while (this.peek()?.startsWith(">")) taken.push(this.next()!.replace(/^> ?/u, ""));
+    while (this.peek()?.startsWith(">")) taken.push(this.next().replace(/^> ?/u, ""));
     return taken.join("\n");
   }
 }
@@ -125,15 +125,15 @@ function readSection(text: string): WorkbenchEventBatch | null {
   const merged = COALESCED.exec(lines.peek() ?? "");
   if (merged) {
     lines.next();
-    const since = parseString(merged[2]!);
+    const since = parseString(merged[2]);
     if (since === undefined) return null;
     coalesced = { count: Number(merged[1]), since };
   }
   const events: WorkbenchEventOccurrence[] = [];
   for (let heading = EVENT.exec(lines.peek() ?? ""); heading; heading = EVENT.exec(lines.peek() ?? "")) {
     lines.next();
-    const id = parseString(heading[1]!);
-    const at = parseString(heading[2]!);
+    const id = parseString(heading[1]);
+    const at = parseString(heading[2]);
     const payload = lines.next();
     const data = payload === undefined ? undefined : parseJson(payload);
     if (id === undefined || at === undefined || data === undefined) return null;
@@ -155,7 +155,7 @@ function read(text: string): WorkbenchEventDelivery | null {
   const notes: string[] = [];
   if (COUNT.test(lines.peek() ?? "")) lines.next();
   while (!lines.done) {
-    const line = lines.next()!;
+    const line = lines.next();
     if (!line) continue;
     if (line.startsWith(NOTE)) {
       const rest = lines.quoted();
@@ -164,7 +164,7 @@ function read(text: string): WorkbenchEventDelivery | null {
     }
     if (notes.length || !SECTION_OPENING.test(line)) return null;
     const body = [line];
-    while (!lines.done && body.at(-1) !== SECTION_CLOSING) body.push(lines.next()!);
+    while (!lines.done && body.at(-1) !== SECTION_CLOSING) body.push(lines.next());
     const batch = readSection(body.join("\n"));
     if (!batch) return null;
     batches.push(batch);

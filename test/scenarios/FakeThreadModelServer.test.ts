@@ -27,7 +27,7 @@ test("fake Codex model emits a tool call and requires its result before advancin
     assert.equal(first.status, 200);
     const stream = await first.text();
     assert.match(stream, /response\.completed/u);
-    const events = [...stream.matchAll(/^data: (.+)$/gmu)].map(match => JSON.parse(match[1]!));
+    const events = [...stream.matchAll(/^data: (.+)$/gmu)].map(match => JSON.parse(match[1]!) as { type: string; delta?: string; item?: { type?: string; phase?: string; name?: string; call_id?: string } });
     assert.equal(events.find(item => item.item?.type === "message")?.item?.phase, "commentary");
     assert.equal(events.find(item => item.type === "response.output_text.delta")?.delta, "before");
     const call = events
@@ -76,12 +76,13 @@ test("fake OpenCode model speaks through an advertised commentary tool unless to
         { type: "function", function: { name: "mcp__user__message" } }, { type: "function", function: { name: "shell" } },
       ] }),
     });
-    const calls = async (response: Response) => [...(await response.text()).matchAll(/^data: (\{.+)$/gmu)]
-      .map(match => JSON.parse(match[1]!).choices[0].delta)
+    type StreamedCall = { content?: string; id?: string; function?: { name: string; arguments: string } };
+    const calls = async (response: Response): Promise<StreamedCall[]> => [...(await response.text()).matchAll(/^data: (\{.+)$/gmu)]
+      .map(match => (JSON.parse(match[1]!) as { choices: { delta: { content?: string; tool_calls?: StreamedCall[] } }[] }).choices[0].delta)
       .flatMap(delta => [...(delta.content ? [{ content: delta.content }] : []), ...(delta.tool_calls ?? [])]);
     const first = await calls(await request([]));
     assert.deepEqual(first.map(call => call.function?.name ?? call.content), ["mcp__user__message", "shell"]);
-    assert.deepEqual(JSON.parse(first[0].function.arguments), { text: "working" });
+    assert.deepEqual(JSON.parse(first[0].function!.arguments), { text: "working" });
     const spoken = await calls(await request([{ role: "tool", tool_call_id: first[1].id, content: "proof" }]));
     assert.deepEqual(spoken.map(call => call.function?.name), ["mcp__user__message"]);
     const ended = await calls(await request([{ role: "tool", tool_call_id: spoken[0].id, content: "delivered" }]));
@@ -140,14 +141,14 @@ test("fake Codex code-mode call waits for its custom tool result", async () => {
     const first = await request([]);
     assert.equal(first.status, 200);
     const stream = await first.text();
-    const call = [...stream.matchAll(/^data: (.+)$/gmu)].map(match => JSON.parse(match[1]!))
+    const call = [...stream.matchAll(/^data: (.+)$/gmu)].map(match => JSON.parse(match[1]!) as { item?: { type?: string; name?: string; namespace?: string; input?: string; call_id?: string } })
       .find(item => item.item?.type === "custom_tool_call");
     assert.equal(call?.item?.name, "exec");
     assert.equal(call?.item?.namespace, "functions");
     assert.equal(call?.item?.input, "text('proof')");
     const next = await request([{ type: "custom_tool_call_output", call_id: call.item.call_id, output: "proof" }]);
     assert.equal(next.status, 200);
-    const direct = [...(await next.text()).matchAll(/^data: (.+)$/gmu)].map(match => JSON.parse(match[1]!))
+    const direct = [...(await next.text()).matchAll(/^data: (.+)$/gmu)].map(match => JSON.parse(match[1]!) as { item?: { type?: string; name?: string; namespace?: string; call_id?: string } })
       .find(item => item.item?.type === "function_call");
     assert.equal(direct?.item?.namespace, "mcp__wbex__");
     assert.equal(direct?.item?.name, "task_completed");
@@ -176,13 +177,13 @@ test("fake Claude Messages stream requires the matching tool result before advan
     const first = await request([{ role: "user", content: "start" }]);
     assert.equal(first.status, 200);
     const events = [...(await first.text()).matchAll(/^data: (.+)$/gmu)]
-      .map(match => JSON.parse(match[1]!));
+      .map(match => JSON.parse(match[1]!) as { type: string; content_block?: { type?: string; name?: string; id: string }; delta?: { type?: string; partial_json: string } });
     const start = events.find(event => event.type === "content_block_start"
       && event.content_block?.type === "tool_use");
     assert.equal(start?.content_block?.name, "mcp__wb__shell");
     assert.ok(events.some(event => event.type === "content_block_delta"
       && event.delta?.type === "input_json_delta"
-      && JSON.parse(event.delta.partial_json).command === "echo proof"));
+      && (JSON.parse(event.delta.partial_json) as { command: string }).command === "echo proof"));
     assert.equal((await request([{ role: "user", content: "no result" }])).status, 409);
     assert.equal(reported.length, 1);
     const next = await request([{

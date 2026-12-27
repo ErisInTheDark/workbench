@@ -24,7 +24,7 @@ test("one launch id retains its immutable intent and never reopens dispatched cr
         lastCommitTimeMs: null,
         roots: [{ id: "project", isPrimary: true, identityKey: key, name: "project", relativePath: "project", rootPath: "/project" }],
       }],
-    }).catalog[0]!.project.id;
+    }).catalog[0].project.id;
     const request = WorkbenchThreadLaunchRequestSchema.parse({
       launchId: "dc085242-b595-4a51-9bd0-099013ead304",
       projectId: ProjectIdSchema.parse(projectId),

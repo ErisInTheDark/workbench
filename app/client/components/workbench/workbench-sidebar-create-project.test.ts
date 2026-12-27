@@ -58,7 +58,7 @@ test("without creation history the first available selected project owns creatio
     projects: [physical("a"), physical("b")], selectedProjectIds: [a.id, b.id],
   });
   assert.equal(resolved?.project, a);
-  assert.deepEqual(resolved?.location, a.locations[0]!.target);
+  assert.deepEqual(resolved?.location, a.locations[0].target);
 });
 
 test("browsing a thread cannot change the no-history fallback", () => {
@@ -89,11 +89,11 @@ test("the newest accepted thread inside the selection keeps its exact folder", (
   const state = presentation([a, b, outside]);
   state.recentLaunches = [{
     logicalProjectId: b.id,
-    target: b.locations[1]!.target,
+    target: b.locations[1].target,
     revision: 3,
   }, {
     logicalProjectId: outside.id,
-    target: outside.locations[0]!.target,
+    target: outside.locations[0].target,
     revision: 4,
   }];
   const resolved = resolveSidebarCreateTarget({
@@ -105,7 +105,7 @@ test("the newest accepted thread inside the selection keeps its exact folder", (
     selectedProjectIds: [a.id, b.id],
   });
   assert.equal(resolved?.project, b);
-  assert.deepEqual(resolved?.location, b.locations[1]!.target);
+  assert.deepEqual(resolved?.location, b.locations[1].target);
 });
 
 test("an unavailable selected project does not block an available one", () => {
@@ -133,7 +133,7 @@ test("a recent chat never becomes the next task's target", () => {
   const a = logical("a");
   const chats = { ...logical("daemon"), matchKey: `daemon://${daemonId}` };
   const state = presentation([a, chats]);
-  state.recentLaunches = [{ logicalProjectId: chats.id, target: chats.locations[0]!.target, revision: 5 }];
+  state.recentLaunches = [{ logicalProjectId: chats.id, target: chats.locations[0].target, revision: 5 }];
   const resolved = resolveSidebarCreateTarget({
     createProjectId: "daemon", logicalProject: null, logicalProjects: [a, chats], presentation: state,
     projects: [physical("a"), physical("daemon")], selectedProjectIds: [a.id, chats.id],

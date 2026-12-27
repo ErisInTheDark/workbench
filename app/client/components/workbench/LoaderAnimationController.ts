@@ -21,7 +21,7 @@ function foldTracks(duration: number, times: (index: number) => number[]): Track
   return directions.map(([x, y], target) => {
     const [start, hidden, restore, visible] = times(target);
     const rest = { opacity: 1, transform: still };
-    const folded = { opacity: 0, transform: shift(x! * .8, y! * .8) };
+    const folded = { opacity: 0, transform: shift(x * .8, y * .8) };
     return { target, frames: [
       { ...rest, offset: 0 },
       { ...rest, offset: start / duration, easing: ease },
@@ -66,7 +66,7 @@ const motions: LoaderMotion[] = [
     weight: 10,
     duration: 2160,
     tracks: () => foldTracks(2160, i => {
-      const start = foldStarts[i]!;
+      const start = foldStarts[i];
       return [start, start + 550, start + 1080, start + 1630];
     }),
   },
@@ -75,12 +75,12 @@ const motions: LoaderMotion[] = [
     weight: 25,
     duration: 2100,
     tracks: (): Track[] => directions.map(([x, y], target) => {
-      const start = bounceStarts[target]!;
+      const start = bounceStarts[target];
       const rest = { transform: still };
       return { target, frames: [
         { ...rest, offset: 0 },
         { ...rest, offset: start / 2100, easing: "cubic-bezier(.2,.8,.3,1)" },
-        { transform: shift(x! * -1.8, y! * -1.8), offset: (start + 320) / 2100, easing: ease },
+        { transform: shift(x * -1.8, y * -1.8), offset: (start + 320) / 2100, easing: ease },
         { ...rest, offset: (start + 900) / 2100 },
         { ...rest, offset: 1 },
       ] };
@@ -129,8 +129,8 @@ const motions: LoaderMotion[] = [
       ] },
       { target: index, frames: [
         { transform: still, offset: 0, easing: "cubic-bezier(.4,0,.6,1)" },
-        { transform: shift(x!, y!), offset: .25, easing: "cubic-bezier(.2,.8,.3,1)" },
-        { transform: shift(x! * -1.8, y! * -1.8), offset: .36, easing: "cubic-bezier(.4,0,.6,1)" },
+        { transform: shift(x, y), offset: .25, easing: "cubic-bezier(.2,.8,.3,1)" },
+        { transform: shift(x * -1.8, y * -1.8), offset: .36, easing: "cubic-bezier(.4,0,.6,1)" },
         { transform: still, offset: 1 },
       ] },
     ]),
@@ -146,7 +146,7 @@ const motions: LoaderMotion[] = [
       ] },
       { target: index, frames: [
         { transform: still, offset: 0, easing: "cubic-bezier(.7,0,.3,1)" },
-        { transform: shift(x! * -1.8, y! * -1.8), offset: .5, easing: "cubic-bezier(.7,0,.3,1)" },
+        { transform: shift(x * -1.8, y * -1.8), offset: .5, easing: "cubic-bezier(.7,0,.3,1)" },
         { transform: still, offset: 1 },
       ] },
     ]),
@@ -177,8 +177,8 @@ const motions: LoaderMotion[] = [
     tracks: (): Track[] => directions.flatMap(([x, y], index): Track[] => {
       const travel = index % 2 ? -1.6 : 3.0;
       // Normalise the rounded diagonal directions for the approved radial distance.
-      const length = Math.hypot(x!, y!);
-      const displaced = shift(x! / length * travel, y! / length * travel);
+      const length = Math.hypot(x, y);
+      const displaced = shift(x / length * travel, y / length * travel);
       return [
         { target: { rotation: index }, easing: "cubic-bezier(.42,0,.58,1)", frames: [
           { transform: "rotate(0deg)" },
@@ -212,7 +212,7 @@ const motions: LoaderMotion[] = [
       })) },
       ...glitchCircuits.flatMap(circuit => circuit.spokes.flatMap((target): Track[] => [
         { target, frames: circuit.shifts.map(([x, y], index) => ({
-          transform: shift(x!, y!), offset: circuit.shiftTimes[index], easing: "steps(1,end)",
+          transform: shift(x, y), offset: circuit.shiftTimes[index], easing: "steps(1,end)",
         })) },
         { target, frames: circuit.opacity.map((opacity, index) => ({
           opacity, offset: circuit.opacityTimes[index], easing: circuit.opacityEasing,
@@ -256,14 +256,14 @@ export default class LoaderAnimationController {
   private next() {
     if (this.state !== "running") return;
     const choices = this.catalog.map((_, index) => index).filter(index => !this.previous.includes(index));
-    let ticket = this.random() * choices.reduce((total, index) => total + this.catalog[index]!.weight, 0);
+    let ticket = this.random() * choices.reduce((total, index) => total + this.catalog[index].weight, 0);
     const index = choices.find(index => {
-      ticket -= this.catalog[index]!.weight;
+      ticket -= this.catalog[index].weight;
       return ticket < 0;
     })!;
     this.previous.push(index);
     if (this.previous.length > 4) this.previous.shift();
-    const motion = this.catalog[index]!;
+    const motion = this.catalog[index];
     const batch = motion.tracks().map(track => this.own(track.target, track.frames, {
       duration: motion.duration, fill: "both", easing: track.easing ?? "linear",
     }));

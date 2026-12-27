@@ -5,7 +5,7 @@ import type { IntegrationInfo } from "@opencode/client";
 import { openCodeAccountIntegrations } from "./OpenCodeSignInController";
 
 const info = (id: string, name: string, methods: IntegrationInfo["methods"], connections: IntegrationInfo["connections"] = []) => (
-  { id, name, methods, connections } as IntegrationInfo
+  { id, name, methods, connections }
 );
 
 test("the console comes first, terminal-only integrations are dropped, and connections mark sign-in", () => {

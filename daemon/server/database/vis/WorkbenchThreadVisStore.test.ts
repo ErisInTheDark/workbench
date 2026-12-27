@@ -32,7 +32,7 @@ async function fixture(context: TestContext) {
       path: file, build, startedAt: at,
     },
     snapshot: { capturedAt: at, document: `<p>${file} start</p>`, failure: null },
-  }).sessions[0]!;
+  }).sessions[0];
   return { database, store, start, threadId: threadId!, otherThreadId: otherThreadId! };
 }
 

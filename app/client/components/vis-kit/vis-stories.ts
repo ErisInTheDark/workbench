@@ -17,7 +17,7 @@ export function currentVisStory(stories: readonly VisStoryEntry[], stored: strin
 export function stepVisStory(stories: readonly VisStoryEntry[], current: string | null, delta: number): string | null {
   if (!stories.length) return null;
   const index = Math.max(0, stories.findIndex(story => story.id === current));
-  return stories[(index + delta + stories.length * Math.abs(delta)) % stories.length]!.id;
+  return stories[(index + delta + stories.length * Math.abs(delta)) % stories.length].id;
 }
 
 let stories: readonly VisStoryEntry[] = [];

@@ -32,10 +32,10 @@ export const WorkbenchPermissionSubjectSchema = z.discriminatedUnion("kind", [
   }).strict(),
   /** The server link a sign-in request asks the user to open; `url` is kept only while pending. */
   z.object({
-    kind: z.literal("mcpAuthorization"), server: z.string().min(1), host: z.string().min(1), url: z.string().url().optional(), requester,
+    kind: z.literal("mcpAuthorization"), server: z.string().min(1), host: z.string().min(1), url: z.url().optional(), requester,
   }).strict(),
   /** The server URL an agent asks to connect for its turn. */
-  z.object({ kind: z.literal("mcpConnection"), server: z.string().min(1), url: z.string().url(), requester }).strict(),
+  z.object({ kind: z.literal("mcpConnection"), server: z.string().min(1), url: z.url(), requester }).strict(),
   /** The cli server command line an agent asks to add for good; `project` runs from the asking thread's folder, `global` from home. */
   z.object({
     kind: z.literal("mcpRegistration"), server: z.string().min(1), commandLine: z.string().min(1), scope: z.enum(["project", "global"]),

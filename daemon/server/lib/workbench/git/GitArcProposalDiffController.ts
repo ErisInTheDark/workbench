@@ -43,8 +43,8 @@ export interface GitArcProposalDiffStore {
 
 interface QueuedBuild {
   build(signal: AbortSignal): Promise<GitCheckpointFileChange[]>;
-  reject(error: Error): void;
-  resolve(changes: GitCheckpointFileChange[]): void;
+  reject: (error: Error) => void;
+  resolve: (changes: GitCheckpointFileChange[]) => void;
 }
 
 function cacheIdentity(input: GitArcProposalDiffCacheInput): GitArcProposalDiffCacheIdentity {

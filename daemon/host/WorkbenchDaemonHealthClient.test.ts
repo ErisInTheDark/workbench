@@ -71,7 +71,7 @@ test("bounds and cancels an unsettled health request", async () => {
   });
   const timedOut = client.probe("ws://test", 20_000);
   assert.equal(scheduled.length, 1);
-  scheduled[0]!();
+  scheduled[0]();
   await assert.rejects(timedOut, /exceeded 20000ms/u);
   assert.equal(disposed, 1);
 

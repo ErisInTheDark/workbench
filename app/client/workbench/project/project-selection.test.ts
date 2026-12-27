@@ -18,7 +18,7 @@ function logical(index: number): WorkbenchLogicalProject {
 const [first, second] = [logical(1), logical(2)];
 function row(project: WorkbenchLogicalProject, archived: boolean): WorkbenchLogicalThreadRow {
   return {
-    logicalProjectId: project.id, location: project.locations[0]!.target, hostname: "local", rootPath: "/",
+    logicalProjectId: project.id, location: project.locations[0].target, hostname: "local", rootPath: "/",
     entry: { entryKind: "thread", title: "t", activityAt: 1,
       provider: "codex", threadId: WorkbenchThreadIdSchema.parse(`${project.label}-thread`),
       metadata: { archived, pinned: false, snoozed: false },
@@ -37,7 +37,7 @@ function daemonProject(owner: string, index: number): WorkbenchLogicalProject {
   const project = logical(index);
   const target = { daemonId: DaemonIdSchema.parse(owner), projectId: ProjectIdSchema.parse("daemon") };
   return { ...project, matchKey: `daemon://${owner}`,
-    locations: [{ ...project.locations[0]!, target, daemonId: target.daemonId, project: { ...project.locations[0]!.project!, id: target.projectId, kind: "daemon" } }] };
+    locations: [{ ...project.locations[0], target, daemonId: target.daemonId, project: { ...project.locations[0].project!, id: target.projectId, kind: "daemon" } }] };
 }
 
 test("the attached daemon's chat project stays selected even when the route chose other projects", () => {
@@ -49,7 +49,7 @@ test("the attached daemon's chat project stays selected even when the route chos
     route: { selectedProjectIds: [first.id], logical: undefined },
   }));
   assert.deepEqual(selection.selectionProjectIds, [first.id, here.id]);
-  assert.deepEqual(selection.chatProject?.location, here.locations[0]!.target);
+  assert.deepEqual(selection.chatProject?.location, here.locations[0].target);
   assert.equal(selection.createProjectId, "p1");
   assert.equal(resolveProjectSelection(facts({ logicalProjects: [first, here], attachedDaemonId: null })).chatProject, null);
 });
@@ -73,7 +73,7 @@ test("without current groups, unarchived listed rows decide the default selectio
 });
 
 test("folder mode selects physical projects from their sidebars when no logical project exists", () => {
-  const physical = first.locations[0]!.project as WorkbenchProjectOption;
+  const physical = first.locations[0].project as WorkbenchProjectOption;
   const selection = resolveProjectSelection(facts({
     logicalProjects: [], physicalProjects: [physical], presentationMode: false,
     sidebars: { projects: [{ projectId: physical.id, revision: 1, freshness: "fresh", error: null,

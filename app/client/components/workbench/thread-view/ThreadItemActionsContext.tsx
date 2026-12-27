@@ -9,8 +9,8 @@
 import { createContext } from "react";
 
 export interface ThreadItemActions {
-  resendSteer(itemId: string): Promise<void>;
-  dismissSteer(itemId: string): Promise<void>;
+  resendSteer: (itemId: string) => Promise<void>;
+  dismissSteer: (itemId: string) => Promise<void>;
   stopCall(itemId: string): Promise<void>;
   startShellNow(itemId: string): Promise<void>;
   /** Ends the agent's current waits as a user steer would; null while nothing waits. */

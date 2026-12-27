@@ -14,7 +14,7 @@ import { ClipboardListIcon } from "./workbench-icons";
 
 /** Titled todos show their title; older free-form ones fall back to their first line without markdown marks. */
 function todoLabel(text: string) {
-  return (workbenchThreadTodoTitle(text) ?? text.split("\n")[0]!).replace(/[*_`~]+/gu, "");
+  return (workbenchThreadTodoTitle(text) ?? text.split("\n")[0]).replace(/[*_`~]+/gu, "");
 }
 
 export default function WorkbenchThreadTooltipTodos({ todos }: { todos: readonly WorkbenchThreadTodo[] }) {

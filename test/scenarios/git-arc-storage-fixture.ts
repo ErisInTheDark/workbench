@@ -179,7 +179,7 @@ export function gitArcOwnerOracle(database: Database.Database) {
       : alias.get(input.threadId) as string | undefined
         ?? (() => {
           const found = natives.all({ harness: input.harness, native: input.threadId }) as string[];
-          return found.length === 1 ? found[0]! : null;
+          return found.length === 1 ? found[0] : null;
         })();
     if (!canonical) return null;
     const bound = new Set((locations.all(canonical, canonical) as string[]).map(key));
@@ -191,8 +191,8 @@ export function gitArcOwnerOracle(database: Database.Database) {
 function legacyOwner(ref: string) {
   const segments = ref.slice(LEGACY_GIT_ARC_AGENT_REFS.length + 1).split("/");
   const kinds = new Set(["arc-outcomes", "arc-stash", "checkpoint-proposals", "checkpoints", "claim-loss", "edit-session", "process-documents"]);
-  if (segments.length >= 2 && kinds.has(segments[1]!)) return { harness: null, threadId: segments[0]!, rest: segments.slice(1).join("/") };
-  if (segments.length >= 3 && kinds.has(segments[2]!)) return { harness: segments[0]!, threadId: segments[1]!, rest: segments.slice(2).join("/") };
+  if (segments.length >= 2 && kinds.has(segments[1])) return { harness: null, threadId: segments[0], rest: segments.slice(1).join("/") };
+  if (segments.length >= 3 && kinds.has(segments[2])) return { harness: segments[0], threadId: segments[1], rest: segments.slice(2).join("/") };
   return null;
 }
 

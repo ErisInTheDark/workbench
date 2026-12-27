@@ -93,7 +93,7 @@ export function inspectSchemaReleases(schema: WorkbenchDatabaseSchema, releases:
 export function assertSchemaReleaseManifest(schema: WorkbenchDatabaseSchema, releases: SchemaReleaseRegistry, database: string): void {
   const candidates = inspectSchemaReleases(schema, releases);
   if (candidates.length) {
-    const candidate = candidates[0]!;
+    const candidate = candidates[0];
     throw new Error(`Release ${candidate.name}@${candidate.version} is unsealed. Run node scripts/inspect-database-releases.mjs ${database}, then seal the new release before opening the database.`);
   }
 }

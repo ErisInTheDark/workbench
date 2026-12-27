@@ -59,7 +59,7 @@ function addressIndex(folders: readonly ProjectFolderOption[]): FolderAddressInd
     bareCounts.set(key, (bareCounts.get(key) ?? 0) + 1);
   }
   const entries = folders.map((folder, index) => {
-    const suffix = bare[index]!;
+    const suffix = bare[index];
     return {
       folder,
       address: (bareCounts.get(suffix.join("/").toLowerCase()) ?? 0) > 1 ? [folder.hostname, ...suffix] : suffix,
@@ -216,14 +216,14 @@ export namespace ProjectFolderAddress {
   export function resolve(folders: readonly ProjectFolderOption[], address: readonly string[]): ProjectFolderOption | null {
     if (!address.length) return null;
     const { entries } = addressIndex(folders);
-    const onHost = (entry: FolderAddressEntry) => entry.folder.hostname.toLowerCase() === address[0]!.toLowerCase();
+    const onHost = (entry: FolderAddressEntry) => entry.folder.hostname.toLowerCase() === address[0].toLowerCase();
     const exact = entries.filter(entry => addressMatches(address, entry.address));
-    if (exact.length === 1) return exact[0]!.folder;
+    if (exact.length === 1) return exact[0].folder;
     if (exact.length > 1) return null;
     const fallback = entries.filter(entry => {
       const parts = folderPathParts(entry.folder.rootPath);
       return isSuffixOf(address, parts) || onHost(entry) && isSuffixOf(address.slice(1), parts);
     });
-    return fallback.length === 1 ? fallback[0]!.folder : null;
+    return fallback.length === 1 ? fallback[0].folder : null;
   }
 }

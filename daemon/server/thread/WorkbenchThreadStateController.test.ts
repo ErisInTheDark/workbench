@@ -681,7 +681,7 @@ test("provider observations keep a top-level thread's agent name", async () => {
     storageRoot: "agent-name-provider-observation",
     getProjectCatalog: () => ({ data: [], rootPath: "" }),
     reconcileProject: async () => [],
-    claimAgentName: async (_threadId, candidates) => ({ kind: "named", name: candidates[0]! }),
+    claimAgentName: async (_threadId, candidates) => ({ kind: "named", name: candidates[0] }),
   });
   const threadId = fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("named-agent-thread");
   const observed = () => {
@@ -3872,7 +3872,7 @@ test("restarted preview refreshes linked profiles, retains deleted snapshots and
   await first.ensureProviderEntry(fixtureProjectIds["project"], pinnedRecord("existing", "Existing"));
   await first.setComposerProfileTarget(slot, selection);
   await first.dispose();
-  profiles = [{ ...profiles[0]!, agentPath: "library:agents/lily.md", model: "latest" }];
+  profiles = [{ ...profiles[0], agentPath: "library:agents/lily.md", model: "latest" }];
   const restarted = create();
   context.after(async () => { await restarted.dispose(); await temporary.dispose(); });
   const effective = await restarted.readComposerProfileTarget(slot);
@@ -3903,7 +3903,7 @@ test("restarted preview refreshes linked profiles, retains deleted snapshots and
   assert.equal((await restarted.prepareComposerProfileTarget(childSlot)).selection.kind, "profile");
   await restarted.ensureProviderEntry(fixtureProjectIds["project"], pinnedRecord("child", "Provider child"));
   assert.equal((await restarted.prepareComposerProfileTarget(childSlot)).subagentName, "child");
-  profiles = [{ ...profiles[0]!, harness: "copilot" }];
+  profiles = [{ ...profiles[0], harness: "copilot" }];
   // The linked definition drifted providers; the child previews its saved Custom snapshot instead of throwing.
   assert.deepEqual((await restarted.prepareComposerProfileTarget(childSlot)).selection, { kind: "custom", settings: selection.settings });
 });

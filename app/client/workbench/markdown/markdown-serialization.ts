@@ -372,7 +372,7 @@ function serializeNestedListChildBlock(element: Element, style: MarkdownStyle, i
 function escapeTablePipes(text: string) {
   let escaped = "";
   for (let index = 0; index < text.length; index += 1) {
-    const character = text[index]!;
+    const character = text[index];
     if (character === "\\") {
       escaped += text.slice(index, index + 2);
       index += 1;
@@ -554,7 +554,7 @@ function collectTokens(
   };
 
   for (let index = 0; index < nodes.length; index += 1) {
-    const node = nodes[index]!;
+    const node = nodes[index];
     if (node.nodeType === Node.TEXT_NODE) {
       if ((node.textContent ?? "").trim()) {
         inlineNodes.push(node);

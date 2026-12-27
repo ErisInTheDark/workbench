@@ -31,7 +31,7 @@ async function prepareRestrictedPwsh(context: test.TestContext) {
   const instance = OpenCodeProvider.create({ dataRootPath: temporary.path } as never, {
     get: (key: keyof typeof registrations) => registrations[key],
   } as never);
-  const run = await instance.registrations!.openCodeProvider!.tools!.prepareExecution!({
+  const run = await instance.registrations.openCodeProvider!.tools!.prepareExecution!({
     caller: { harness: "opencode", cwd: process.cwd(), threadId: WorkbenchThreadIdSchema.parse("native-owner") },
     command: ["pwsh", "-Command", "exit 7"], cwd: process.cwd(),
     permissions: { mode: "restricted", writableRoots: [process.cwd()], network: false },

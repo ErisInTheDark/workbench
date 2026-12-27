@@ -75,7 +75,7 @@ export function timelineTime(facts: Pick<ThreadTimelineFacts, "events" | "turns"
       return {
         workMs: activeMs - waitMs,
         waitMs,
-        idleMs: Math.max(0, window[0]![1] - window[0]![0]) - activeMs,
+        idleMs: Math.max(0, window[0][1] - window[0][0]) - activeMs,
         unmeasuredWaits: unknownWaits.filter(at => at >= from && at < to
           && !waits.some(([a, b]) => at >= a && at <= b)).length,
       };

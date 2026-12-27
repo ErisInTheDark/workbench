@@ -219,8 +219,8 @@ export default class WorkbenchAppStateController {
     if (row.url !== STORED) {
       const inline = INLINE_IMAGE.exec(row.url);
       if (!inline) return null;
-      const content = Buffer.from(inline[2]!, "base64");
-      return { kind: "image", mediaType: inline[1]!, name: null, bytes: content.length, chunks: () => [content] };
+      const content = Buffer.from(inline[2], "base64");
+      return { kind: "image", mediaType: inline[1], name: null, bytes: content.length, chunks: () => [content] };
     }
     if (row.media_type === null || row.bytes === null) throw new Error("Saved draft attachment metadata is missing.");
     return {

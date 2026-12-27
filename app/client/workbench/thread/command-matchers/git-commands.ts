@@ -25,7 +25,7 @@ export const GIT_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
       return getWorkbenchCommandRendering("git_repo", {
         url: at < 0 ? operand : operand.slice(0, at),
         ...(at < 0 ? {} : { ref: operand.slice(at + 1) }),
-        ...(tokens.length === 6 ? { kind: tokens[5]! } : {}),
+        ...(tokens.length === 6 ? { kind: tokens[5] } : {}),
       })?.result ?? null;
     },
   }),

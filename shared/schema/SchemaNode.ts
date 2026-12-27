@@ -190,10 +190,12 @@ export default class SchemaNode {
   endsWith(value: string, params?: unknown) { return withCheck(this, { kind: "endsWith", value, params }); }
   includes(value: string, params?: unknown) { return withCheck(this, { kind: "includes", value, params }); }
   multipleOf(value: number, params?: unknown) { return withZodCheck(this, zod => zod.number().multipleOf(value, params as never)); }
+  // dxlint-ignore-start es-no-deprecated -- only the string forms carry their format as a check withZodCheck can copy
   url(params?: unknown) { return withZodCheck(this, zod => zod.string().url(params as never)); }
   uuid(params?: unknown) { return withZodCheck(this, zod => zod.string().uuid(params as never)); }
   email(params?: unknown) { return withZodCheck(this, zod => zod.string().email(params as never)); }
   datetime(params?: unknown) { return withZodCheck(this, zod => zod.string().datetime(params as never)); }
+  // dxlint-ignore-end
 
   strict() { return this.derive({ mode: "strict" }); }
   passthrough() { return this.derive({ mode: "passthrough" }); }
@@ -218,6 +220,7 @@ export default class SchemaNode {
   get "~standard"() { return toZod(this)["~standard"]; }
   get _zod() { return toZod(this)._zod; }
   get def() { return toZod(this).def; }
+  // dxlint-ignore es-no-deprecated -- mirrors zod's api
   get _def() { return toZod(this)._def; }
   get type() { return toZod(this).type; }
 }
@@ -250,7 +253,7 @@ const DATA_KEYS: ReadonlySet<string> = new Set<keyof SchemaData>([
 /** zod members nodes lack come from the real schema, so every zod API still works; each use is counted. */
 Object.setPrototypeOf(SchemaNode.prototype, new Proxy(Object.prototype, {
   get(target, key, receiver) {
-    if (typeof key === "symbol" || key in target || key === "then" || key === "toJSON") return Reflect.get(target, key, receiver);
+    if (typeof key === "symbol" || key in target || key === "then" || key === "toJSON") return Reflect.get(target, key, receiver) as unknown;
     if (DATA_KEYS.has(key)) return undefined;
     fallbacks.set(key, (fallbacks.get(key) ?? 0) + 1);
     const real = toZod(receiver as SchemaNode) as unknown as Record<string, unknown>;

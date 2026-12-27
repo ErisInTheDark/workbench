@@ -34,7 +34,7 @@ const reply = z.object({
   id: z.union([z.number(), z.string()]), result: z.unknown().optional(),
   error: z.object({ code: z.number(), message: z.string() }).optional(),
 });
-const configReply = z.object({ config: z.object({ mcp_servers: z.record(z.string(), z.unknown()).optional() }).passthrough() });
+const configReply = z.object({ config: z.object({ mcp_servers: z.record(z.string(), z.unknown()).optional() }).loose() });
 
 // Side jobs must never reach the user's tools, apps, plugins, agents or MCP servers.
 const ISOLATION_CONFIG = [

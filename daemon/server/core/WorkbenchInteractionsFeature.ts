@@ -153,7 +153,7 @@ export default class WorkbenchInteractionsFeature {
         return (await ports.gitArc.checkActiveClaimPaths(identity.projectRoot, identity.threadId, absolute)).allowed;
       },
     }, ports.approvalHandoff);
-    const admissions = this.admissions = new WorkbenchInputAdmissionController({
+    this.admissions = new WorkbenchInputAdmissionController({
       record: transcript.record.bind(transcript),
       readHeldSteers: threadId => ports.transcriptReader.heldSteers(threadId),
       now: Date.now,

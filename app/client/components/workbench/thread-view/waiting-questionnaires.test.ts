@@ -39,8 +39,8 @@ test("a draft is kept only once its questionnaire is gone, and only for typed wo
   });
   assert.deepEqual(sorted.open.map(({ requestKey }) => requestKey), ["open"]);
   assert.deepEqual(sorted.kept.map(({ requestKey }) => requestKey), ["typed", "image"]);
-  assert.deepEqual(sorted.kept[0]!.request.questions.map(({ question }) => question), ["Which database?", "Anything else?"]);
-  assert.equal(sorted.kept[0]!.askedAfterItemId, "lead-in");
+  assert.deepEqual(sorted.kept[0].request.questions.map(({ question }) => question), ["Which database?", "Anything else?"]);
+  assert.equal(sorted.kept[0].askedAfterItemId, "lead-in");
   assert.deepEqual(sorted.stale, ["picked"]);
 });
 
@@ -90,7 +90,7 @@ test("a kept reaction question is still a reaction question", () => {
     background: [], pendingRequestKey: null, submitted: none,
     drafts: [{ requestKey: "kept", value: draft({ source: { askedAfterItemId: null, questions: reaction }, customValues: { "question-1": "hmm" } }) }],
   });
-  assert.deepEqual(sorted.kept[0]!.request.questions.map(question => question.reaction ?? false), [true]);
+  assert.deepEqual(sorted.kept[0].request.questions.map(question => question.reaction ?? false), [true]);
 });
 
 test("the lead-in is the agent's newest words, even in an earlier turn than the newest", () => {

@@ -44,7 +44,7 @@ test("an outdated Git upgrades once however often it is asked, and the new versi
   assert.equal(upgrades.length, 1);
 
   install("2.56.1.windows.2");
-  upgrades[0]!.resolve();
+  upgrades[0].resolve();
   await settled(changes, 3);
   assert.deepEqual(runtime.read(), { state: "ready", version: "2.56.1.windows.2" });
   assert.deepEqual(changes, ["outdated", "upgrading", "ready"]);
@@ -54,7 +54,7 @@ test("a failed upgrade reports why and can be retried", async () => {
   const { runtime, upgrades, changes } = controller();
   await runtime.recheck();
   await runtime.startUpgrade();
-  upgrades[0]!.reject(new Error("winget could not upgrade Git: the administrator prompt was declined."));
+  upgrades[0].reject(new Error("winget could not upgrade Git: the administrator prompt was declined."));
   await settled(changes, 3);
   assert.deepEqual(runtime.read(), {
     state: "failed", version: "2.47.1.windows.1", platform: "win32", upgrade: "winget",

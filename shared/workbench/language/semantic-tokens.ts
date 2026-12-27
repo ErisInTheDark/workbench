@@ -23,10 +23,10 @@ export function decodeSemanticTokens(data: readonly number[]): SemanticToken[] {
   const tokens: SemanticToken[] = [];
   let line = 0, character = 0;
   for (let i = 0; i + 4 < data.length; i += 5) {
-    const deltaLine = data[i]!;
+    const deltaLine = data[i];
     line += deltaLine;
-    character = deltaLine === 0 ? character + data[i + 1]! : data[i + 1]!;
-    tokens.push({ line, character, length: data[i + 2]!, type: data[i + 3]!, modifiers: data[i + 4]! });
+    character = deltaLine === 0 ? character + data[i + 1] : data[i + 1];
+    tokens.push({ line, character, length: data[i + 2], type: data[i + 3], modifiers: data[i + 4] });
   }
   return tokens;
 }

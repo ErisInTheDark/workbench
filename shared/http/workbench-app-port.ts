@@ -28,7 +28,7 @@ export interface WorkbenchAppPortUpdateRequest {
 }
 
 export const WorkbenchAppPortSnapshotSchema = z.object({
-  appOrigin: z.string().url().refine((value) => {
+  appOrigin: z.url().refine((value) => {
     const origin = new URL(value);
     return origin.protocol === "http:" && origin.hostname === "127.0.0.1"
       && Boolean(origin.port) && origin.origin === value;

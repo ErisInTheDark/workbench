@@ -6,8 +6,8 @@
 import { z } from "workbench-shared/schema";
 
 const count = z.number().int().nonnegative();
-const tokens = z.number().finite().nonnegative();
-const timestamp = z.number().finite().nonnegative();
+const tokens = z.number().nonnegative();
+const timestamp = z.number().nonnegative();
 const MAX_BUCKETS = 90;
 const MAX_BUCKET_THREADS = 3;
 

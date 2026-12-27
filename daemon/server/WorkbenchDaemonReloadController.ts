@@ -37,7 +37,7 @@ interface HardReloadDeadline {
 
 export interface WorkbenchHardReloadNotification {
   name: string;
-  notify(): Promise<void> | void;
+  notify: () => Promise<void> | void;
 }
 
 export interface WorkbenchHardReloadOptions {

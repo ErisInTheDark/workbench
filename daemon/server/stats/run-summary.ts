@@ -83,7 +83,7 @@ function median(entries: ReadonlyArray<{ value: number; weight: number }>) {
   for (const [index, entry] of sorted.entries()) {
     seen += entry.weight;
     if (seen > half) return entry.value;
-    if (seen === half) return (entry.value + sorted[index + 1]!.value) / 2;
+    if (seen === half) return (entry.value + sorted[index + 1].value) / 2;
   }
   return sorted.at(-1)!.value;
 }
@@ -236,8 +236,8 @@ function group<Key, Value>(values: readonly Value[], key: (value: Value) => Key)
 function summariseModel(runs: readonly WeightedRun[]): StatsRunModel {
   const efforts = group(runs.filter((run) => run.effort !== null), (run) => run.effort!);
   return {
-    provider: runs[0]!.provider,
-    model: runs[0]!.model,
+    provider: runs[0].provider,
+    model: runs[0].model,
     all: figures(runs),
     efforts: [...efforts].sort(([, left], [, right]) => right.length - left.length).slice(0, MAX_EFFORTS)
       .map(([effort, effortRuns]) => ({ effort, ...figures(effortRuns) })),

@@ -101,7 +101,7 @@ export function parseWorkbenchVisCommand(command: string): WorkbenchVisOperation
   const projectAt = action === "start" ? rest.indexOf("--project") : -1;
   const paths = rest.filter((token, index) => token !== "--" && (projectAt < 0 || (index !== projectAt && index !== projectAt + 1)));
   const known = WORKBENCH_VIS_ACTIONS.find(candidate => candidate === action);
-  return known && paths.length === 1 ? { action: known, path: paths[0]! } : null;
+  return known && paths.length === 1 ? { action: known, path: paths[0] } : null;
 }
 
 const VALUE_FLAGS = new Set(["--name", "--limit", "--section", "--format", "--offset"]);
@@ -114,10 +114,10 @@ function parseGroupCommand(command: string, group: "html" | "web") {
   const sections: string[] = [];
   const rest = tokens.slice(3);
   for (let index = 0; index < rest.length; index += 1) {
-    const token = rest[index]!;
+    const token = rest[index];
     if (!token.startsWith("--")) { operands.push(token); continue; }
     if (!VALUE_FLAGS.has(token)) continue;
-    if (token === "--section" && rest[index + 1]) sections.push(rest[index + 1]!);
+    if (token === "--section" && rest[index + 1]) sections.push(rest[index + 1]);
     index += 1;
   }
   return { action: tokens[2] ?? "", operands, sections };
@@ -312,7 +312,7 @@ export function parseWorkbenchSubagentCommand(
 function parseSingleWorkbenchSubagentQueueCheckCommand(command: string): WorkbenchSubagentQueueCheckCommand | null {
   const tokens = tokenizeCommand(command.trim());
   if (tokens?.length !== 4
-    || !/^wb(?:\.cmd)?$/iu.test(tokens[0]!)
+    || !/^wb(?:\.cmd)?$/iu.test(tokens[0])
     || tokens[1]?.toLocaleLowerCase() !== "subagent"
     || tokens[2]?.toLocaleLowerCase() !== "queue"
     || !tokens[3]
@@ -400,7 +400,7 @@ function parseSingleWorkbenchTaskStatusCommand(command: string): WorkbenchTaskSt
   const stateStatus = readThreadStateFlag(normalized, "status")?.toLowerCase();
   if (stateStatus === "completed" || stateStatus === "blocked") return { status: stateStatus };
   const match = /^wb(?:\.cmd)?\s+task\s+(completed|blocked)\s*$/iu.exec(normalized);
-  return match ? { status: match[1]!.toLowerCase() as WorkbenchTaskStatusCommand["status"] } : null;
+  return match ? { status: match[1].toLowerCase() as WorkbenchTaskStatusCommand["status"] } : null;
 }
 
 export function parseWorkbenchTaskStatusCommand(
@@ -492,7 +492,7 @@ export const WORKBENCH_CLI_COMMAND_MATCHERS: CommandMatcherDefinition[] = [
       const names = operands.filter(token => token !== "--locate");
       if (names.length !== 1) return null;
       return getWorkbenchCommandRendering("skill", {
-        name: names[0]!, locate: names.length < operands.length,
+        name: names[0], locate: names.length < operands.length,
       }, { knownSkills })?.result ?? null;
     },
   }),

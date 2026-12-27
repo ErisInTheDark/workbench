@@ -16,7 +16,7 @@ test("pre-transition messages drain before replacement and during-transition mes
   let resolveFirstStarted!: () => void;
   const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
   const firstStarted = new Promise<void>((resolve) => { resolveFirstStarted = resolve; });
-  controller.enqueueUpstreamMessage(controller.currentGeneration, async () => {
+  void controller.enqueueUpstreamMessage(controller.currentGeneration, async () => {
     events.push("old:start");
     resolveFirstStarted();
     await firstGate;
@@ -26,7 +26,7 @@ test("pre-transition messages drain before replacement and during-transition mes
   const transition = controller.runTransition(async () => {
     events.push("replace");
   });
-  controller.enqueueUpstreamMessage(controller.currentGeneration, () => {
+  void controller.enqueueUpstreamMessage(controller.currentGeneration, () => {
     events.push("new");
   }, unexpectedError);
   await firstStarted;
@@ -40,7 +40,7 @@ test("pre-transition messages drain before replacement and during-transition mes
 test("hard transition invalidates queued old-generation messages", async () => {
   const controller = new CodexBridgeTransitionController();
   const events: string[] = [];
-  controller.enqueueUpstreamMessage(controller.currentGeneration, () => { events.push("stale"); }, unexpectedError);
+  void controller.enqueueUpstreamMessage(controller.currentGeneration, () => { events.push("stale"); }, unexpectedError);
   await controller.runTransition(() => { events.push("replace"); }, { drain: false, invalidateGeneration: true });
   await controller.waitForIdle();
   assert.deepEqual(events, ["replace"]);

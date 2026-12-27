@@ -336,7 +336,7 @@ test("model catalogue remains usable if accepted-use storage fails", async conte
   const response = await controller.handle({ id: 1, method: "models/list", params: { provider: "codex" } });
   assert.deepEqual(response.result, { data: [{ id: "model", lastUsedAt: null }] });
   assert.equal(warnings.length, 1);
-  assert.ok(!warnings[0]!.includes("private-storage-marker"));
+  assert.ok(!warnings[0].includes("private-storage-marker"));
 });
 
 test("questionnaire response dispatch validates and delegates one semantic daemon intent", async () => {

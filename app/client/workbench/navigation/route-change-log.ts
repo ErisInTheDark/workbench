@@ -53,7 +53,9 @@ export function installRouteChangeLog(
     current = here();
     if (current !== from) report(change, from, current, callSites());
   };
+  // dxlint-ignore es-unbound-method -- tracked rebinds with call
   const originalPushState = target.history.pushState;
+  // dxlint-ignore es-unbound-method -- tracked rebinds with call
   const originalReplaceState = target.history.replaceState;
   const pushState = tracked("push", originalPushState);
   const replaceState = tracked("replace", originalReplaceState);

@@ -51,7 +51,7 @@ export function useWorkbenchTabs(fallback: () => WorkbenchRoute | null): Workben
         if (!doomed.length) return;
         show(doomed.reduce(
           (closed, tab) => WorkbenchTabStrip.close(closed.strip, tab, closed.focus),
-          { strip, focus: currentTab ?? null } as { strip: WorkbenchTabStrip; focus: string | null },
+          { strip, focus: currentTab ?? null },
         ));
       },
       keepOpen: tab => { if (currentTab !== undefined) focus(currentTab, WorkbenchTabStrip.pin(strip, tab)); },

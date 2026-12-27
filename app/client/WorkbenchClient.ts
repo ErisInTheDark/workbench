@@ -110,7 +110,7 @@ export interface MountedWorkbenchClient {
   projectFacts: ProjectFactsStore;
   /** The one project selection the rows query was built from; sidebar readers filter by it. */
   projectSelection: Pick<ProjectSelectionController, "getSnapshot" | "subscribe">;
-  projectSourceErrors: { getSnapshot(): string; subscribe(listener: () => void): () => void };
+  projectSourceErrors: { getSnapshot: () => string; subscribe: (listener: () => void) => () => void };
   /** Hear any fact or view change, batched once per task; readers re-derive what they need and compare. */
   subscribeChanges: (listener: () => void) => () => void;
   selectBrowseLocation(logicalProjectId: string, location: ProjectLocationReference): Promise<void>;

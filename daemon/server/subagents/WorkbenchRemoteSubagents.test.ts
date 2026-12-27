@@ -98,15 +98,15 @@ test("a forwarded child elsewhere reaches only its own parents here: blocks are 
   try {
     await remote.childBlocked(caller("mira"), "Which arrow?");
     assert.equal(notices.length, 1, "the same thread id on another daemon is another child");
-    assert.equal(notices[0]!.threadId, "parent");
-    assert.match(notices[0]!.text, /mira is blocked \(asks: "Which arrow\?"\)/u);
+    assert.equal(notices[0].threadId, "parent");
+    assert.match(notices[0].text, /mira is blocked \(asks: "Which arrow\?"\)/u);
     await remote.childBlocked(caller("rowan"), null);
     assert.equal(notices.length, 1, "a settled child's record no longer speaks for it");
 
     await remote.childPromoted(caller("mira"));
     assert.deepEqual(removed, ["mira"]);
     assert.equal(notices.length, 2);
-    assert.match(notices[1]!.text, /promoted your forwarded subagent mira/u);
+    assert.match(notices[1].text, /promoted your forwarded subagent mira/u);
   } finally {
     remote.dispose();
   }

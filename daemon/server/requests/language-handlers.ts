@@ -10,7 +10,7 @@ const document = { projectId: z.string().trim().min(1), path: z.string().min(1) 
 const Schemas = {
   request: z.object({ ...document, request: LanguageFeatureRequestSchema }),
   restart: z.object({ projectId: document.projectId, servers: z.boolean() }),
-  open: z.object({ ...document, text: z.string(), baseMtimeMs: z.number().finite().nullable() }),
+  open: z.object({ ...document, text: z.string(), baseMtimeMs: z.number().nullable() }),
   edit: z.object({ ...document, version: z.number().int().nonnegative(), changes: z.array(TextEditSchema) }),
   discard: z.object(document),
 };

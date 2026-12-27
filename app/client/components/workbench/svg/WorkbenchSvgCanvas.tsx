@@ -99,7 +99,7 @@ function keysForInserted(text: string, indices: readonly number[]) {
 
 function isRendered(document: SvgParsedDocument, element: SvgSourceElement) {
   for (let parent = element.parentIndex; parent !== null; parent = document.elements[parent]?.parentIndex ?? null) {
-    const name = document.elements[parent]!.name;
+    const name = document.elements[parent].name;
     if (NON_RENDERED.has(name.slice(name.indexOf(":") + 1))) return false;
   }
   return true;
@@ -747,7 +747,7 @@ export default function WorkbenchSvgCanvas({
     const key = event.key.toLowerCase();
     if (!modifier && !event.altKey && TOOL_KEYS[key]) {
       event.preventDefault();
-      onToolChange(TOOL_KEYS[key]!);
+      onToolChange(TOOL_KEYS[key]);
       return;
     }
     if (event.key === "Enter" && penRef.current) { event.preventDefault(); finishPen(); return; }

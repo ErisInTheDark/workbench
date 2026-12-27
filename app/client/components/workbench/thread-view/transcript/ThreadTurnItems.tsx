@@ -220,7 +220,7 @@ export default memo(function ThreadTurnItems({
   const stretches = [0, ...cuts].map((start, index) => ({ start, end: cuts[index] ?? stableEntries.length }));
   const groupIdentities = chunkIdentities.groups(stretches.map(stretch => entryKeys.slice(stretch.start, stretch.end)));
   const windows = stretches.map((stretch, stretchIndex) => {
-    const groupIdentity = groupIdentities[stretchIndex]!;
+    const groupIdentity = groupIdentities[stretchIndex];
     const chunks: ThreadProgressiveWindowChunk[] = chunkIdentities
       .chunks(groupIdentity, entryKeys.slice(stretch.start, stretch.end), THREAD_WINDOW_CHUNK_SIZE)
       .map((chunk) => {

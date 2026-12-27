@@ -88,14 +88,14 @@ export function createGitArcDiffPage(
     let bestPageIndex = -1;
     let bestRenderedLength = -1;
     for (let pageIndex = 0; pageIndex < pages.length; pageIndex += 1) {
-      const renderedLength = renderUnits([...pages[pageIndex]!, candidate]).length;
+      const renderedLength = renderUnits([...pages[pageIndex], candidate]).length;
       if (renderedLength <= maxCharacters && renderedLength > bestRenderedLength) {
         bestPageIndex = pageIndex;
         bestRenderedLength = renderedLength;
       }
     }
     if (bestPageIndex < 0) pages.push([candidate]);
-    else pages[bestPageIndex]!.push(candidate);
+    else pages[bestPageIndex].push(candidate);
   }
 
   const pageCount = Math.max(1, pages.length);

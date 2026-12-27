@@ -62,7 +62,7 @@ export default class WorkbenchTranscriptIdentityController {
     const references = this.references(input.threadId);
     if (!references) return false;
     const keys = input.sources.map((source) => this.sourceKey(source));
-    const itemId = input.itemId ?? references.get(keys[0]!);
+    const itemId = input.itemId ?? references.get(keys[0]);
     return itemId !== undefined && keys.length > 0 && keys.every((key) => references.get(key) === itemId);
   }
 

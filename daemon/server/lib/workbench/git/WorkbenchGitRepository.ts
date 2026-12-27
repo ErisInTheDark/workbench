@@ -282,7 +282,7 @@ function pathspecInput(paths: readonly string[]) {
 function parseCommitActor(line: string, label: string) {
   const match = /^(.*) <([^<>]*)> (\d+) ([+-]\d{4})$/u.exec(line);
   if (!match) throw new Error(`Git commit ${label} metadata is invalid.`);
-  return { date: `${match[3]} ${match[4]}`, email: match[2]!, name: match[1]! };
+  return { date: `${match[3]} ${match[4]}`, email: match[2], name: match[1] };
 }
 
 /** Parsed identities per cached commit buffer; GitImmutableObjects shares the buffer, so the parse is shared too. */
@@ -1664,7 +1664,7 @@ export default class WorkbenchGitRepository {
       ], process.env, signal));
     } catch (error) {
       if (!isStdoutCapacityError(error)) throw error;
-      if (batch.length < 2) return [await this.inspectFileChange(from, to, batch[0]!, limit, signal)];
+      if (batch.length < 2) return [await this.inspectFileChange(from, to, batch[0], limit, signal)];
       const [left, right] = halves(batch);
       return [...await this.diffPatchBatch(from, to, left, limit, signal), ...await this.diffPatchBatch(from, to, right, limit, signal)];
     }

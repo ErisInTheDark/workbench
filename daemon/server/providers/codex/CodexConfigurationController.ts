@@ -14,8 +14,8 @@ import { codexAccountLimits } from "./codex-rate-limits";
 import CodexSignInController from "./CodexSignInController";
 
 const AccountResponseSchema = z.object({
-  account: z.object({ type: z.string(), planType: z.string().nullish(), email: z.string().nullish() }).passthrough().nullable(),
-}).passthrough();
+  account: z.object({ type: z.string(), planType: z.string().nullish(), email: z.string().nullish() }).loose().nullable(),
+}).loose();
 export type CodexAccount = { type: string; planType?: string | null; email?: string | null };
 
 export interface CodexConfigurationOperations {

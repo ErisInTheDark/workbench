@@ -56,7 +56,7 @@ export function resolveLinkTarget(href: string, documentPath: string): LinkTarge
   if (URL_SCHEME.test(value) && !WINDOWS_DRIVE.test(value)) return { kind: "web", url: value };
   if (WINDOWS_DRIVE.test(value)) return null;
 
-  const path = value.split(/[?#]/u, 1)[0]!;
+  const path = value.split(/[?#]/u, 1)[0];
   const segments = path.startsWith("/") ? [] : documentPath.split("/").slice(0, -1);
   for (const segment of path.split("/")) {
     if (!segment || segment === ".") continue;

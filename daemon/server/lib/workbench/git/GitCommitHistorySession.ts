@@ -163,8 +163,8 @@ export default class GitCommitHistorySession {
     const resolvedFrom = await this.repository.resolveRevision(fromId);
     if (!resolvedFrom) throw new Error(`${fromId} names no commit.`);
     const { commits, head, headRef } = await new WorkbenchGitHistoryRewriter(this.repository).readLinearRange([resolvedFrom]);
-    await new GitArcPublishState(this.repository).requireAmendableCommit(commits[0]!.commit);
-    const baseCommit = commits[0]!.metadata.parents[0] ?? null;
+    await new GitArcPublishState(this.repository).requireAmendableCommit(commits[0].commit);
+    const baseCommit = commits[0].metadata.parents[0] ?? null;
     const rangeIds = commits.map(({ commit }) => commit);
     await this.rebuild.begin({
       version: 1,
@@ -312,7 +312,7 @@ export default class GitCommitHistorySession {
       // A commit's history now sits where everything up to it has landed, which a reorder can put after its own change.
       reached = Math.max(reached, ...positions);
       const position = id === session.oldHead ? newCommits.length - 1 : reached;
-      const at = position < 0 ? session.baseCommit : newCommits[position]!;
+      const at = position < 0 ? session.baseCommit : newCommits[position];
       if (at && at !== id) branchCommits.set(id, at);
       const holder = positions.length ? newCommits[positions.at(-1)!]! : null;
       if (holder && holder !== id) aliases.set(id, holder);

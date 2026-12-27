@@ -15,7 +15,7 @@ function attempts(results: Array<(count: number) => Attempt>) {
     nextAttempt: () => attempted,
     run: async (): Promise<Attempt> => {
       count += 1;
-      const result = results[Math.min(count, results.length) - 1]!(count);
+      const result = results[Math.min(count, results.length) - 1](count);
       const finished = notifyAttempted;
       attempted = new Promise<void>(resolve => { notifyAttempted = resolve; });
       finished();

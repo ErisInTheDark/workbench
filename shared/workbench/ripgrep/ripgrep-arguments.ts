@@ -249,7 +249,7 @@ export function parseRipgrepArguments(args: readonly string[]): RipgrepArguments
   };
   let flagsEnded = false;
   for (let index = 0; index < args.length; index += 1) {
-    const argument = args[index]!;
+    const argument = args[index];
     if (flagsEnded || argument === "" || !argument.startsWith("-")) {
       draft.positionals.push(argument);
       continue;

@@ -122,6 +122,7 @@ function atSourceLines(profile: CpuProfile): CpuProfile {
         ? findSourceMap(url)?.findEntry(lineNumber, columnNumber)
         : undefined;
       // An unmapped position yields an empty entry.
+      // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
       const original = entry && "originalLine" in entry ? (entry as SourceMapping).originalLine : undefined;
       return original === undefined ? node : { ...node, callFrame: { ...node.callFrame, lineNumber: original } };
     }),

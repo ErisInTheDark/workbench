@@ -56,7 +56,7 @@ export interface SourceProject {
 const StoredDraftIdentitySchema = z.object({
   draftId: z.uuid(),
   harness: ProviderKeySchema,
-}).passthrough();
+}).loose();
 
 export function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)

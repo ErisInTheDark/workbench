@@ -40,7 +40,7 @@ function parseDirtCliArgs(args: string[]) {
   let claimed = false;
   let owns: string | undefined;
   for (let index = 0; index < args.length; index += 1) {
-    const argument = args[index]!;
+    const argument = args[index];
     if (argument === "--") {
       paths.push(...args.slice(index + 1));
       break;

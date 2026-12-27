@@ -8,7 +8,7 @@ function fixture(disk: Record<string, string>, stored: Record<string, string> = 
   const saves: { path: string; content: string; settle(error?: Error): void }[] = [];
   const controller = new EnvironmentFilesController({
     listPaths: async () => Object.keys(disk),
-    read: async path => ({ content: disk[path]!, mtimeMs: 1 }),
+    read: async path => ({ content: disk[path], mtimeMs: 1 }),
     save: (path, content) => new Promise((resolve, reject) => {
       saves.push({ path, content, settle: error => {
         if (error) return reject(error);
@@ -44,12 +44,12 @@ test("edits made during a save stay dirty with their draft", async () => {
   controller.edit(".env", "A=2");
   const saving = controller.save(".env");
   controller.edit(".env", "A=3");
-  saves[0]!.settle();
+  saves[0].settle();
   await saving;
   assert.deepEqual([file(".env").baseline, file(".env").content, file(".env").dirty], ["A=2", "A=3", true]);
   assert.equal(drafts.get(".env"), "A=3");
   const again = controller.save(".env");
-  saves[1]!.settle();
+  saves[1].settle();
   await again;
   assert.equal(file(".env").dirty, false);
   assert.equal(drafts.has(".env"), false);
@@ -61,7 +61,7 @@ test("failed saves keep the draft and discard restores disk content", async () =
   await controller.open(".env");
   controller.edit(".env", "A=2");
   const saving = controller.save(".env");
-  saves[0]!.settle(new Error("disk full"));
+  saves[0].settle(new Error("disk full"));
   await saving;
   assert.deepEqual([file(".env").status, file(".env").error, file(".env").content], ["ready", "disk full", "A=2"]);
   assert.equal(drafts.get(".env"), "A=2");

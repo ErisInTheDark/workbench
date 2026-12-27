@@ -151,7 +151,7 @@ export function createProjectRoute(projectId: string): WorkbenchRoute {
 
 export function createProjectSelectionRoute(selectedProjectIds: readonly string[] | null): WorkbenchRoute {
   if (selectedProjectIds === null) return createHomeRoute();
-  const route = createProjectRoute(selectedProjectIds.length === 1 ? selectedProjectIds[0]! : "");
+  const route = createProjectRoute(selectedProjectIds.length === 1 ? selectedProjectIds[0] : "");
   return { ...route, selectedProjectIds: [...selectedProjectIds] };
 }
 
@@ -203,7 +203,7 @@ export function withProjectSelection(route: WorkbenchRoute, selectedProjectIds: 
   return {
     ...route,
     projectId: route.logical ? "" : selectedProjectIds?.length === 1
-      ? RouteProjectIdSchema.parse(selectedProjectIds[0]!) : "",
+      ? RouteProjectIdSchema.parse(selectedProjectIds[0]) : "",
     selectedProjectIds: selectedProjectIds === null ? null : [...selectedProjectIds],
   };
 }
@@ -337,7 +337,7 @@ function parseFileRoute(projectId: string, segments: readonly string[]): Workben
   if (!Number.isInteger(index) || index < 1 || index > tabs.length) {
     return createInvalidWorkbenchRoute("File tab routes start with the focused tab number.", projectId);
   }
-  return withFileTabs(createFileRoute(projectId, tabs[index - 1]!.filePath), tabs, index - 1);
+  return withFileTabs(createFileRoute(projectId, tabs[index - 1].filePath), tabs, index - 1);
 }
 
 export function createThreadRoute(projectId: string, target: string | WorkbenchThreadRouteTarget): WorkbenchRoute {
@@ -550,7 +550,7 @@ function parseDockGroups(groups: readonly string[][]): WorkbenchRouteDock | stri
   let focus: string | null = null;
   let preview: number | null = null;
   for (const group of groups) {
-    const flags = group[0]!;
+    const flags = group[0];
     const tab = group.slice(1).join("/");
     if (!tab) return "A dock tab is empty.";
     if (tabs.includes(tab)) return "A dock tab is listed twice.";
@@ -669,7 +669,7 @@ function parseTabList(afterMarker: string[], projectId: string): WorkbenchRoute 
   let active = -1;
   let preview: number | null = null;
   for (const [index, group] of groups.entries()) {
-    const flags = isTabFlags(group[0]) ? group[0]! : "";
+    const flags = isTabFlags(group[0]) ? group[0] : "";
     const tail = flags ? group.slice(1) : group;
     if (!tail.length) return createInvalidWorkbenchRoute("A tab is empty.", projectId);
     if (flags.includes("*")) {
@@ -680,7 +680,7 @@ function parseTabList(afterMarker: string[], projectId: string): WorkbenchRoute 
     tabs.push(tail.join("/"));
   }
   if (active < 0) return createInvalidWorkbenchRoute("One tab must be active.", projectId);
-  const route = parseTabSegments(groups[active]!.slice(isTabFlags(groups[active]![0]) ? 1 : 0));
+  const route = parseTabSegments(groups[active].slice(isTabFlags(groups[active][0]) ? 1 : 0));
   if (route.view === "invalid") return route;
   const docked = dock ? { ...route, dock } : route;
   const selected = projectId ? withProjectSelection(docked, [projectId]) : docked;
@@ -696,7 +696,7 @@ function withLegacyFileTabs(route: WorkbenchRoute): WorkbenchRoute {
     tabs: tabs.map(tab => formatWorkbenchTab(withFileTabs(createFileRoute("", tab.filePath), [tab], 0))!),
     preview: null,
   };
-  return { ...withFileTabs(route, [tabs[index]!], 0), tabStrip };
+  return { ...withFileTabs(route, [tabs[index]], 0), tabStrip };
 }
 
 function parseLegacyRouteFromSegments(segments: string[], searchParams: URLSearchParams): WorkbenchRoute {

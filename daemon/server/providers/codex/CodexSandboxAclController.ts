@@ -40,7 +40,7 @@ type PassResult = { broken: number; fixed: number; failed: number };
 const CapabilityFileSchema = z.object({
   workspace_by_cwd: z.record(z.string(), z.string()).optional(),
   writable_root_by_path: z.record(z.string(), z.string()).optional(),
-}).passthrough();
+}).loose();
 
 const SID_PATTERN = /(?:^|\s)(S-1-[0-9-]+):\(/u;
 /** Alternating identities converge within depth; this bounds pathological ownership layering. */
@@ -157,7 +157,7 @@ function parsePass(stdout: string): PassResult {
 
 function runFile(command: string[], signal: AbortSignal) {
   return new Promise<{ code: number; stdout: string }>((resolve, reject) => {
-    execFile(command[0]!, command.slice(1), { maxBuffer: 16 * 1024 * 1024, signal, windowsHide: true }, (error, stdout) => {
+    execFile(command[0], command.slice(1), { maxBuffer: 16 * 1024 * 1024, signal, windowsHide: true }, (error, stdout) => {
       if (error && typeof error.code !== "number") return reject(error);
       resolve({ code: typeof error?.code === "number" ? error.code : 0, stdout });
     });
@@ -235,7 +235,7 @@ export default class CodexSandboxAclController {
   /** Scan the sandbox root above a command cwd and repair the whole tree in the background when its children lost inheritance. */
   checkInBackground(cwd: string, sandbox?: CodexSandboxAclCommandRunner) {
     if (this.platform !== "win32" || this.lifetime.signal.aborted) return;
-    this.track(this.roots([cwd], this.lifetime.signal).then((roots) => {
+    void this.track(this.roots([cwd], this.lifetime.signal).then((roots) => {
       for (const root of roots) this.scheduleScan(root, sandbox);
     }, (error) => {
       if (!this.lifetime.signal.aborted) logProcess({ source: "CODEX", subject: `sandbox root lookup for ${cwd}`, status: "failed", error: sanitize(error) });
@@ -338,7 +338,7 @@ export default class CodexSandboxAclController {
     let remaining = 0;
     let idle = 0;
     for (let pass = 0; pass < MAX_PASSES; pass += 1) {
-      const { code, stdout } = await identities[pass % identities.length]!(command, root.root, signal);
+      const { code, stdout } = await identities[pass % identities.length](command, root.root, signal);
       signal.throwIfAborted();
       if (code !== 0) throw new Error(`An ACL repair pass exited ${code}.`);
       const result = parsePass(stdout);

@@ -39,7 +39,7 @@ async function writeLegacyLayout(repository: WorkbenchGitRepository) {
   const stored = await repository.readBlobAtRef(REGISTRY_REF);
   assert.ok(stored);
   const entries = (JSON.parse(stored.contents) as { entries: Array<Record<string, unknown>> }).entries.map(entry => ({ ...entry, harness: "codex" }));
-  const ghost = { ...entries[0]!, threadId: "ghost" };
+  const ghost = { ...entries[0], threadId: "ghost" };
   const registry = await repository.writeBlob(`${JSON.stringify({ entries: [...entries, ghost], version: 1 })}\n`);
   const checkpoint = threadRefs.find(({ ref }) => ref.includes("/checkpoints/"))!;
   const head = await repository.readRef("HEAD");

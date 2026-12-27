@@ -54,7 +54,7 @@ test("rename projection merges before counting and pagination without rewriting 
       assert.equal(threads.kind, "threads");
       if (threads.kind === "threads") assert.deepEqual(threads.rows.map(({ threadId }) => threadId).sort(), ["one", "two"]);
     }
-    const { threads: claimants, ...current } = repository.hotspots([projectId], now - 7 * day, now, renames)[0]!;
+    const { threads: claimants, ...current } = repository.hotspots([projectId], now - 7 * day, now, renames)[0];
     assert.deepEqual(current, { projectId, rootId: "root", path: "current", threadCount: 2 });
     // Renamed claims merge their claimants as well as their counts.
     assert.equal(claimants.length, 2);

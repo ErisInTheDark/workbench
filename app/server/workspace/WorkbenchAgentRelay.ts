@@ -254,10 +254,10 @@ export default class WorkbenchAgentRelay {
     if (ownMatches.length > 1) {
       return { failure: `Several folders of this project match ${address}; name one as <host>:<folder>. Folders: ${listed(ownFolders)}.` };
     }
-    if (ownMatches.length) return { match: ownMatches[0]! };
+    if (ownMatches.length) return { match: ownMatches[0] };
     const otherMatches = folder ? ProjectFolderAddress.matchHost(
       this.options.workspace.getSnapshot().projects.filter(project => project.id !== own.id).flatMap(targets), host, folder) : [];
-    if (otherMatches.length === 1) return { match: otherMatches[0]! };
+    if (otherMatches.length === 1) return { match: otherMatches[0] };
     if (otherMatches.length > 1) {
       return { failure: `Several folders of other projects match ${address}; name one by a longer path. Folders: ${listed(otherMatches)}.` };
     }

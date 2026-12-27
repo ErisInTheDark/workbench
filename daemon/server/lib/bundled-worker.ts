@@ -60,7 +60,7 @@ function bundleSource(entry: string) {
       sourcesContent: false,
       plugins: [PACKAGES_STAY_EXTERNAL],
       logLevel: "silent",
-    }).then(result => result.outputFiles[0]!.text);
+    }).then(result => result.outputFiles[0].text);
     bundles.set(entry, bundle);
     bundle.catch(() => { if (bundles.get(entry) === bundle) bundles.delete(entry); });
   }

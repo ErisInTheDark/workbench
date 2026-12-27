@@ -10,7 +10,7 @@ import type { WorkbenchHarness } from "workbench-shared/types";
 
 function providerLabel(provider: WorkbenchHarness) {
   if (provider === "opencode") return "OpenCode";
-  return `${provider[0]!.toUpperCase()}${provider.slice(1)}`;
+  return `${provider[0].toUpperCase()}${provider.slice(1)}`;
 }
 
 export function formatRateLimitSource(provider: WorkbenchHarness, limitId: string | null, limitName: string | null) {

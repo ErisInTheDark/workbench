@@ -23,7 +23,7 @@ export const SETTLED_SUBAGENT_TIERS = [
 
 export function settledSubagentsSince({ tier, revealedAt }: SettledSubagentReveal) {
   if (tier <= 0) return revealedAt;
-  const windowMs = SETTLED_SUBAGENT_TIERS[Math.min(tier, SETTLED_SUBAGENT_TIERS.length) - 1]!.windowMs;
+  const windowMs = SETTLED_SUBAGENT_TIERS[Math.min(tier, SETTLED_SUBAGENT_TIERS.length) - 1].windowMs;
   return Number.isFinite(windowMs) ? Math.max(0, revealedAt - windowMs) : 0;
 }
 
@@ -36,7 +36,7 @@ export function groupSettledSubagentTiers<Subagent extends { lastActivityAt: num
   }));
   for (const subagent of settled) {
     const age = revealedAt - subagent.lastActivityAt;
-    const section = sections.find(candidate => age <= SETTLED_SUBAGENT_TIERS[candidate.tier - 1]!.windowMs);
+    const section = sections.find(candidate => age <= SETTLED_SUBAGENT_TIERS[candidate.tier - 1].windowMs);
     section?.subagents.push(subagent);
   }
   return sections;
@@ -45,5 +45,5 @@ export function groupSettledSubagentTiers<Subagent extends { lastActivityAt: num
 /** Null once every tier shows, or when nothing settled lies beyond the revealed ones. */
 export function nextSettledSubagentTier(tier: number, olderSettledSubagents: number, hiddenLoaded: number) {
   if (tier >= SETTLED_SUBAGENT_TIERS.length || olderSettledSubagents + hiddenLoaded === 0) return null;
-  return { label: SETTLED_SUBAGENT_TIERS[tier]!.label, tier: tier + 1 };
+  return { label: SETTLED_SUBAGENT_TIERS[tier].label, tier: tier + 1 };
 }

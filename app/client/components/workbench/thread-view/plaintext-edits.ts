@@ -76,6 +76,7 @@ export function applyPlaintextEdits(element: HTMLElement, expected: string, edit
       const selection = window.getSelection();
       selection?.removeAllRanges();
       selection?.addRange(range);
+      // dxlint-ignore es-no-deprecated -- keeps native undo
       if (!document.execCommand("insertText", false, edit.text)) {
         throw new Error("The browser could not apply the text edit.");
       }

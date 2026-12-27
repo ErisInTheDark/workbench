@@ -97,7 +97,7 @@ export async function withNestedGitWorktreeRoots(
     }
     nested.push({
       id, name, relativePath, root: absolute, rootPath: normalizeRelativePath(absolute),
-      nestedWorktree: { projectId: owner.id, rootId: owner.roots[0]!.id },
+      nestedWorktree: { projectId: owner.id, rootId: owner.roots[0].id },
     });
   }
   return { ...resolution, project: { ...resolution.project, roots: [...configured, ...nested] } };

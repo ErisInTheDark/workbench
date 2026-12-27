@@ -37,9 +37,9 @@ test("legacy diff text retains its canonical owner and reopens through the worke
     assert.equal(store.read({ threadId: "other", artifactId }), null);
     database.close();
     worker = new WorkbenchDatabaseController(options);
-    assert.equal(await worker.readLegacyDiffArtifact({ threadId: threads[0]!.threadId, artifactId }), diff);
+    assert.equal(await worker.readLegacyDiffArtifact({ threadId: threads[0].threadId, artifactId }), diff);
     assert.equal(await worker.readLegacyDiffArtifact({ threadId: "owner", artifactId }), diff);
-    assert.equal(await worker.readLegacyDiffArtifact({ threadId: threads[1]!.threadId, artifactId }), null);
+    assert.equal(await worker.readLegacyDiffArtifact({ threadId: threads[1].threadId, artifactId }), null);
   } finally {
     await worker?.close();
     if (database.open) database.close();

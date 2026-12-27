@@ -29,16 +29,16 @@ export function lineDiff(before: string, after: string) {
   const table = new Uint32Array((midA.length + 1) * columns);
   for (let i = midA.length - 1; i >= 0; i--) for (let j = midB.length - 1; j >= 0; j--) {
     table[i * columns + j] = midA[i] === midB[j]
-      ? table[(i + 1) * columns + j + 1]! + 1
-      : Math.max(table[(i + 1) * columns + j]!, table[i * columns + j + 1]!);
+      ? table[(i + 1) * columns + j + 1] + 1
+      : Math.max(table[(i + 1) * columns + j], table[i * columns + j + 1]);
   }
   const rows: LineDiffRow[] = a.slice(0, prefix).map(line => [" ", line] as const);
   let i = 0;
   let j = 0;
   while (i < midA.length || j < midB.length) {
-    if (i < midA.length && j < midB.length && midA[i] === midB[j]) { rows.push([" ", midA[i]!]); i++; j++; }
-    else if (i < midA.length && (j >= midB.length || table[(i + 1) * columns + j]! >= table[i * columns + j + 1]!)) rows.push(["-", midA[i++]!]);
-    else rows.push(["+", midB[j++]!]);
+    if (i < midA.length && j < midB.length && midA[i] === midB[j]) { rows.push([" ", midA[i]]); i++; j++; }
+    else if (i < midA.length && (j >= midB.length || table[(i + 1) * columns + j] >= table[i * columns + j + 1])) rows.push(["-", midA[i++]]);
+    else rows.push(["+", midB[j++]]);
   }
   rows.push(...a.slice(a.length - suffix).map(line => [" ", line] as const));
   return { rows, oldCount: a.length, newCount: b.length };

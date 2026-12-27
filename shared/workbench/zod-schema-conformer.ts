@@ -73,7 +73,7 @@ function zodView(schema: realZod.ZodType): SchemaView {
 }
 
 function view(schema: ZodSchema): SchemaView {
-  return isSchemaNode(schema) ? nodeView(schema) : zodView(schema as unknown as realZod.ZodType);
+  return isSchemaNode(schema) ? nodeView(schema) : zodView(schema);
 }
 
 function isRecord(value: unknown): value is Record<PropertyKey, unknown> {

@@ -35,7 +35,7 @@ export function statsRunBinRange(metric: StatsRunMetric, index: number): [number
   return [edge(index), edge(index + 1)];
 }
 
-const finiteNonNegative = z.number().finite().nonnegative();
+const finiteNonNegative = z.number().nonnegative();
 const count = z.number().int().nonnegative();
 const histogram = z.array(count).length(STATS_RUN_HISTOGRAM_BINS);
 const binFiles = z.object({ sized: histogram, files: histogram }).strict();

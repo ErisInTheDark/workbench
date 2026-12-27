@@ -101,11 +101,11 @@ test("arbitrary envelope cuts recompose to the same projected transcript", () =>
     source.rows.threadItems[0]!.public_id,
     source.rows.threadItems[1]!.public_id,
   ]);
-  assert.deepEqual(partition.envelopes[0]!.snapshot.rows.itemSourceAliases, [
+  assert.deepEqual(partition.envelopes[0].snapshot.rows.itemSourceAliases, [
     source.rows.itemSourceAliases[0],
   ]);
-  assert.deepEqual(partition.envelopes[1]!.snapshot.approvalOutcomes, source.approvalOutcomes);
-  assert.deepEqual(partition.envelopes[0]!.snapshot.expiredItemPayloads, source.expiredItemPayloads);
+  assert.deepEqual(partition.envelopes[1].snapshot.approvalOutcomes, source.approvalOutcomes);
+  assert.deepEqual(partition.envelopes[0].snapshot.expiredItemPayloads, source.expiredItemPayloads);
 
   const recomposed = composeWorkbenchTranscriptWindow(
     partition.catalog,
@@ -117,7 +117,7 @@ test("arbitrary envelope cuts recompose to the same projected transcript", () =>
 
 test("byte packing never splits an envelope and admits one oversize envelope", () => {
   const partition = splitWorkbenchTranscriptSnapshot(snapshot());
-  const firstBytes = partition.envelopes[0]!.retainedBytes;
+  const firstBytes = partition.envelopes[0].retainedBytes;
   const packed = packWorkbenchTranscriptEnvelopes(partition.envelopes, firstBytes);
   assert.equal(packed.envelopes.length, 1);
   assert.equal(packed.retainedBytes, firstBytes);

@@ -9,8 +9,8 @@ import { discoverReloadGraphSources } from "./reload-source-discovery";
 
 const repoRoot = path.resolve("source-fixture");
 
-function moduleAt(relative: string, children: NodeModule[] = [], exports: object = {}) {
-  return { filename: path.resolve(repoRoot, relative), children, exports } as NodeModule;
+function moduleAt(relative: string, children: NodeJS.Module[] = [], exports: object = {}) {
+  return { filename: path.resolve(repoRoot, relative), children, exports } as NodeJS.Module;
 }
 
 function node(scope: string, children: ReloadableNode<object, object, never>[] = [], entries: string[] = []) {

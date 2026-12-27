@@ -23,7 +23,7 @@ async function packageFixture(options: { checkoutCli?: boolean } = {}) {
   await fs.mkdir(path.join(root, "scripts"), { recursive: true });
   await fs.mkdir(workingDirectory);
   await fs.copyFile(packageAdapterPath, adapterPath);
-  const manifest = JSON.parse(await fs.readFile(path.join(import.meta.dirname, "package.json"), "utf8"));
+  const manifest = JSON.parse(await fs.readFile(path.join(import.meta.dirname, "package.json"), "utf8")) as { files: string[] };
   for (const name of manifest.files.filter((name: string) => name.endsWith(".mjs"))) {
     await fs.copyFile(path.join(import.meta.dirname, name), path.join(root, "package", name));
   }

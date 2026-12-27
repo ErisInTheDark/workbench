@@ -45,7 +45,7 @@ export default class GitClaimRenameReader {
     if (fields.pop() !== "") throw new Error("Git rename history is not NUL terminated.");
     let position = 0;
     for (let index = 0; index < fields.length; position += 1) {
-      const status = fields[index++]!;
+      const status = fields[index++];
       const source = fields[index++];
       if (!source || !/^(A|D|R\d+)$/u.test(status)) throw new Error("Git rename history contains an invalid change.");
       if (status === "A") history(source).arrivals.push(position);
@@ -65,7 +65,7 @@ export default class GitClaimRenameReader {
     // One generation per name: at most one arrival and departure, arriving before it leaves.
     const ambiguous = (value: PathHistory) => value.arrivals.length > 1 || value.departures.length > 1
       || (since === null && value.arrivals.length !== 1)
-      || (value.arrivals.length === 1 && value.departures.length === 1 && value.arrivals[0]! < value.departures[0]!);
+      || (value.arrivals.length === 1 && value.departures.length === 1 && value.arrivals[0] < value.departures[0]);
     const visited = new Set<string>();
     const renames: GitClaimPathRename[] = [];
     for (const [file, entry] of histories) {
@@ -83,7 +83,7 @@ export default class GitClaimRenameReader {
       const terminals = component.filter((candidate) => !histories.get(candidate)!.next);
       if (terminals.length !== 1) continue;
       for (const from of component) {
-        if (from !== terminals[0]) renames.push({ from, to: terminals[0]! });
+        if (from !== terminals[0]) renames.push({ from, to: terminals[0] });
       }
     }
     return renames.sort((left, right) => left.from.localeCompare(right.from));

@@ -53,7 +53,7 @@ const KeyedDeltaSchema: z.ZodType<KeyedDelta> = z.lazy(() => z.object({
  * `schema` validates individually set fields (it must be a plain object schema).
  */
 export type ObservationShape = {
-  schema?: z.ZodObject;
+  schema?: z.ZodObject<Record<string, z.ZodType>>;
   /** Validates the whole object after a delta applies, for schemas that are not plain objects (e.g. transforms). */
   validate?: z.ZodType;
   fields?: Record<string, ObservationShapeNode>;
@@ -90,6 +90,7 @@ const json = (value: unknown) => value as JsonValue;
 
 export function diffObservationValue(previous: object, next: object, shape: ObservationShape = {}): ObservationDelta | null {
   if (previous === next) return null;
+  // dxlint-ignore es-no-unnecessary-type-assertion -- tsc needs it, dxlint #779
   const delta = diffFields(previous as Fields, next as Fields, shape);
   return empty(delta) ? null : delta;
 }
@@ -161,7 +162,7 @@ function diffKeyed(previous: readonly unknown[], next: readonly unknown[], node:
   const nextSet = new Set(nextKeys);
   for (const itemKey of before.keys()) if (!nextSet.has(itemKey)) (delta.remove ??= []).push(itemKey);
   for (const [index, item] of next.entries()) {
-    const itemKey = nextKeys[index]!;
+    const itemKey = nextKeys[index];
     const prior = before.get(itemKey);
     if (prior === undefined) { (delta.add ??= []).push({ key: itemKey, item: json(item) }); continue; }
     if (prior === item) continue;
@@ -196,12 +197,12 @@ function orderMoves(base: readonly string[], target: readonly string[]) {
     let high = tails.length;
     while (low < high) {
       const middle = (low + high) >> 1;
-      if (tails[middle]! < value) low = middle + 1;
+      if (tails[middle] < value) low = middle + 1;
       else high = middle;
     }
     tails[low] = value;
     tailIndex[low] = index;
-    parent[index] = low > 0 ? tailIndex[low - 1]! : -1;
+    parent[index] = low > 0 ? tailIndex[low - 1] : -1;
   }
   const stable = new Set<number>();
   for (let index = tailIndex[tails.length - 1] ?? -1; index >= 0; index = parent[index]!) stable.add(index);
@@ -218,7 +219,7 @@ type KeyedNode = Extract<ObservationShapeNode, { kind: "keyed" }>;
 /** The wire value of a received observation its conformance already accepted. */
 export function observationWire(value: unknown): ObservationWire {
   if (!isFields(value)) throw new Error("An observation's wire value must be an object.");
-  return value as ObservationWire;
+  return value;
 }
 
 /**
@@ -237,7 +238,7 @@ export function applyObservationDelta<View extends object>(held: HeldObservation
 
 /** Applies `delta` to a wire value alone, for holders that read the whole result themselves. */
 export function applyObservationWire(wire: ObservationWire, delta: ObservationDelta, shape: ObservationShape = {}): ObservationWire {
-  return applyWireFields(wire, delta, shape, "value") as ObservationWire;
+  return applyWireFields(wire, delta, shape, "value");
 }
 
 function applyWireFields(target: Fields, delta: ObservationDelta, shape: FieldShape, path: string): Fields {

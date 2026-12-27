@@ -80,15 +80,15 @@ test("resolves command selectors without guessing reused subagent names", () => 
     { fallbackName: "MIMI", identity: subagent, subagent, targetKey: "name:mimi", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child") },
     { fallbackName: "Missing", identity: null, subagent: null, targetKey: "name:missing", threadId: null },
   ]);
-  assert.deepEqual(resolveWorkbenchSubagentCommandTargets(live([subagent, reusedName]), [targets[2]!]), [
+  assert.deepEqual(resolveWorkbenchSubagentCommandTargets(live([subagent, reusedName]), [targets[2]]), [
     { fallbackName: "MIMI", identity: null, subagent: null, targetKey: "name:mimi", threadId: null },
   ]);
   // A running command's name can only mean its current holder; settled namesakes gave the name back.
-  assert.deepEqual(resolveWorkbenchSubagentCommandTargets(live([reusedName, subagent]), [targets[2]!], { live: true }), [
+  assert.deepEqual(resolveWorkbenchSubagentCommandTargets(live([reusedName, subagent]), [targets[2]], { live: true }), [
     { fallbackName: "MIMI", identity: subagent, subagent, targetKey: "name:mimi", threadId: fixtureIdentitySchemas.WorkbenchThreadIdSchema.parse("child") },
   ]);
   assert.equal(resolveWorkbenchSubagentCommandTargets(live([reusedName, { ...reusedName, threadId: subagent.threadId }]),
-    [targets[2]!], { live: true })[0]?.subagent, null);
+    [targets[2]], { live: true })[0]?.subagent, null);
   assert.equal(getWorkbenchSubagentCommandTargetKey({ kind: "id", value: "Case-Sensitive" }), "id:Case-Sensitive");
 });
 
