@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - default ShimmerText: content whose words a bright band sweeps across while work is live, moved on the compositor and
- *   kept aligned as the words resize.
+ * - default ShimmerText: content whose words a bright band sweeps across while work is live, moved on the compositor,
+ *   kept aligned as the words resize, and kept from Firefox building its layers wrong.
  */
 import { useLayoutEffect, useRef, type ComponentPropsWithoutRef, type CSSProperties } from "react";
 
@@ -53,10 +53,37 @@ export default function ShimmerText({ children, className = "", copyClassName = 
   const ref = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const root = ref.current;
-    if (!shimmering || !root) return;
+    const clip = root?.querySelector<HTMLElement>(".shimmer-text-clip");
+    if (!shimmering || !root || !clip) return;
+    // The clip stays armed (masked, see loading-utilities.css) until a painted frame shows the sweep running.
+    let frame = 0;
+    const settle = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          const band = clip.firstElementChild;
+          if (band?.getAnimations().some((animation) => animation.playState === "running")) clip.dataset.settled = "";
+        });
+      });
+    };
+    const onStart = (event: AnimationEvent) => {
+      if (event.animationName === "shimmer-text-band") settle();
+    };
+    const onCancel = (event: AnimationEvent) => {
+      if (event.animationName !== "shimmer-text-band") return;
+      delete clip.dataset.settled;
+      settle();
+    };
+    root.addEventListener("animationstart", onStart);
+    root.addEventListener("animationcancel", onCancel);
     const observer = new ResizeObserver(() => fitShimmer(root));
     observer.observe(root);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      root.removeEventListener("animationstart", onStart);
+      root.removeEventListener("animationcancel", onCancel);
+      cancelAnimationFrame(frame);
+    };
   }, [shimmering]);
   if (!shimmering) return <span {...props} className={className}>{children}</span>;
   return <span {...props} className={`shimmer-text ${className}`} ref={ref}>

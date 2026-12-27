@@ -73,6 +73,11 @@
     user-select: none;
   }
 
+  /* Firefox builds a fresh masked band's layers wrong unless its clip is masked meanwhile, so the clip stays masked until ShimmerText sees the sweep running. */
+  .shimmer-text-clip:not([data-settled]) {
+    mask-image: linear-gradient(#000, #000);
+  }
+
   .shimmer-text-band {
     position: absolute;
     top: 0;
