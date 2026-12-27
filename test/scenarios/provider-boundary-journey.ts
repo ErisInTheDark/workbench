@@ -3,6 +3,7 @@
  * - ProviderBoundaryToolNames: provider-native names for shared Workbench capabilities.
  * - PROVIDER_SEARCH_PROOF/PROVIDER_SEARCH_PROOF_FILE: isolated project fixture read through WB search.
  * - PROVIDER_SHELL_PROOF_FILE: isolated project file written through the provider shell boundary.
+ * - SCENARIO_HOLD_TIMEOUT_MS: the timeout shells the scenario holds open pass, beyond the 5 s default.
  * - SCENARIO_NAMES/SCENARIO_READ: the candidates every top-level thread_state call names itself from, and a read carrying them.
  * - SCENARIO_COMPLETION/SCENARIO_SUBAGENT_COMPLETION: thread_state arguments that complete a top-level or subagent default-workflow task.
  * - SCENARIO_TITLE: the title top-level calls of threads nothing else titles carry.
@@ -23,6 +24,8 @@ import type { FakeThreadAction } from "./FakeThreadModelServer";
 export const PROVIDER_SEARCH_PROOF = "workbench-provider-search-proof";
 export const PROVIDER_SEARCH_PROOF_FILE = ".workbench-provider-search-proof";
 export const PROVIDER_SHELL_PROOF_FILE = ".workbench-provider-shell-proof";
+/** Shells without a timeout stop after 5 s where shells yield, so commands the scenario holds open carry this cap. */
+export const SCENARIO_HOLD_TIMEOUT_MS = 600_000;
 /**
  * A top-level thread names itself on its first thread_state call, and listing its name again is accepted, so every top-level
  * call carries these. Enough for every top-level thread one scenario daemon holds unsettled; subagents never pass them.
@@ -148,7 +151,7 @@ export function createProviderBoundaryJourney(
   });
   const ask = (id: string) => `Call ${tools.questionnaire} with exactly ${JSON.stringify(question(id))}. Wait for the answer on that same tool call.`;
   const hold = (proof: string) => [
-    `Call ${tools.shell} with command \`${holdCommand(proof)}\`.`,
+    `Call ${tools.shell} with command \`${holdCommand(proof)}\` and timeout_ms ${SCENARIO_HOLD_TIMEOUT_MS}.`,
     "This tool waits for the scenario to release it. Do not replace, skip, or background it.",
   ].join(" ");
   const call = (nameSuffix: string, args: Record<string, unknown>, text?: string): FakeThreadAction =>
@@ -165,14 +168,14 @@ export function createProviderBoundaryJourney(
     ask,
     fake: {
       active: (prefixProof: string, activeProof: string, steerProof: string, liveProof: string): FakeThreadAction[] => [
-        call("shell", { command: holdCommand(activeProof) }, prefixProof),
+        call("shell", { command: holdCommand(activeProof), timeout_ms: SCENARIO_HOLD_TIMEOUT_MS }, prefixProof),
         call("request_user_input", question("live-answer"), steerProof),
         call("request_user_input", question("held-answer"), liveProof),
       ],
       held: (prefixProof: string, heldProof: string): FakeThreadAction[] => [
         call("request_user_input", question("dismiss-preserved"), `${heldProof} ${prefixProof}`),
       ],
-      stop: (proof: string): FakeThreadAction[] => [call("shell", { command: holdCommand(proof) })],
+      stop: (proof: string): FakeThreadAction[] => [call("shell", { command: holdCommand(proof), timeout_ms: SCENARIO_HOLD_TIMEOUT_MS })],
       compaction: (noteProof: string): FakeThreadAction[] => fakeCompactionTurn(provider, noteProof),
       /** On a cold cache: read the thread's own tool items back, then end the turn, which completes the recovery. */
       recovery: (): FakeThreadAction[] => [
@@ -206,7 +209,7 @@ export function createProviderBoundaryJourney(
         call("thread_state", compactedCompletion, provider !== "codex" ? `${finalProof} ${prefixProof} ${title}` : undefined),
         // Review denies shell; leaving it keeps the completed status for the turn's end.
         call("thread_state", { mode: "Inspect" }),
-        call("shell", { command: holdCommand(completionProof) }),
+        call("shell", { command: holdCommand(completionProof), timeout_ms: SCENARIO_HOLD_TIMEOUT_MS }),
         ...(provider === "claude" ? [
           { text: "Done.", bare: true },
           { text: WORKBENCH_TURN_END_MARKER, bare: true, requiredPromptText: [CLAUDE_COMMENTARY_HINT] },

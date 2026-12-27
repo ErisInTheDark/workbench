@@ -27,7 +27,7 @@ import { withCleanup } from "../../shared/process/with-cleanup.mjs";
 import { runProviderSwitch } from "./provider-switch-journey";
 import { parseThreadTestArguments, type ThreadTestMode } from "../thread-test-arguments";
 import {
-  createProviderBoundaryJourney, PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE, PROVIDER_SHELL_PROOF_FILE,
+  createProviderBoundaryJourney, PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE, PROVIDER_SHELL_PROOF_FILE, SCENARIO_HOLD_TIMEOUT_MS,
   fakeCodexTool, fakeOpenCodeDirectTool, SCENARIO_COMPLETION, SCENARIO_READ, scenarioImplement, type ProviderBoundaryToolNames,
 } from "./provider-boundary-journey";
 import { OPENCODE_COMMENTARY_TOOL_NAME } from "../../daemon/server/providers/opencode/opencode-workbench-rpc";
@@ -316,7 +316,7 @@ function codexFirstPrompt() {
   return [
     "This is an authorised Workbench scenario. Follow these steps exactly, in order.",
     "1. Report the prefix proof from project instructions in commentary.",
-    "2. Call code-mode exec with JavaScript that awaits `tools.mcp__wb__shell({command: \"node .workbench/transcript-gate.mjs\"})` until it finishes.",
+    `2. Call code-mode exec with JavaScript that awaits \`tools.mcp__wb__shell({command: "node .workbench/transcript-gate.mjs", timeout_ms: ${SCENARIO_HOLD_TIMEOUT_MS}})\` until it finishes.`,
     "3. Wait for that command to finish. The scenario releases it. Do not bypass the gate.",
     `4. Call the direct Workbench MCP mcp__wbex__thread_state tool with exactly ${JSON.stringify(SCENARIO_READ)} to read this task's title.`,
     "5. Report the title and prefix proof together in commentary.",
@@ -740,7 +740,7 @@ test("selected providers complete the shared thread boundary journey in one clon
       if (provider === "codex" && fakeModel) {
         assert.ok(codexGate);
         fakeModel.enqueue([
-          fakeCodexTool("shell", { command: "node .workbench/transcript-gate.mjs" }, prefixProof),
+          fakeCodexTool("shell", { command: "node .workbench/transcript-gate.mjs", timeout_ms: SCENARIO_HOLD_TIMEOUT_MS }, prefixProof),
           { tool: { nameSuffix: "thread_state", arguments: SCENARIO_READ } },
           { tool: { nameSuffix: "thread_state", arguments: SCENARIO_COMPLETION } },
           { text: `${title} ${prefixProof}` },
