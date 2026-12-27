@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default ThreadUserInputRequest: render full or compact questionnaires (reaction questions' options as reaction buttons), including loading, live answers, previews, and history;
- *   a compact-first answer needs Enter held, or on touch a choice from the submit menu; hosts may put controls beside the title.
+ *   Enter submits from the last answer and Ctrl/Cmd+Enter from any; a compact-first answer needs Enter held, or on touch a choice
+ *   from the submit menu; hosts may put controls beside the title.
  * - ThreadUserInputRequestFiles: how a hosting composer hands a live page dropped files.
  * Local components bind a keyed editing session; approval command, path and auto-review context render through ThreadApprovalContext.
  * Approvals whose context says what they do are titled as a question naming the agent they reach (a forwarded one's subagent); others
@@ -451,7 +452,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
     return () => onFileSink(null);
   }, [onFileSink]);
 
-  const handleLastQuestionKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const handleAnswerKeyDown = (event: KeyboardEvent<HTMLDivElement>, lastAnswer: boolean) => {
     if (event.key === "Escape") compactSubmitHold.cancel();
     if (!interactiveProps || isSubmitting || isAttaching) return;
     const modifier = hasHoldConfirmModifier(event);
@@ -459,6 +460,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
       key: event.key,
       modified: event.shiftKey || event.altKey || (event.ctrlKey || event.metaKey) && !modifier,
       modifier,
+      lastAnswer,
       isComposing: event.nativeEvent.isComposing,
       isMobile: isCoarseTouchEnvironment(),
       holdsToCompact: willAutoCompactOnSubmit,
@@ -476,7 +478,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
     }
     void handleSubmit();
   };
-  const handleLastQuestionKeyUp = (event: KeyboardEvent<HTMLDivElement>) => {
+  const handleAnswerKeyUp = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter" && compactSubmitHold.release(event.timeStamp)) void handleSubmit(false);
   };
   const submitLabel = isSubmitting ? "Submitting..." : isAttaching ? "Attaching..."
@@ -515,11 +517,11 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
     </PrimaryButton>
   </ContextMenuCapability>;
   const cancelledTextClassName = props.cancelled ? "!text-fg/muted line-through" : "";
-  const lastAnswerKeyProps = {
+  const answerKeyProps = (lastAnswer: boolean) => ({
     onBlur: compactSubmitHold.cancel,
-    onKeyDown: handleLastQuestionKeyDown,
-    onKeyUp: handleLastQuestionKeyUp,
-  };
+    onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => handleAnswerKeyDown(event, lastAnswer),
+    onKeyUp: handleAnswerKeyUp,
+  });
 
   return (
     <ThreadUserInputRequestFrame compact={compact}>
@@ -757,7 +759,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                                 setError("");
                               }
                             }}
-                            {...lastAnswerKeyProps}
+                            {...answerKeyProps(true)}
                             onPaste={handlePaste}
                           />
                           {reactionsInSendRow ? renderReactionPicker(question, selectedQuestionValues) : null}
@@ -790,7 +792,7 @@ function ThreadUserInputRequestContent (props: ThreadUserInputRequestProps) {
                               setError("");
                             }
                           }}
-                          {...(isLastQuestion ? lastAnswerKeyProps : {})}
+                          {...answerKeyProps(isLastQuestion)}
                           onPaste={handlePaste}
                         />
                       )}
