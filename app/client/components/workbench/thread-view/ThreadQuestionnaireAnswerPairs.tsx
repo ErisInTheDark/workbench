@@ -22,21 +22,13 @@ import ThreadQuestionnaireJumpButton from "./ThreadQuestionnaireJumpButton";
 import ThreadSteerDecoration, { type ThreadSteerState } from "./ThreadSteerDecoration";
 
 /** An answered questionnaire's "Asked: ..." line, with a jump back to where a background one was asked. */
-export function ThreadAskedSummaryLine({ askedAfterItemId, children, insideDisclosure = false }: {
-  askedAfterItemId: string | null;
-  children: ReactNode;
-  /** In a disclosure's summary the jump must not also toggle it. */
-  insideDisclosure?: boolean;
-}) {
+export function ThreadAskedSummaryLine({ askedAfterItemId, children }: { askedAfterItemId: string | null; children: ReactNode }) {
   return (
     <div className="flex min-w-0 items-start gap-2">
       <div className="min-w-0 flex-1">{children}</div>
       {askedAfterItemId ? (
         // 2rem button against the 1.6em summary line.
-        <span
-          className="-my-[calc((2rem_-_1.6em)/2)] shrink-0"
-          onClick={insideDisclosure ? event => event.preventDefault() : undefined}
-        >
+        <span className="-my-[calc((2rem_-_1.6em)/2)] shrink-0">
           <ThreadQuestionnaireJumpButton itemId={askedAfterItemId} />
         </span>
       ) : null}

@@ -3,7 +3,9 @@
  * threadItemWebSearches: current web-search item augmentation table. Keywords: database, schema, web-search.
  * threadWebSearchQueries: current ordered web-search query table. Keywords: database, schema, web-search.
  * threadWebSearchResults: current ordered opaque web-search result table. Keywords: database, schema, web-search.
- * threadItemInteractions: current settled interaction owner table, with the personal agent that answered for the user. Keywords: database, schema, interaction.
+ * threadInteractionBackgroundAsks: where a background questionnaire was asked and how the user set it aside. Keywords: database, schema, questionnaire.
+ * threadItemInteractions: current settled interaction owner table, with the personal agent that answered for the user, and the one
+ *   conversion of background answers recorded only as steers into questionnaire items. Keywords: database, schema, interaction.
  * threadInteractionQuestions: current ordered interaction question table, reaction questions marked. Keywords: database, schema, questionnaire.
  * reactionQuestionBackfill: migration statement marking a store's reaction questions from their option set.
  * threadInteractionOptions: current ordered interaction option table. Keywords: database, schema, questionnaire.
@@ -109,12 +111,148 @@ const threadItemInteractionsV1 = defineTable("thread_item_interactions", {
 }));
 /** `delegate_*` name the personal agent thread that answered for the user; null when the user answered. */
 const threadItemInteractionsV2 = evolveTable(threadItemInteractionsV1, { add: { delegate_thread_id: text(), delegate_title: text() } });
+
+/**
+ * A questionnaire the agent asked in the background: the agent message it was asked after (null when the thread had none), and how
+ * the user set it aside unanswered (null when answered).
+ */
+const threadInteractionBackgroundAsksV1 = defineTable("thread_interaction_background_asks", {
+  item_id: integer().primaryKey().references("thread_item_interactions", "item_id", { onDelete: "CASCADE" }),
+  asked_after_item_id: text(),
+  set_aside: enumText("dismissed", "todo"),
+});
+const threadInteractionBackgroundAsksHistory = defineTableHistory({
+  versions: [tableVersion({
+    schemaVersion: databaseReleases.backgroundQuestionnaireItems.version,
+    table: threadInteractionBackgroundAsksV1,
+    migration: createTable(threadInteractionBackgroundAsksV1),
+  })],
+  current: threadInteractionBackgroundAsksV1,
+});
+export const threadInteractionBackgroundAsks = threadInteractionBackgroundAsksHistory.current;
+
+/** Reaction labels and ids as of this release; the conversion below is frozen with it. */
+const FROZEN_REACTIONS = `SELECT 0 AS option_index, 'perfect' AS id, 'Perfect' AS label UNION ALL SELECT 1, 'up', 'Looks good'
+  UNION ALL SELECT 2, 'down', 'Try again' UNION ALL SELECT 3, 'never', 'Absolutely not' UNION ALL SELECT 4, 'confused', 'Huh?'
+  UNION ALL SELECT 5, 'defer', 'Defer'`;
+const LEGACY = "temp.legacy_background_answers";
+const LEGACY_ITEMS = `${LEGACY} AS answer JOIN thread_items AS item ON item.public_id = answer.public_id`;
+const QUESTIONNAIRE_TAG = "<wb:questionnaire-response>";
+const REACTION_TAG = "<wb:reaction-response>";
+
+/**
+ * Background answers were once recorded only as the steers that delivered them: each wrapped answer opening a text part of a
+ * stored user message becomes the questionnaire item it answers, right after that message (later items move down), keeping the
+ * steer as the agent's copy. Old steers carried only question text, so converted questionnaires have no options beyond the reaction
+ * set; reaction asks from before reactions became questions convert as one reaction question.
+ */
+const backgroundAnswerSteerConversion = [
+  `CREATE TEMP TABLE legacy_background_answers AS
+    WITH parts AS (
+      SELECT item.id AS steer_id, item.public_id AS steer_public_id, item.thread_id, item.turn_id, item.item_position, item.created_at,
+        part.part_index, message.client_id, part.text,
+        CASE
+          WHEN substr(part.text, 1, ${QUESTIONNAIRE_TAG.length + 1}) = '${QUESTIONNAIRE_TAG}' || char(10) THEN 'questionnaire'
+          WHEN substr(part.text, 1, ${REACTION_TAG.length + 1}) = '${REACTION_TAG}' || char(10) THEN 'reaction'
+        END AS kind
+      FROM thread_user_message_parts AS part
+      JOIN thread_item_user_messages AS message ON message.item_id = part.item_id
+      JOIN thread_items AS item ON item.id = part.item_id
+      WHERE part.part_type = 'text'
+    ), bodies AS (
+      SELECT *, CASE kind
+        WHEN 'questionnaire' THEN substr(text, ${QUESTIONNAIRE_TAG.length + 2},
+          instr(text, char(10) || '</${QUESTIONNAIRE_TAG.slice(1)}') - ${QUESTIONNAIRE_TAG.length + 2})
+        ELSE substr(text, ${REACTION_TAG.length + 2}, instr(text, char(10) || '</${REACTION_TAG.slice(1)}') - ${REACTION_TAG.length + 2})
+      END AS body
+      FROM parts
+      WHERE kind IS NOT NULL
+        AND instr(text, char(10) || '</' || CASE kind WHEN 'questionnaire' THEN '${QUESTIONNAIRE_TAG.slice(1)}' ELSE '${REACTION_TAG.slice(1)}' END) > 0
+    )
+    SELECT steer_id, thread_id, turn_id, item_position, created_at, kind, body,
+      coalesce(client_id, steer_public_id) || CASE WHEN part_index = 0 THEN '' ELSE ':' || part_index END AS request_key,
+      lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-'
+        || substr('89ab', 1 + abs(random()) % 4, 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))) AS public_id,
+      row_number() OVER (PARTITION BY steer_id ORDER BY part_index) AS ordinal
+    FROM bodies
+    WHERE json_valid(body) AND (
+      (kind = 'questionnaire' AND json_type(body, '$.questionnaire') IN ('integer', 'real')
+        AND json_type(body, '$.questions') = 'object' AND json_type(body, '$.answers') = 'object')
+      OR (kind = 'reaction' AND json_type(body, '$.reactionAsk') IN ('integer', 'real') AND json_type(body, '$.question') = 'text'
+        AND json_type(body, '$.reactions') = 'array')
+    )`,
+  `UPDATE thread_items SET item_position = item_position + 1000000000 WHERE turn_id IN (SELECT turn_id FROM ${LEGACY})`,
+  `UPDATE thread_items SET item_position = item_position - 1000000000 + (
+    SELECT count(*) FROM ${LEGACY} AS answer
+    WHERE answer.turn_id = thread_items.turn_id AND answer.item_position < thread_items.item_position - 1000000000
+  ) WHERE item_position >= 1000000000`,
+  `INSERT INTO workbench_transcript_item_identities (id, thread_id) SELECT public_id, thread_id FROM ${LEGACY}`,
+  `INSERT OR IGNORE INTO workbench_transcript_item_source_aliases (turn_id, source_kind, thread_id, item_identity_id, reference)
+    SELECT turn_id, 'stable', thread_id, public_id, 'workbench-questionnaire:' || thread_id || ':' || turn_id || ':' || request_key
+    FROM ${LEGACY}`,
+  `INSERT INTO thread_items (public_id, thread_id, turn_id, item_position, type, created_at, updated_at)
+    SELECT public_id, thread_id, turn_id, item_position + ordinal + (
+      SELECT count(*) FROM ${LEGACY} AS earlier WHERE earlier.turn_id = answer.turn_id AND earlier.item_position < answer.item_position
+    ), 'questionnaire', created_at, created_at
+    FROM ${LEGACY} AS answer`,
+  `INSERT INTO thread_item_interactions (
+      item_id, item_type, thread_id, request_key, request_id, title, summary, submit_label, state, error_text, resolved_at
+    )
+    SELECT item.id, 'questionnaire', answer.thread_id, answer.request_key, answer.request_key,
+      CASE
+        WHEN answer.kind = 'reaction' THEN trim(json_extract(answer.body, '$.question'))
+        WHEN (SELECT count(*) FROM json_each(answer.body, '$.questions')) = 1
+          THEN coalesce((SELECT trim(value) FROM json_each(answer.body, '$.questions') WHERE type = 'text'), 'Questionnaire')
+        ELSE 'Questionnaire'
+      END,
+      '', 'Submit', CASE WHEN json_type(answer.body, '$.setAside') = 'text' THEN 'cancelled' ELSE 'answered' END, NULL, answer.created_at
+    FROM ${LEGACY_ITEMS}`,
+  `INSERT INTO thread_interaction_questions (item_id, question_index, question_id, header, question, allow_other, is_secret, reaction)
+    SELECT item.id, row_number() OVER (PARTITION BY item.id ORDER BY question.id) - 1, question.key, '', question.value, 1, 0,
+      EXISTS (SELECT 1 FROM json_each(answer.body, '$.reactions') AS reaction WHERE reaction.key = question.key)
+    FROM ${LEGACY_ITEMS}, json_each(answer.body, '$.questions') AS question
+    WHERE answer.kind = 'questionnaire' AND question.type = 'text'
+    UNION ALL
+    SELECT item.id, 0, 'reaction', '', json_extract(answer.body, '$.question'), 1, 0, 1
+    FROM ${LEGACY_ITEMS} WHERE answer.kind = 'reaction'`,
+  `INSERT INTO thread_interaction_options (item_id, question_index, option_index, label, description)
+    SELECT question.item_id, question.question_index, reaction.option_index, reaction.id, reaction.label
+    FROM ${LEGACY_ITEMS} JOIN thread_interaction_questions AS question ON question.item_id = item.id
+    CROSS JOIN (${FROZEN_REACTIONS}) AS reaction
+    WHERE question.reaction = 1`,
+  `INSERT INTO thread_interaction_answers (item_id, question_id, answer_index, answer)
+    SELECT item.id, entry.key, value.key, value.value
+    FROM ${LEGACY_ITEMS}, json_each(answer.body, '$.answers') AS entry, json_each(entry.value, '$.answers') AS value
+    WHERE answer.kind = 'questionnaire' AND value.type = 'text'
+      AND EXISTS (SELECT 1 FROM thread_interaction_questions AS question WHERE question.item_id = item.id AND question.question_id = entry.key)
+    UNION ALL
+    SELECT item.id, 'reaction', pick.key, reaction.id
+    FROM ${LEGACY_ITEMS}, json_each(answer.body, '$.reactions') AS pick
+    JOIN (${FROZEN_REACTIONS}) AS reaction ON reaction.label = json_extract(pick.value, '$.reaction')
+    WHERE answer.kind = 'reaction'
+    UNION ALL
+    SELECT item.id, 'reaction', json_array_length(answer.body, '$.reactions'), json_extract(answer.body, '$.note')
+    FROM ${LEGACY_ITEMS}
+    WHERE answer.kind = 'reaction' AND json_type(answer.body, '$.note') = 'text' AND trim(json_extract(answer.body, '$.note')) <> ''`,
+  `INSERT INTO thread_interaction_background_asks (item_id, asked_after_item_id, set_aside)
+    SELECT item.id,
+      CASE WHEN json_type(answer.body, '$.askedAfterItemId') = 'text' AND json_extract(answer.body, '$.askedAfterItemId') <> ''
+        THEN json_extract(answer.body, '$.askedAfterItemId') END,
+      CASE WHEN json_extract(answer.body, '$.setAside') IN ('dismissed', 'todo') THEN json_extract(answer.body, '$.setAside') END
+    FROM ${LEGACY_ITEMS}`,
+  `DROP TABLE ${LEGACY}`,
+];
+
 const threadItemInteractionsHistory = defineTableHistory({
   versions: [
     tableVersion({ schemaVersion: databaseReleases.initialTranscript.version, table: threadItemInteractionsV1, migration: createTable(threadItemInteractionsV1) }),
     tableVersion({
       schemaVersion: databaseReleases.threadGrants.version, table: threadItemInteractionsV2,
       migration: addColumns({ from: threadItemInteractionsV1, to: threadItemInteractionsV2, columns: ["delegate_thread_id", "delegate_title"] }),
+    }),
+    tableVersion({
+      schemaVersion: databaseReleases.backgroundQuestionnaireItems.version, table: threadItemInteractionsV2,
+      migration: sqlData(backgroundAnswerSteerConversion),
     }),
   ],
   current: threadItemInteractionsV2,
@@ -386,6 +524,7 @@ export const interactionTables = Object.freeze({
   threadApprovalCommandContexts,
   threadApprovalCommandActions,
   threadInteractionPermissions,
+  threadInteractionBackgroundAsks,
 });
 
 export type InteractionSchemaRows = {
@@ -396,6 +535,8 @@ export const interactionSchemaHistory = defineSubsystemHistory([
   threadItemWebSearchesHistory,
   threadWebSearchQueriesHistory,
   threadWebSearchResultsHistory,
+  // Exists before the interactions' conversion of background answer steers fills it.
+  threadInteractionBackgroundAsksHistory,
   threadItemInteractionsHistory,
   threadInteractionQuestionsHistory,
   threadInteractionOptionsHistory,

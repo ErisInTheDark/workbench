@@ -159,22 +159,23 @@ test("hidden Workbench transport creates no render block without hiding ordinary
   assert.deepEqual(buildRenderableBlocks([mention]).flatMap(getRenderableBlockItems).map(({ id }) => id), [mention.id]);
 });
 
-test("background answer steers, reaction picks included, draw as their answered asks, unlike blocking answers", () => {
+test("answer steers are the agent's copy: background, reaction and blocking ones draw nothing, only words typed beside them", () => {
   const answerSteer = (id: string, content: UserInput[]) => withWorkbenchInputState(
     { clientId: null, content, id, type: "userMessage" as const }, { kind: "steer", status: "pending" },
   );
   const background = answerSteer("background", createWorkbenchQuestionnaireResponseInput(
     { answers: { seal: { answers: ["yes"] } } },
-    { questionnaire: 3, questions: [{ id: "seal", question: "Seal it?" }], context: null, askedAfterItemId: null },
+    { questionnaire: 3, questions: [{ id: "seal", question: "Seal it?" }], context: null },
   ));
   const reaction = answerSteer("reaction", createWorkbenchQuestionnaireResponseInput(
     { answers: { call: { answers: ["up"] } } },
-    { questionnaire: 1, questions: [{ id: "call", question: "Right call?", reaction: true }], context: null, askedAfterItemId: null },
+    { questionnaire: 1, questions: [{ id: "call", question: "Right call?", reaction: true }], context: null },
   ));
   const blocking = answerSteer("blocking", createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["/auto"] } } }));
+  const typed = answerSteer("typed", [...background.content, { type: "text", text: "also this", text_elements: [] }]);
   assert.deepEqual(
-    buildRenderableBlocks([background, reaction, blocking]).flatMap(getRenderableBlockItems).map(({ id }) => id),
-    ["background", "reaction"],
+    buildRenderableBlocks([background, reaction, blocking, typed]).flatMap(getRenderableBlockItems).map(({ id }) => id),
+    ["typed"],
   );
 });
 

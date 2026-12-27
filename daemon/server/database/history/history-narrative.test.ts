@@ -77,40 +77,42 @@ test("a message carrying agent messages reads as each agent message, then the us
   assert.deepEqual(readHistoryAnchor("item:agent0@3"), { itemId: "item", part: "agent0", offset: 3 });
 });
 
-test("background answers and reactions a steer delivers read as the questionnaires they answer; blocking answers stay hidden", () => {
+test("the steers delivering answers are the agent's copy, never narrative: only the words typed beside them read", () => {
   const background = createWorkbenchQuestionnaireResponseInput({ answers: { db: { answers: ["Postgres"] } } }, {
-    questionnaire: 3, questions: [{ id: "db", question: "Which database?" }], context: null, askedAfterItemId: null,
+    questionnaire: 3, questions: [{ id: "db", question: "Which database?" }], context: null,
   });
   const steer = (content: UserInput[]): ThreadItem => ({ id: "user", type: "userMessage", clientId: null, content });
-  assert.deepEqual(narrativeRecords(source(steer(background)), ALL).map(record => [record.kind, record.ref, record.text]), [
-    ["questionnaire", "item", "**Q: Which database?**\n\nA: **Postgres**"],
-  ]);
-  const reaction = createWorkbenchQuestionnaireResponseInput({ answers: { reaction: { answers: ["perfect", "defer", "yep"] } } }, {
-    questionnaire: 1, questions: [{ id: "reaction", question: "Sqlite?", reaction: true }], context: null, askedAfterItemId: null,
-  });
-  assert.deepEqual(narrativeRecords(source(steer([...reaction, { type: "text", text: "and hi", text_elements: [] }])), ALL)
-    .map(record => [record.kind, record.ref, record.text]), [
-    ["questionnaire", "item:answer0", "**Q: Sqlite?**\n\nA: **Perfect**, **Defer** — yep"],
-    ["user-message", "item", "and hi"],
-  ]);
+  assert.deepEqual(narrativeRecords(source(steer(background)), ALL), []);
+  assert.deepEqual(narrativeRecords(source(steer([...background, { type: "text", text: "and hi", text_elements: [] }])), ALL)
+    .map(record => [record.kind, record.ref, record.text]), [["user-message", "item", "and hi"]]);
   assert.deepEqual(narrativeRecords(source(steer(createWorkbenchQuestionnaireResponseInput({ answers: { db: { answers: ["x"] } } }))), ALL), []);
 });
 
 test("every ref a narrative record carries is a valid history anchor naming its item, so walks can continue from any record", () => {
-  const reaction = createWorkbenchQuestionnaireResponseInput({ answers: { reaction: { answers: ["perfect"] } } }, {
-    questionnaire: 1, questions: [{ id: "reaction", question: "Ship?", reaction: true }], context: null, askedAfterItemId: null,
-  });
   const envelope = createWorkbenchAgentMessageText({ message: "child done", senderName: "Fern", senderThreadId: "child" });
   const steer: ThreadItem = {
     id: "user", type: "userMessage", clientId: null,
-    content: [...reaction, ...[envelope, "and hi"].map(text => ({ type: "text" as const, text, text_elements: [] }))],
+    content: [envelope, "and hi"].map(text => ({ type: "text" as const, text, text_elements: [] })),
   };
   const records = [
     ...narrativeRecords(source(steer), ALL),
     ...narrativeRecords(source(agent("<plan>\nship it\n</plan>", "commentary")), new Set(["plan"])),
   ];
-  assert.deepEqual(records.map(record => record.ref), ["item:answer0", "item:agent0", "item", "item:plan0"]);
+  assert.deepEqual(records.map(record => record.ref), ["item:agent0", "item", "item:plan0"]);
   for (const record of records) assert.equal(readHistoryAnchor(record.ref).itemId, record.itemId, record.ref);
+});
+
+test("a background questionnaire set aside reads each question with what the user did instead", () => {
+  const item = {
+    id: "asked", type: "questionnaire" as const, requestKey: "asked", resolvedAt: 1, state: "cancelled" as const, errorText: null,
+    request: { id: "asked", title: "", summary: "", submitLabel: "", questions: [
+      { id: "db", header: "", question: "Which database?", allowOther: true, isSecret: false, options: [{ label: "pg", description: "Postgres" }] },
+    ] },
+    response: { answers: {} }, setAside: "todo" as const,
+  };
+  assert.deepEqual(narrativeRecords(source(item), ALL).map(record => [record.kind, record.text]), [
+    ["questionnaire", "**Q: Which database?**\n\nA: *turned into a thread todo*"],
+  ]);
 });
 
 test("an answered questionnaire reads its reaction question by labels and note, its ordinary question by option", () => {

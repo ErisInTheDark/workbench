@@ -1258,6 +1258,10 @@ export interface WorkbenchQuestionnaireHistoryEntry {
   resolvedAt: number;
   /** The personal agent thread that answered for the user; absent when the user answered. */
   delegate?: { threadId: string; title: string };
+  /** A background questionnaire's lead-in: the agent message it was asked after. */
+  askedAfterItemId?: string;
+  /** A background questionnaire the user set aside unanswered. */
+  setAside?: "dismissed" | "todo";
 }
 
 /** `dismissed` is the user's final word on an undelivered steer; dismissed steers are never rendered. */

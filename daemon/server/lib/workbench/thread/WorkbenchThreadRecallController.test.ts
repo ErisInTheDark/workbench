@@ -97,13 +97,13 @@ test("a capped narrative retains the newest pages and a continuation cursor, eve
 });
 
 test("a narrative walks older pages by item, and an older page failing to read keeps the newer pages instead of failing the handoff", async () => {
-  const part = { ...narrativeRecord("steer"), ref: "steer:answer0" };
+  const part = { ...narrativeRecord("steer"), ref: "steer:agent0" };
   const f = narrativeHarness([{ records: [part, narrativeRecord("newest")], older: true }, new Error("reader lost")]);
   const { text, start } = await f.narrative(null, 5);
   assert.equal(f.queries[1]?.before, "steer", "the walk must not depend on parsing a part ref");
   assert.ok(text.includes("content-steer") && text.includes("content-newest"));
   assert.ok(text.includes("reader lost") && text.includes("--before"), "the next agent must see what is missing and how to retry");
-  assert.ok(start.includes("ref:steer:answer0"));
+  assert.ok(start.includes("ref:steer:agent0"));
 
   const first = narrativeHarness([new Error("database down")]);
   await assert.rejects(first.narrative(null, 5), /database down/u, "a handoff with no narrative at all must not pass as complete");

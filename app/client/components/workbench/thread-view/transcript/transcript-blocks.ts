@@ -48,20 +48,23 @@ function isProjectedInteractionItem(item: WorkbenchProjectedTranscriptItem): ite
 }
 
 /**
- * Relational questionnaires and approvals render through the questionnaire tool's history row, which reads the delegate and
- * the request key (naming the answer's attachments) beside the request.
+ * Relational questionnaires and approvals render through the questionnaire tool's history row, which reads the delegate, the
+ * request key (naming the answer's delivering message), where a background one was asked and how it was set aside beside the request.
  */
 function adaptProjectedInteractionItem(item: WorkbenchProjectedInteractionItem): Extract<ThreadItem, { type: "dynamicToolCall" }> {
   return {
     arguments: {
       ...item.request, requestKey: item.requestKey, ...item.delegate ? { delegate: item.delegate } : {},
+      ...item.askedAfterItemId ? { askedAfterItemId: item.askedAfterItemId } : {},
+      ...item.setAside ? { setAside: item.setAside } : {},
     } as unknown as Extract<ThreadItem, { type: "dynamicToolCall" }>["arguments"],
     contentItems: [{ text: JSON.stringify(item.response, null, 2), type: "inputText" }],
     durationMs: null,
     id: item.id,
     namespace: null,
-    status: item.state === "answered" ? "completed" : "failed",
-    success: item.state === "answered",
+    // A set-aside questionnaire settled as surely as an answered one.
+    status: item.state === "failed" ? "failed" : "completed",
+    success: item.state !== "failed",
     tool: WORKBENCH_QUESTIONNAIRE_TOOL_NAME,
     type: "dynamicToolCall",
   };

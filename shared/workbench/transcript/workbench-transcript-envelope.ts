@@ -60,6 +60,7 @@ const itemRowTableNames = [
   "threadApprovalCommandContexts",
   "threadApprovalCommandActions",
   "threadInteractionPermissions",
+  "threadInteractionBackgroundAsks",
   "threadBrowseEntries",
 ] as const satisfies readonly (keyof WorkbenchTranscriptSnapshotRows)[];
 

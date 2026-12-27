@@ -794,7 +794,7 @@ function reactionFixture(live: boolean) {
   f.owners.transcripts.heldSteers = async () => (f.recorded as Array<{ kind: string; entry: { entryKey: string } }>)
     .filter(({ kind }) => kind === "steer").slice(0, 1).map(({ entry }) => ({ ...entry, itemId: entry.entryKey })) as never;
   const input = createWorkbenchQuestionnaireResponseInput({ answers: { reaction: { answers: ["perfect"] } } }, {
-    questionnaire: 2, questions: [{ id: "reaction", question: "Sqlite?", reaction: true }], context: null, askedAfterItemId: null,
+    questionnaire: 2, questions: [{ id: "reaction", question: "Sqlite?", reaction: true }], context: null,
   });
   return { f, input };
 }

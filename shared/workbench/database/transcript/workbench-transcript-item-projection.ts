@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WorkbenchProjectedInteractionItem: reconstructed questionnaire or approval.
+ * - WorkbenchProjectedInteractionItem: reconstructed questionnaire or approval, with where a background one was asked and how it was set aside.
  * - WorkbenchProjectedGenericItem: preserved provider payload available for presentation matching.
  * - WorkbenchProjectedTranscriptItem: canonical projected item union.
  * - WorkbenchTranscriptItemProjectionRow: projected item with its durable root.
@@ -23,6 +23,7 @@ import type { WorkbenchToolOutput } from "../../thread/thread-tool-output.ts";
 import type { WorkbenchTranscriptSnapshot } from "./workbench-transcript-contract.ts";
 import { WorkbenchPermissionSubject } from "../../thread/thread-permission-subject.ts";
 import type { ThreadDelegate } from "../../thread/thread-delegation.ts";
+import type { WorkbenchQuestionnaireSetAside } from "../../thread/thread-state.ts";
 
 export interface WorkbenchProjectedInteractionItem {
   errorText: string | null;
@@ -35,6 +36,10 @@ export interface WorkbenchProjectedInteractionItem {
   type: "approval" | "questionnaire";
   /** The personal agent thread that answered for the user; absent when the user answered. */
   delegate?: ThreadDelegate;
+  /** A background questionnaire's lead-in: the agent message it was asked after. */
+  askedAfterItemId?: string;
+  /** A background questionnaire the user set aside unanswered. */
+  setAside?: WorkbenchQuestionnaireSetAside;
 }
 
 export type WorkbenchProjectedGenericItem = Extract<ThreadItem, { type: "generic" }>;
@@ -461,6 +466,8 @@ function interactionItem(
   // A subject that no longer conforms drops only itself, leaving an ordinary answered questionnaire.
   const permission = permissionRows.length
     ? WorkbenchPermissionSubject.read(one(permissionRows, "threadInteractionPermissions", itemId).subject) : null;
+  const backgroundRows = indexes.interactionBackgroundAsks.get(itemId) ?? [];
+  const background = backgroundRows.length ? one(backgroundRows, "threadInteractionBackgroundAsks", itemId) : null;
   return {
     errorText: owner.error_text,
     id: itemId,
@@ -479,6 +486,8 @@ function interactionItem(
     state: owner.state,
     type,
     ...owner.delegate_thread_id === null ? {} : { delegate: { threadId: owner.delegate_thread_id, title: owner.delegate_title ?? "" } },
+    ...background?.asked_after_item_id ? { askedAfterItemId: background.asked_after_item_id } : {},
+    ...background?.set_aside ? { setAside: background.set_aside } : {},
   };
 }
 
@@ -611,6 +620,7 @@ function createIndexes(rows: Rows, sourceIdsByItemId: ReadonlyMap<number, string
     approvalActions: byItem(rows.threadApprovalCommandActions, sourceIdsByItemId),
     approvalContexts: byItem(rows.threadApprovalCommandContexts, sourceIdsByItemId),
     interactionPermissions: byItem(rows.threadInteractionPermissions ?? [], sourceIdsByItemId),
+    interactionBackgroundAsks: byItem(rows.threadInteractionBackgroundAsks ?? [], sourceIdsByItemId),
     assistantMessages: byItem(rows.threadItemAssistantMessages, sourceIdsByItemId),
     callableSources: byItem(rows.threadOperationCallableToolSources, sourceIdsByItemId),
     collaborationReceivers: byItem(rows.threadCollaborationReceivers, sourceIdsByItemId),

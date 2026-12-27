@@ -8,7 +8,7 @@
 import { useContext, useId, useMemo } from "react";
 
 import type { RelatedThread } from "../../../../workbench/thread/ThreadStore";
-import { collectAnswerAttachments } from "../../../../workbench/thread/questionnaire-answer-attachments";
+import { collectAnswerMessages } from "../../../../workbench/thread/questionnaire-answer-messages";
 import { useThread } from "../../use-thread";
 import {
   TranscriptBodiesContext, TranscriptScopeContext, TranscriptTurnContext, useTranscript,
@@ -79,7 +79,7 @@ function ThreadSubagentActivityTail ({ thread }: { thread: RelatedThread | undef
   const turnItems = currentTurn?.items;
   const scope = useMemo<TranscriptScope>(() => ({
     agentName: thread?.agentNickname ?? null,
-    answerAttachments: collectAnswerAttachments(turnItems ?? []),
+    answerMessages: collectAnswerMessages(turnItems ?? []),
     parentThreadId: parent.threadId,
     relatedThreadsById: parent.relatedThreadsById,
     subagentIdentities: [],

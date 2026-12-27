@@ -3,12 +3,13 @@
  * - WorkbenchQuestionnaireResponseStatePort: atomic durable questionnaire settlement boundary.
  * - WorkbenchQuestionnaireResponseControllerOptions: approval owner, questionnaire waiter, harness, virtual-steer, inbox, durable-state,
  *   background questionnaire and todo ports.
- * - default WorkbenchQuestionnaireResponseController: hand a background questionnaire's answer to the inbox as the user's own steer
- *   naming its questionnaire and where it was asked, removing it once accepted (the steer is its transcript record); typed words are a
- *   user turn, reaction picks alone only steer a live turn; set one aside unanswered (dismissed or as a thread todo) with a quiet
- *   notice; hand a durable questionnaire's answer to the inbox as a user turn answering it, resend a failed one, and route one answer
- *   to its live approval, or once any running compaction settled, to live delivery or managed continuation (carrying virtual steers),
- *   recording skills it activates.
+ * - default WorkbenchQuestionnaireResponseController: hand a durable or background questionnaire's answer to the inbox as a user
+ *   turn's hold answering it, resend a failed one, and route one answer to its live approval, a background one as the user's own
+ *   steer naming its questionnaire and where it was asked (typed words as a message, reaction picks alone only steering a live turn),
+ *   or once any running compaction settled, to live delivery or managed continuation (carrying virtual steers), recording skills it
+ *   activates; every accepted Workbench answer settles into the transcript as its questionnaire item, a background one's carrying
+ *   where it was asked, before the questionnaire leaves; set a background one aside unanswered (dismissed or as a thread todo) with a
+ *   quiet notice, recorded set aside.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type {
@@ -20,6 +21,7 @@ import {
   ProjectIdSchema,
   WorkbenchTurnIdSchema,
   WorkbenchThreadIdSchema,
+  type WorkbenchItemId,
   type WorkbenchThreadId,
   type WorkbenchTurnId,
 } from "workbench-shared/workbench/identity";
@@ -27,6 +29,7 @@ import type {
   WorkbenchBackgroundQuestionnaire,
   WorkbenchDurableQuestionnaire,
   WorkbenchQuestionnaireHistoryEntryState,
+  WorkbenchQuestionnaireSetAside,
   WorkbenchThreadLifecycle,
 } from "workbench-shared/workbench/thread/thread-state";
 import {
@@ -99,10 +102,10 @@ export interface WorkbenchQuestionnaireResponseControllerOptions {
   /** Record skills an accepted answer activated; failure never undoes the answer. */
   recordSkillActivations?(threadId: string, paths: readonly string[]): Promise<void>;
   /**
-   * Durable answers and typed background answers are user turns; reaction-only ones and set-aside notices only steer live turns. An
-   * answer no waiter takes continues in a turn the inbox admits.
+   * Every answer is admitted as a user turn's hold. An answer no waiter takes continues in a turn the inbox admits; a background one
+   * is delivered as the user's steer, reaction picks alone and set-aside notices only steering live turns.
    */
-  inbox: Pick<WorkbenchThreadInbox, "userTurn" | "liveSteer" | "answerContinuation">;
+  inbox: Pick<WorkbenchThreadInbox, "userTurn" | "liveSteer" | "answerContinuation" | "deliverAnswer">;
   readHeldSteers(threadId: WorkbenchThreadId): Promise<readonly WorkbenchSteerHistoryEntry[]>;
   readPendingQuestionnaire(threadId: WorkbenchThreadId): Promise<WorkbenchDurableQuestionnaire | null>;
   /** Resolves once the thread's running compaction, if any, has settled. */
@@ -127,6 +130,11 @@ type QuestionnaireDelivery =
   | { route: "admitted"; warning?: string }
   | { route: "live"; warning?: string };
 type ResolvedQuestionnaireRequest = WorkbenchQuestionnaireRespondRequest & { harness: WorkbenchHarness };
+type ResolvedQuestionnaireIdentity = {
+  harness: WorkbenchHarness;
+  threadId: WorkbenchThreadId;
+  projectId: ReturnType<typeof ProjectIdSchema.parse>;
+};
 
 export default class WorkbenchQuestionnaireResponseController {
   constructor(private readonly options: WorkbenchQuestionnaireResponseControllerOptions) {}
@@ -152,10 +160,13 @@ export default class WorkbenchQuestionnaireResponseController {
       mark => this.admit(request, mark));
   }
 
-  /** Deliver one answer to its live waiter, provider or managed continuation, settling durable state once accepted. */
-  async route(request: WorkbenchQuestionnaireRespondRequest): Promise<WorkbenchQuestionnaireRespondResult> {
+  /**
+   * Deliver one answer to its live waiter, provider or managed continuation, or a background one as the user's steer, settling
+   * durable state once accepted. `held` names the answer's hold, which a delivery that must wait adopts.
+   */
+  async route(request: WorkbenchQuestionnaireRespondRequest, held?: { heldItemId: WorkbenchItemId }): Promise<WorkbenchQuestionnaireRespondResult> {
     return await withSlowPhaseLog({ source: "THREAD", subject: `${request.threadId} questionnaire route` },
-      mark => this.routeMarked(request, mark));
+      mark => this.routeMarked(request, mark, held));
   }
 
   /**
@@ -168,15 +179,11 @@ export default class WorkbenchQuestionnaireResponseController {
     if (!background) throw new Error("That questionnaire is no longer open.");
     if (background.waiting) throw new Error("The agent is waiting on that questionnaire; dismiss it from its page instead.");
     if (request.outcome === "todo") await this.options.addTodo(threadId, request.todo);
+    const response = { answers: {} };
     await this.options.inbox.liveSteer(threadId, {
-      clientMessageId: request.requestKey,
-      input: createWorkbenchQuestionnaireResponseInput({ answers: {} }, {
-        questionnaire: background.id, questions: background.request.questions, askedAfterItemId: background.askedAfterItemId,
-        context: background.askedAfterItemId ? this.options.recallCommand(threadId, background.askedAfterItemId) : null,
-        setAside: request.outcome,
-      }),
+      clientMessageId: request.requestKey, input: this.backgroundAnswerInput(threadId, background, response, request.outcome),
     }, { otherwise: "hold" });
-    await this.options.backgroundQuestionnaires.remove(threadId, request.requestKey);
+    await this.recordBackground(await this.resolveIdentity(request), background, response, { setAside: request.outcome });
     return { ok: true as const };
   }
 
@@ -197,7 +204,7 @@ export default class WorkbenchQuestionnaireResponseController {
       : await this.options.readPendingQuestionnaire(threadId);
     const background = questionnaire?.requestKey === request.requestKey ? null
       : await this.options.backgroundQuestionnaires.find(threadId, request.requestKey);
-    if (questionnaire?.requestKey !== request.requestKey && !background) return await this.routeMarked(request, mark);
+    if (questionnaire?.requestKey !== request.requestKey && !background) return await this.routeMarked(request, mark, undefined);
     mark("pending");
     if ((await this.options.readHeldSteers(threadId)).some(entry => entry.status === "pending"
       && entry.clientUserMessageId === request.requestKey)) {
@@ -219,58 +226,123 @@ export default class WorkbenchQuestionnaireResponseController {
   }
 
   /**
-   * Nothing waits on a background questionnaire, so its answer is the user's own steer whose text carries it, naming its questionnaire
-   * and where it was asked. Typed words make it a user turn; only reaction picks ride a live turn quietly. The questionnaire leaves
-   * once the steer is accepted; a failed steer resends as any steer does.
+   * A background questionnaire's answer is admitted as a hold like any durable answer; reaction picks alone start no turn, so a due
+   * compaction never bounces them.
    */
   private async admitBackground(
     request: WorkbenchQuestionnaireRespondRequest, threadId: WorkbenchThreadId, background: WorkbenchBackgroundQuestionnaire,
     mark: (phase: string) => void,
   ): Promise<WorkbenchQuestionnaireRespondResult> {
-    if (request.activatedSkillPaths) {
-      assertWorkbenchSkillActivations(request.activatedSkillPaths, freeTextAnswers(background.request, request.response),
-        await this.options.readSkills(threadId));
-    }
-    const activatedSkillPaths = Array.from(new Set(request.activatedSkillPaths?.map(path => path.trim()).filter(Boolean) ?? []));
-    const input = joinUserInputs([
-      createWorkbenchQuestionnaireResponseInput(request.response, {
-        questionnaire: background.id, questions: background.request.questions, askedAfterItemId: background.askedAfterItemId,
-        context: background.askedAfterItemId ? this.options.recallCommand(threadId, background.askedAfterItemId) : null,
-      }),
+    const quiet = isWorkbenchQuietAnswerInput(this.backgroundSteerInput(threadId, background, request));
+    const result = await this.options.inbox.userTurn(threadId, {
+      clientMessageId: request.requestKey, intent: "continue", input: request.supplementalInput ?? [],
+    }, {
+      compaction: quiet ? "skip" : userCompactionFromWire(request),
+      answering: {
+        request,
+        holdInput: createQuestionnaireAnswerHoldInput(background.request, request.response, heldSteerInput(request.supplementalInput ?? [])),
+      },
+    });
+    mark("admitted");
+    return result.kind === "autoCompactDue" ? { ok: false, reason: "autoCompactDue" } : { ok: true, route: "admitted" };
+  }
+
+  /**
+   * Nothing waits on a background questionnaire, so its routed answer is the user's own steer naming its questionnaire and where it
+   * was asked: typed words go as a message would, reaction picks alone only ride a live turn. Once Workbench accepts the steer
+   * (delivered, or kept for later delivery in the answer's hold), the answer is recorded and the questionnaire leaves.
+   */
+  private async routeBackground(
+    input: ResolvedQuestionnaireRequest, identity: ResolvedQuestionnaireIdentity, background: WorkbenchBackgroundQuestionnaire,
+    held: { heldItemId: WorkbenchItemId } | undefined,
+  ): Promise<WorkbenchQuestionnaireRespondResult> {
+    if (!held) throw new Error("A background answer routes only from its hold.");
+    await this.checkSkillActivations(input, background.request);
+    const activatedSkillPaths = Array.from(new Set(input.activatedSkillPaths?.map(path => path.trim()).filter(Boolean) ?? []));
+    const steer = this.backgroundSteerInput(identity.threadId, background, input);
+    await this.options.inbox.deliverAnswer(identity.threadId, {
+      clientMessageId: input.requestKey, input: steer, ...(activatedSkillPaths.length ? { context: { activatedSkillPaths } } : {}),
+    }, { quiet: isWorkbenchQuietAnswerInput(steer), skip: input.skipAutoCompact === true, heldItemId: held.heldItemId });
+    const warning = await this.recordBackground(identity, background, input.response, input.delegate ? { delegate: input.delegate } : {});
+    return { ok: true, route: "admitted", ...(warning ? { warning } : {}) };
+  }
+
+  /** What the agent reads of a background answer: the answer naming its questionnaire, the input sent beside it and who answered. */
+  private backgroundSteerInput(
+    threadId: WorkbenchThreadId, background: WorkbenchBackgroundQuestionnaire, request: WorkbenchQuestionnaireRespondRequest,
+  ) {
+    return joinUserInputs([
+      this.backgroundAnswerInput(threadId, background, request.response),
       request.supplementalInput ?? [],
       // A delegated answer names its agent in the steer that carries it.
       request.delegate ? [{
         type: "text", text: createDelegatedInputText(`Answered questionnaire #${background.id}.`, request.delegate, "answer"), text_elements: [],
       }] : [],
     ]);
-    if (isWorkbenchQuietAnswerInput(input)) {
-      await this.options.inbox.liveSteer(threadId, { clientMessageId: request.requestKey, input }, { otherwise: "hold" });
-    } else {
-      const sent = await this.options.inbox.userTurn(threadId, {
-        clientMessageId: request.requestKey, intent: "continue", input,
-        ...(activatedSkillPaths.length ? { context: { activatedSkillPaths } } : {}),
-      }, { compaction: userCompactionFromWire(request) });
-      // A bounced answer leaves the questionnaire open for a deliberate resend.
-      if (sent.kind === "autoCompactDue") return { ok: false, reason: "autoCompactDue" };
-    }
-    mark("admitted");
-    await this.options.backgroundQuestionnaires.remove(threadId, request.requestKey);
-    return { ok: true, route: "admitted" };
   }
 
-  private async routeMarked(request: WorkbenchQuestionnaireRespondRequest, mark: (phase: string) => void): Promise<WorkbenchQuestionnaireRespondResult> {
+  private backgroundAnswerInput(
+    threadId: WorkbenchThreadId, background: WorkbenchBackgroundQuestionnaire, response: WorkbenchUserInputResponse,
+    setAside?: WorkbenchQuestionnaireSetAside,
+  ) {
+    return createWorkbenchQuestionnaireResponseInput(response, {
+      questionnaire: background.id, questions: background.request.questions,
+      context: background.askedAfterItemId ? this.options.recallCommand(threadId, background.askedAfterItemId) : null,
+      ...setAside ? { setAside } : {},
+    });
+  }
+
+  /**
+   * The background answer settles into the transcript like any questionnaire answer, at the thread's latest turn, then its
+   * questionnaire leaves; a failed recording never undoes the delivered answer.
+   */
+  private async recordBackground(
+    identity: ResolvedQuestionnaireIdentity, background: WorkbenchBackgroundQuestionnaire, response: WorkbenchUserInputResponse,
+    facts: { delegate?: ThreadDelegate; setAside?: WorkbenchQuestionnaireSetAside },
+  ) {
+    const turnId = await this.resolveLiveTurn(identity.projectId, identity.threadId);
+    const warning = await this.recordHistory(identity.harness, {
+      itemId: null, request: background.request, requestKey: background.requestKey, turnId,
+      insertAfterItemId: null, insertAfterItemIndex: null, resolvedAt: Date.now(), response, threadId: identity.threadId,
+      ...facts.delegate ? { delegate: facts.delegate } : {},
+      ...background.askedAfterItemId ? { askedAfterItemId: background.askedAfterItemId } : {},
+      ...facts.setAside ? { setAside: facts.setAside } : {},
+    });
+    await this.options.backgroundQuestionnaires.remove(identity.threadId, background.requestKey);
+    return warning;
+  }
+
+  private async recordHistory(harness: WorkbenchHarness, entry: WorkbenchQuestionnaireHistoryEntryState) {
+    try {
+      return (await this.interactions(harness).record(entry)).warning;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return `Your response was delivered, but transcript history recording failed: ${message.slice(0, 400)}`;
+    }
+  }
+
+  private async resolveIdentity(request: { projectId: string; threadId: string }): Promise<ResolvedQuestionnaireIdentity> {
     const identity = await this.options.harnesses.resolveThreadIdentity({
       threadId: WorkbenchThreadIdSchema.parse(request.threadId),
       projectId: ProjectIdSchema.parse(request.projectId),
     });
-    mark("identity");
-    const binding = identity?.bindings[0];
-    if (!identity || !binding) throw new Error("The questionnaire thread has no provider binding.");
-    const input = { ...request, harness: binding.harness, threadId: identity.threadId, projectId: identity.projectId };
-    const workbenchMcp = isWorkbenchMcpQuestionnaireRequestKey(input.requestKey);
+    const harness = identity?.bindings[0]?.harness;
+    if (!identity || !harness) throw new Error("The questionnaire thread has no provider binding.");
+    return { harness, threadId: identity.threadId, projectId: ProjectIdSchema.parse(identity.projectId) };
+  }
 
-    const projectId = ProjectIdSchema.parse(input.projectId);
-    const threadId = WorkbenchThreadIdSchema.parse(input.threadId);
+  private async routeMarked(
+    request: WorkbenchQuestionnaireRespondRequest, mark: (phase: string) => void, held: { heldItemId: WorkbenchItemId } | undefined,
+  ): Promise<WorkbenchQuestionnaireRespondResult> {
+    const identity = await this.resolveIdentity(request);
+    mark("identity");
+    const { projectId, threadId } = identity;
+    const input = { ...request, harness: identity.harness, threadId, projectId };
+    const workbenchMcp = isWorkbenchMcpQuestionnaireRequestKey(input.requestKey);
+    // Only a held answer to no pending questionnaire can be a background one.
+    const background = workbenchMcp && held && (await this.options.readPendingQuestionnaire(threadId))?.requestKey !== input.requestKey
+      ? await this.options.backgroundQuestionnaires.find(threadId, input.requestKey) : null;
+    if (background && !background.waiting) return await this.routeBackground(input, identity, background, held);
     if (this.options.approvals.owns(threadId, input.requestKey)) {
       await this.checkSkillActivations(input, this.options.approvals.list()
         .find(candidate => candidate.threadId === threadId && candidate.requestKey === input.requestKey)?.request);
@@ -340,19 +412,16 @@ export default class WorkbenchQuestionnaireResponseController {
     }
 
     let warning = "warning" in resolved.delivery ? resolved.delivery.warning : undefined;
-    // A background questionnaire the agent waited on was this pending one; its answer settles it too.
-    await this.options.backgroundQuestionnaires.remove(threadId, input.requestKey).catch((error: unknown) => {
+    // A background questionnaire the agent waited on was this pending one; its answer settles it too, recorded where it was asked.
+    const waited = await this.options.backgroundQuestionnaires.remove(threadId, input.requestKey).catch((error: unknown) => {
       logProcess({ source: "THREAD", subject: `${threadId} waited background questionnaire removal`, status: "failed", error });
+      return null;
     });
     if (workbenchMcp) {
-      try {
-        const historyResponse = await interactions.record(resolved.historyEntry);
-        mark("record");
-        warning = historyResponse.warning ?? warning;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        warning = `Your response was delivered, but transcript history recording failed: ${message.slice(0, 400)}`;
-      }
+      warning = await this.recordHistory(input.harness, {
+        ...resolved.historyEntry, ...waited?.askedAfterItemId ? { askedAfterItemId: waited.askedAfterItemId } : {},
+      }) ?? warning;
+      mark("record");
     }
     return {
       ok: true,

@@ -9,7 +9,8 @@
  *   while compaction is due, then routed as a message or a questionnaire answer), agentTurn (held while stopped, usage limited or
  *   by its sender's hold choice, else queued behind or heading a compaction, else delivered), liveSteer (steers the live turn, else a
  *   reaction hold opening the next input), workbenchTurn (hidden turns, compacting by their own choice); plus the answer continuation a
- *   questionnaire's settlement admits and compaction-queue adoption. Only the inbox chooses a lane's compaction policy.
+ *   questionnaire's settlement admits, a held background answer's steer (routed as a message, or quietly as a live steer) and
+ *   compaction-queue adoption. Only the inbox chooses a lane's compaction policy.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchSkillSummary } from "workbench-shared/types";
@@ -69,8 +70,13 @@ export interface WorkbenchThreadInboxOwners {
     recordUsageLimitHold(threadId: WorkbenchThreadId, message: QueuedThreadMessage): Promise<void>;
     recordReactionHold(threadId: WorkbenchThreadId, input: WorkbenchUserInput[], heldItemId: WorkbenchItemId): Promise<void>;
   };
-  /** Settles a durable questionnaire's answer: to its live waiter, its provider or the continuation turn. */
-  questionnaires: { route(request: WorkbenchQuestionnaireRespondRequest): Promise<WorkbenchQuestionnaireRespondResult> };
+  /**
+   * Settles a held questionnaire answer: to its live waiter, its provider or the continuation turn, or a background one as the user's
+   * steer; its hold's item lets a delivery that must wait adopt it.
+   */
+  questionnaires: {
+    route(request: WorkbenchQuestionnaireRespondRequest, held?: { heldItemId: WorkbenchItemId }): Promise<WorkbenchQuestionnaireRespondResult>;
+  };
   /** Skills the thread's messages can activate; claimed activations are checked against them. */
   readSkills(threadId: string): Promise<readonly WorkbenchSkillSummary[]>;
   log: ProcessLogPort;
@@ -104,7 +110,7 @@ export default class WorkbenchThreadInbox {
     mark("identity");
     const skip = compaction === "skip";
     const route = (heldItemId?: WorkbenchItemId) => answering
-      ? this.routeAnswer(answering.request, skip)
+      ? this.routeAnswer(answering.request, skip, heldItemId)
       : this.routeMessage(threadId, { ...message, heldForAnswer: "steer", ...(heldItemId ? { heldItemId } : {}) }, skip, mark);
     const turn = (await this.owners.transcript.read({ threadId, turnLimit: 1 }))?.turns.at(-1);
     mark("turn");
@@ -137,11 +143,30 @@ export default class WorkbenchThreadInbox {
     return { kind: "queued" };
   }
 
-  private async routeAnswer(request: WorkbenchQuestionnaireRespondRequest, skip: boolean) {
+  private async routeAnswer(request: WorkbenchQuestionnaireRespondRequest, skip: boolean, heldItemId: WorkbenchItemId | undefined) {
     const { skipAutoCompact: _skip, expectAutoCompact: _expect, ...routed } = request;
-    const result = await this.owners.questionnaires.route({ ...routed, ...(skip ? { skipAutoCompact: true } : {}) });
+    const result = await this.owners.questionnaires.route({ ...routed, ...(skip ? { skipAutoCompact: true } : {}) },
+      heldItemId ? { heldItemId } : undefined);
     if (!result.ok) throw new Error("The answer could not be delivered.");
     return { kind: "queued" as const, ...(result.warning ? { warning: result.warning } : {}) };
+  }
+
+  /**
+   * A background answer's steer, once its answer hold routes: nothing waits on it, so it goes as a message would (quiet picks
+   * as a live steer would), adopting the answer's hold where it must wait for later delivery.
+   */
+  async deliverAnswer(
+    reference: string,
+    message: Pick<UserTurnMessage, "clientMessageId" | "input" | "context">,
+    { quiet, skip, heldItemId }: { quiet: boolean; skip: boolean; heldItemId: WorkbenchItemId },
+  ) {
+    const threadId = await this.threadId(reference);
+    if (quiet) {
+      await this.steerLiveOrHold(threadId, message, heldItemId);
+      return;
+    }
+    const result = await this.routeMessage(threadId, { ...message, intent: "continue", heldForAnswer: "steer", heldItemId }, skip, () => undefined);
+    if (result.kind === "autoCompactDue") throw new Error("The answer could not be delivered while the thread is due to compact.");
   }
 
   /**
@@ -181,18 +206,22 @@ export default class WorkbenchThreadInbox {
     await this.owners.admissions.admit({
       threadId, turnId: WorkbenchTurnIdSchema.parse(turn.id), entryKey: heldSteerEntryKey("admission", message.clientMessageId),
       clientId: message.clientMessageId, input: heldSteerInput(message.input),
-    }, async heldItemId => {
-      const { key, provider } = await this.running(threadId);
-      await this.owners.admission.run(threadId, async ticket => {
-        const latest = await provider.threads.latestTurn(threadId);
-        if (latest && await provider.threads.isTurnLive(threadId, latest.id)) {
-          await this.owners.providers.submitWithinAdmission(key, {
-            threadId, clientMessageId: message.clientMessageId, intent: "steer", expectedTurnId: latest.id, input: message.input,
-          }, ticket);
-        } else {
-          await this.owners.holds.recordReactionHold(threadId, message.input, heldItemId);
-        }
-      });
+    }, async heldItemId => await this.steerLiveOrHold(threadId, message, heldItemId));
+  }
+
+  private async steerLiveOrHold(
+    threadId: WorkbenchThreadId, message: Pick<UserTurnMessage, "clientMessageId" | "input">, heldItemId: WorkbenchItemId,
+  ) {
+    const { key, provider } = await this.running(threadId);
+    await this.owners.admission.run(threadId, async ticket => {
+      const latest = await provider.threads.latestTurn(threadId);
+      if (latest && await provider.threads.isTurnLive(threadId, latest.id)) {
+        await this.owners.providers.submitWithinAdmission(key, {
+          threadId, clientMessageId: message.clientMessageId, intent: "steer", expectedTurnId: latest.id, input: message.input,
+        }, ticket);
+      } else {
+        await this.owners.holds.recordReactionHold(threadId, message.input, heldItemId);
+      }
     });
   }
 

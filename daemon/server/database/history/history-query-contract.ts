@@ -207,7 +207,7 @@ export interface HistoryPage {
   search: HistorySearchSummary | null;
 }
 
-export const HISTORY_RECORD_PARTS = ["plan", "agent", "answer"] as const;
+export const HISTORY_RECORD_PARTS = ["plan", "agent"] as const;
 
 export interface HistoryRecordPart {
   kind: typeof HISTORY_RECORD_PARTS[number];

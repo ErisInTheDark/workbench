@@ -1424,6 +1424,44 @@ test("answered reaction questions keep their kind through transcript persistence
   } finally { database.close(); }
 });
 
+test("background questionnaires keep where they were asked and how they were set aside through transcript persistence", () => {
+  const { database, repository } = createRepository();
+  try {
+    repository.settle([threadObservation(), turnObservation("turn", 0)]);
+    const identities = new WorkbenchTranscriptIdentityRepository(database);
+    const question = { allowOther: true, header: "", id: "db", isSecret: false, options: [{ label: "pg", description: "Postgres" }], question: "Which?" };
+    const settle = (reference: string, facts: { askedAfterItemId?: string; setAside?: "dismissed" | "todo" }, answers: Record<string, { answers: string[] }>) => {
+      const identity = identities.admit({
+        threadId: fixtureIdentityValues.WorkbenchThreadId.thread,
+        sources: [{ turnId: fixtureIdentityValues.WorkbenchTurnId.turn, kind: "stable", reference }],
+      });
+      repository.settle([{
+        kind: "questionnaire", observedAt: 4, publicItemId: identity.itemId,
+        entry: {
+          threadId: fixtureIdentityValues.WorkbenchThreadId.thread, turnId: fixtureIdentityValues.WorkbenchTurnId.turn,
+          itemId: reference, requestKey: reference, insertAfterItemId: null, insertAfterItemIndex: null, resolvedAt: 4,
+          request: { id: reference, title: "Which?", summary: "", submitLabel: "Submit", questions: [question] },
+          response: { answers }, ...facts,
+        },
+      }]);
+      return identity.itemId;
+    };
+    const answered = settle("answered", { askedAfterItemId: "lead-in" }, { db: { answers: ["pg"] } });
+    const setAside = settle("set-aside", { askedAfterItemId: "lead-in", setAside: "todo" }, {});
+    const blocking = settle("blocking", {}, { db: { answers: ["pg"] } });
+    const projected = projectWorkbenchTranscriptItems(repository.read({ threadId: "thread", turnLimit: 1 })!.rows);
+    if (!projected.success) throw new Error("Questionnaire projection failed.");
+    const facts = (id: string) => {
+      const item = projected.data.find(({ item }) => item.id === id)!.item;
+      if (item.type !== "questionnaire") throw new Error("Questionnaire lost its kind.");
+      return { state: item.state, askedAfterItemId: item.askedAfterItemId, setAside: item.setAside };
+    };
+    assert.deepEqual(facts(answered), { state: "answered", askedAfterItemId: "lead-in", setAside: undefined });
+    assert.deepEqual(facts(setAside), { state: "cancelled", askedAfterItemId: "lead-in", setAside: "todo" });
+    assert.deepEqual(facts(blocking), { state: "answered", askedAfterItemId: undefined, setAside: undefined });
+  } finally { database.close(); }
+});
+
 test("held steer settlement never takes a transcript position from neighbouring interactions", () => {
   const { database, repository } = createRepository();
   try {

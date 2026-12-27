@@ -3,9 +3,9 @@
  * - HistoryNarrativeItem: one stored item with the facts narrative classification needs.
  * - isNarrativeUserMessage: whether a user message reads as user-visible conversation, deciding each turn's first message.
  * - narrativeRecords: the user-visible records of one item under selected kinds: messages, steers, agent messages (`:agent<n>` for
- *   those a user message carries), questionnaire answers (`:answer<n>` for background answers and reactions a steer delivers beside other
- *   input), proof-of-work filings, user file messages as commentary and extracted plans,
- *   with plans dropped when their parent message is already selected.
+ *   those a user message carries), questionnaire answers (background ones set aside read as what the user did instead),
+ *   proof-of-work filings, user file messages as commentary and extracted plans, with plans dropped when their parent message is
+ *   already selected.
  * - retainedNarrativeRecord: best-effort record for retained text of a retention-expired item.
  * - extractPlanBlocks: collect outer `<plan>` blocks from assistant Markdown, ignoring fenced code.
  */
@@ -21,9 +21,8 @@ import {
   getQuestionnaireTopicLabel,
   getSingleQuestionnaireSummaryLabel,
 } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
-import {
-  isWorkbenchHiddenSystemSteerInput, readWorkbenchSteerAnswers, type WorkbenchSteerAnswer,
-} from "workbench-shared/workbench/thread/thread-recovery-message";
+import { isWorkbenchHiddenSystemSteerInput } from "workbench-shared/workbench/thread/thread-recovery-message";
+import type { WorkbenchQuestionnaireSetAside } from "workbench-shared/workbench/thread/thread-state";
 import { WorkbenchReactions } from "workbench-shared/workbench/thread/thread-reactions";
 import { unwrapWorkbenchSteerDisplayInput } from "workbench-shared/workbench/thread/thread-steer-display";
 import { isAgentScreenshotSteerUserMessage } from "workbench-shared/workbench/thread/thread-steer-markers";
@@ -97,21 +96,10 @@ function renderReactionAnswer(answers: readonly string[]) {
   return [labels, note].filter(Boolean).join(" — ");
 }
 
-/**
- * A background answer a steer delivered, read like the questionnaire it answers; reactions by their labels, then the note. One set
- * aside answers every question with what the user did instead.
- */
-function renderSteerAnswer(answer: WorkbenchSteerAnswer) {
-  if (answer.setAside) {
-    const outcome = answer.setAside === "todo" ? "*turned into a thread todo*" : "*dismissed*";
-    return Object.values(answer.questions).map(question => `**Q: ${question.trim()}**\n\nA: ${outcome}`).join("\n\n");
-  }
-  return Object.entries(answer.questions).flatMap(([id, question]) => {
-    const answers = answer.response.answers[id]?.answers.map(value => value.trim()).filter(Boolean) ?? [];
-    if (!answers.length) return [];
-    if (answer.reactionQuestionIds.includes(id)) return [`**Q: ${question.trim()}**\n\nA: ${renderReactionAnswer(answers)}`];
-    return [`**Q: ${question.trim()}**\n\nA: ${answers.map(value => `**${value}**`).join("; ")}`];
-  }).join("\n\n");
+/** A background questionnaire set aside answers every question with what the user did instead. */
+function renderSetAside(request: WorkbenchUserInputRequest, setAside: WorkbenchQuestionnaireSetAside) {
+  const outcome = setAside === "todo" ? "*turned into a thread todo*" : "*dismissed*";
+  return request.questions.map(question => `**Q: ${question.question.trim()}**\n\nA: ${outcome}`).join("\n\n");
 }
 
 /** Empty when every filed proof belongs to a hidden checklist. */
@@ -183,15 +171,8 @@ function primaryRecords(source: HistoryNarrativeItem): PrimaryRecord[] {
   if (!isThreadItemVisible(source.harness, item)) return [];
   switch (item.type) {
     case "userMessage": {
-      if (isAgentScreenshotSteerUserMessage(item)) return [];
-      const answers = readWorkbenchSteerAnswers(item.content);
-      if (isWorkbenchHiddenSystemSteerInput(item.content)) {
-        return answers.map((answer, index) => ({ kind: "questionnaire", text: renderSteerAnswer(answer), ...answers.length > 1 ? { part: { kind: "answer", index } } : {} }));
-      }
-      return [
-        ...answers.map((answer, index): PrimaryRecord => ({ kind: "questionnaire", text: renderSteerAnswer(answer), part: { kind: "answer", index } })),
-        ...userMessageRecords(source, item.content),
-      ];
+      if (isAgentScreenshotSteerUserMessage(item) || isWorkbenchHiddenSystemSteerInput(item.content)) return [];
+      return userMessageRecords(source, item.content);
     }
     case "functionCallOutput": {
       const message = readWorkbenchAgentMessageItem(item);
@@ -199,7 +180,11 @@ function primaryRecords(source: HistoryNarrativeItem): PrimaryRecord[] {
     }
     case "questionnaire":
     case "approval":
-      return "request" in item ? [{ kind: "questionnaire", text: renderQuestionnaire(item.request, item.response) }] : [];
+      if (!("request" in item)) return [];
+      return [{
+        kind: "questionnaire",
+        text: item.setAside ? renderSetAside(item.request, item.setAside) : renderQuestionnaire(item.request, item.response),
+      }];
     case "agentMessage":
       return [{ kind: item.phase === "final_answer" ? "final-answer" : "commentary", text: item.text }];
     case "mcpToolCall": {

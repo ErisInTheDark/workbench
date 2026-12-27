@@ -82,6 +82,8 @@ export function projectTranscriptSideEntries(
           threadId: snapshot.thread.id, turnId: turn.id, itemId: item.id, requestKey: item.requestKey,
           request: item.request, response: item.response, resolvedAt: item.resolvedAt,
           insertAfterItemId: predecessors.at(-1) ?? null, insertAfterItemIndex: predecessors.length - 1,
+          ...item.askedAfterItemId ? { askedAfterItemId: item.askedAfterItemId } : {},
+          ...item.setAside ? { setAside: item.setAside } : {},
         });
         continue;
       }

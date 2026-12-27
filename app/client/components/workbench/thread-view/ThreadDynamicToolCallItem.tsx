@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadDynamicToolCallItem: render generic tool calls (a native read of an image showing that file as it is now) and code-mode executions as step rows, Workbench questionnaire history (its `#N` mentions previewing the answer's attachments) and MCP and network permission decisions, naming the personal agent that answered for the user.
+ * - default ThreadDynamicToolCallItem: render generic tool calls (a native read of an image showing that file as it is now) and code-mode executions as step rows, Workbench questionnaire history (answered or set aside, its `#N` mentions previewing the answer's attachments, wearing how the message delivering the answer went, with that message's actions) and MCP and network permission decisions, naming the personal agent that answered for the user.
  */
 "use client";
 
@@ -47,10 +47,15 @@ import { useThreadItemLiveDuration } from "./use-thread-live-duration";
 import { tooltip } from "../../ui/tooltip-attributes";
 import { imageMimeTypeForPath } from "workbench-shared/http/image-paths";
 import ThreadLocalImage from "./ThreadLocalImage";
+import { WORKBENCH_QUESTIONNAIRE_TOOL_NAME } from "workbench-shared/workbench/thread/thread-questionnaire-history";
+import { WorkbenchQuestionnaireSetAsideSchema, type WorkbenchQuestionnaireSetAside } from "workbench-shared/workbench/thread/thread-state";
+import { isWorkbenchQuietAnswerInput } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { getUserMessageDeliveryState } from "./thread-render-blocks";
+import type { ThreadSteerState } from "./ThreadSteerDecoration";
+import { ThreadSendNowAction, UndeliveredSteerActions } from "./transcript/ThreadItemActionControls";
 
 type DynamicToolCallItem = Extract<ThreadItem, { type: "dynamicToolCall" }>;
 
-const WORKBENCH_QUESTIONNAIRE_TOOL_NAME = "workbench_request_user_input";
 const INLINE_CODE_CLASS = "rounded-[0.35rem] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] px-[0.34em] py-[0.08em] font-mono text-[0.78em] leading-[1.6] text-text";
 const MAX_QUESTIONNAIRE_SUMMARY_LABELS = 3;
 const NO_ATTACHMENTS: readonly UserInput[] = [];
@@ -200,11 +205,13 @@ function renderQuestionnaireTopicList (labels: string[], hiddenCount: number) {
   return nodes;
 }
 
-function renderQuestionnaireHistorySummary (request: WorkbenchUserInputRequest | null) {
-  if (!request || request.questions.length <= 1) {
+const SET_ASIDE_LABELS: Record<WorkbenchQuestionnaireSetAside, string> = { dismissed: "Dismissed", todo: "Made a todo" };
+
+function renderQuestionnaireHistorySummary (request: WorkbenchUserInputRequest | null, setAside: WorkbenchQuestionnaireSetAside | null) {
+  if (setAside || !request || request.questions.length <= 1) {
     return (
       <>
-        <span>Asked: </span>
+        <span>{setAside ? `${SET_ASIDE_LABELS[setAside]}: ` : "Asked: "}</span>
         <span className="font-medium text-text">
           {request ? getSingleQuestionnaireSummaryLabel(request) : "User input request"}
         </span>
@@ -241,33 +248,63 @@ function parseDelegate (argumentsValue: unknown) {
   return parsed.success ? parsed.data : null;
 }
 
+/** How the user set a background questionnaire aside unanswered, when they did. */
+function parseSetAside (argumentsValue: unknown) {
+  const parsed = WorkbenchQuestionnaireSetAsideSchema.safeParse(asRecord(argumentsValue)?.setAside);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Closed, the answer shows beneath the summary wearing how its delivering message went; the actions for that message sit beside
+ * the last answer, or on the summary line while no answer shows.
+ */
 function ThreadQuestionnaireHistorySummary ({
+  actions,
   answeredAt,
   askedAfterItemId,
   delegate,
+  deliveryState,
   isOpen,
   request,
   response,
+  setAside,
 }: {
+  actions: ReactNode;
   answeredAt: number | null;
   /** Where a background questionnaire was asked; the summary offers a jump back to it. */
   askedAfterItemId: string | null;
   delegate: ThreadDelegate | null;
+  deliveryState: ThreadSteerState;
   isOpen: boolean;
   request: WorkbenchUserInputRequest | null;
   response: WorkbenchUserInputResponse | null;
+  setAside: WorkbenchQuestionnaireSetAside | null;
 }) {
+  const pairs = isOpen || !request ? [] : buildQuestionnaireTranscriptPairs(request, response);
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <ThreadAskedSummaryLine askedAfterItemId={askedAfterItemId} insideDisclosure>
-        {renderQuestionnaireHistorySummary(request)}
+      <ThreadAskedSummaryLine askedAfterItemId={askedAfterItemId}>
+        <span className="flex flex-wrap items-center gap-2">
+          <span>{renderQuestionnaireHistorySummary(request, setAside)}</span>
+          {pairs.length ? null : actions}
+        </span>
       </ThreadAskedSummaryLine>
-      {isOpen ? null : (
-        <ThreadQuestionnaireAnswerPairs answeredAt={answeredAt} delegate={delegate}
-          pairs={request ? buildQuestionnaireTranscriptPairs(request, response) : []} />
-      )}
+      <ThreadQuestionnaireAnswerPairs actions={actions} answeredAt={answeredAt} delegate={delegate} deliveryState={deliveryState} pairs={pairs} />
     </div>
   );
+}
+
+/** A background answer's steer may wait or fail after the answer was recorded; its card offers what its steer would. */
+function useAnswerDelivery(requestKey: string | null) {
+  // Cards also render outside a transcript, where no answer's messages are loaded.
+  const answerMessages = useContext(TranscriptScopeContext)?.answerMessages;
+  const message = requestKey ? answerMessages?.get(requestKey) : undefined;
+  const deliveryState = message ? getUserMessageDeliveryState(message.item) : null;
+  const actions = !message ? null
+    : deliveryState === "unsent" ? <UndeliveredSteerActions items={[message.item]} />
+    // Reaction picks alone never end waits; while the agent has not read them, they can be sent now.
+    : deliveryState === "pending" && isWorkbenchQuietAnswerInput(message.item.content) ? <ThreadSendNowAction /> : null;
+  return { attachments: message?.attachments ?? NO_ATTACHMENTS, deliveryState, actions };
 }
 
 function buildMetaParts (item: DynamicToolCallItem): ReactNode[] {
@@ -287,14 +324,12 @@ function ThreadQuestionnaireToolCallItem ({
 }) {
   const request = parseQuestionnaireRequest(item.arguments, `history:${item.id}`);
   const { response } = parseQuestionnaireResponse(item);
-  const statusLabel = response ? "Answered" : "Unanswered";
-  const [isOpen, setIsOpen] = useState(item.status !== "completed" || !response);
+  const setAside = parseSetAside(item.arguments);
+  const statusLabel = setAside ? SET_ASIDE_LABELS[setAside] : response ? "Answered" : "Unanswered";
+  const [isOpen, setIsOpen] = useState(item.status !== "completed" || (!response && !setAside));
   const delegate = parseDelegate(item.arguments);
   const agents = useTranscriptPermissionAgents();
-  const requestKey = asString(asRecord(item.arguments)?.requestKey);
-  // Cards also render outside a transcript, where no answer's attachments are loaded.
-  const answerAttachments = useContext(TranscriptScopeContext)?.answerAttachments;
-  const attachments = (requestKey ? answerAttachments?.get(requestKey) : undefined) ?? NO_ATTACHMENTS;
+  const { attachments, deliveryState, actions } = useAnswerDelivery(asString(asRecord(item.arguments)?.requestKey));
 
   return (
     <ThreadMessageAttachmentsContext value={attachments.filter(isAttachmentPart)}>
@@ -308,12 +343,15 @@ function ThreadQuestionnaireToolCallItem ({
       chevronClassName="mt-[0.22em]"
       summary={(
         <ThreadQuestionnaireHistorySummary
+          actions={actions}
           answeredAt={response ? answeredAt : null}
           askedAfterItemId={asString(asRecord(item.arguments)?.askedAfterItemId) ?? null}
           delegate={delegate}
+          deliveryState={deliveryState}
           isOpen={isOpen}
           request={request}
           response={response}
+          setAside={setAside}
         />
       )}
       summaryClassName="items-start text-[0.92em] leading-[1.6] text-fg/muted"

@@ -5,7 +5,7 @@
  * - transformInteractionTranscriptItem: convert provider web-search items.
  * - resolveQuestionnaireTranscriptSourceId: retain private questionnaire source lookup.
  * - resolveSteerTranscriptSourceId: retain private steer source lookup.
- * - transformQuestionnaireEntry: convert settled questionnaires and approvals.
+ * - transformQuestionnaireEntry: convert settled questionnaires and approvals, with where a background one was asked and how it was set aside.
  * - transformSteerEntry: convert a delivered steer to a typed user-message row.
  * - heldSteerPartMutations: replace one held steer's typed input parts.
  */
@@ -114,7 +114,7 @@ export function transformQuestionnaireEntry(
       title: entry.request.title,
       summary: entry.request.summary,
       submit_label: entry.request.submitLabel,
-      state: "answered",
+      state: entry.setAside ? "cancelled" : "answered",
       error_text: null,
       resolved_at: entry.resolvedAt,
       delegate_thread_id: entry.delegate?.threadId ?? null,
@@ -166,6 +166,11 @@ export function transformQuestionnaireEntry(
       }));
     }
   }
+  if (entry.askedAfterItemId || entry.setAside) {
+    mutations.push(upsertRow(interactionTables.threadInteractionBackgroundAsks, {
+      item_id: itemId, asked_after_item_id: entry.askedAfterItemId ?? null, set_aside: entry.setAside ?? null,
+    }, { conflictColumns: ["item_id"], updateColumns: ["asked_after_item_id", "set_aside"] }));
+  }
   const permission = entry.request.permission;
   if (permission) {
     mutations.push(upsertRow(interactionTables.threadInteractionPermissions, {
@@ -205,6 +210,7 @@ export function transformQuestionnaireEntry(
       deleteRows(interactionTables.threadInteractionQuestions, { item_id: itemId }),
       deleteRows(interactionTables.threadApprovalCommandActions, { item_id: itemId }),
       deleteRows(interactionTables.threadInteractionPermissions, { item_id: itemId }),
+      deleteRows(interactionTables.threadInteractionBackgroundAsks, { item_id: itemId }),
     ],
     mutations,
   };

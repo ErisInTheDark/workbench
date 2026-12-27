@@ -1,6 +1,6 @@
 /*
- * No production exports. Tests protect recovery identity, classification, collisions, bare resumes, per-part display hiding and reading
- * the background answers steers carry (old reaction asks included) and which of them are quiet.
+ * No production exports. Tests protect recovery identity, classification, collisions, bare resumes, per-part display hiding and which
+ * background answers steers carry (old reaction asks included) are quiet.
  */
 
 import assert from "node:assert/strict";
@@ -25,7 +25,6 @@ import {
   isWorkbenchThreadRecoveryInput,
   isWorkbenchThreadRecoveryUserMessage,
   isWorkbenchUnfinishedTurnInput,
-  readWorkbenchSteerAnswers,
 } from "./thread-recovery-message.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { createCompactionContinueInput, createCompactionRequestInput } from "./thread-compaction-handoff.ts";
@@ -168,65 +167,45 @@ test("an answer opening a joined message hides only itself; the text after it st
   ]);
 });
 
-test("background answers read back for display, quiet only when reaction picks are all they carry", () => {
+test("background answers are quiet only when reaction picks are all they carry, and hide from display", () => {
   const background = createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["approved"] } } }, {
-    questionnaire: 4, questions: [{ id: "route", question: "Ship it?" }], context: "recall item-1", askedAfterItemId: "item-1",
+    questionnaire: 4, questions: [{ id: "route", question: "Ship it?" }], context: "recall item-1",
   });
   const reactionQuestions = [{ id: "swap", question: "Swap to postgres?", reaction: true as const }];
   const picksOnly = createWorkbenchQuestionnaireResponseInput({ answers: { swap: { answers: ["never"] } } }, {
-    questionnaire: 2, questions: reactionQuestions, context: null, askedAfterItemId: null,
+    questionnaire: 2, questions: reactionQuestions, context: null,
   });
-  const [noted] = createWorkbenchQuestionnaireResponseInput({ answers: { swap: { answers: ["never", "  keep sqlite  "] } } }, {
-    questionnaire: 2, questions: reactionQuestions, context: null, askedAfterItemId: null,
+  const noted = createWorkbenchQuestionnaireResponseInput({ answers: { swap: { answers: ["never", "  keep sqlite  "] } } }, {
+    questionnaire: 2, questions: reactionQuestions, context: null,
   });
-  assert.ok(noted?.type === "text");
-  assert.deepEqual(readWorkbenchSteerAnswers([...background, ...picksOnly, noted]), [
-    {
-      questionnaire: 4, questions: { route: "Ship it?" }, reactionQuestionIds: [], response: { answers: { route: { answers: ["approved"] } } },
-      askedAfterItemId: "item-1", quiet: false, setAside: null,
-    },
-    {
-      questionnaire: 2, questions: { swap: "Swap to postgres?" }, reactionQuestionIds: ["swap"],
-      response: { answers: { swap: { answers: ["never"] } } }, askedAfterItemId: null, quiet: true, setAside: null,
-    },
-    {
-      questionnaire: 2, questions: { swap: "Swap to postgres?" }, reactionQuestionIds: ["swap"],
-      response: { answers: { swap: { answers: ["never", "  keep sqlite  "] } } }, askedAfterItemId: null, quiet: false, setAside: null,
-    },
-  ]);
   assert.equal(isWorkbenchQuietAnswerInput(picksOnly), true);
-  assert.equal(isWorkbenchQuietAnswerInput([noted]), false, "a typed note wakes");
+  assert.equal(isWorkbenchQuietAnswerInput(noted), false, "a typed note wakes");
   assert.equal(isWorkbenchQuietAnswerInput(background), false);
+  assert.equal(isWorkbenchQuietAnswerInput([...picksOnly, ...background]), false, "one answer that wakes wakes the steer");
+  assert.equal(isWorkbenchQuietAnswerInput(createWorkbenchQuestionnaireResponseInput({ answers: { swap: { answers: ["never"] } } })), false,
+    "a blocking questionnaire's answer is never quiet");
   const joined = [{ ...picksOnly[0]!, text: `${(picksOnly[0] as { text: string }).text}\n\nalso this` }];
   assert.deepEqual(unwrapWorkbenchSteerDisplayInput(joined).map(part => part.type === "text" && part.text), ["also this"]);
   assert.equal(isWorkbenchQuietAnswerInput(joined), false, "typed words beside picks wake");
-  assert.equal(isWorkbenchHiddenSystemSteerInput(picksOnly), true);
-  assert.deepEqual(readWorkbenchSteerAnswers(createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["approved"] } } })), []);
+  for (const input of [picksOnly, background]) assert.equal(isWorkbenchHiddenSystemSteerInput(input), true);
 });
 
-test("a set-aside background questionnaire reads back unanswered and quiet, so it never wakes the agent", () => {
-  const questions = [{ id: "route", question: "Ship it?" }];
+test("a set-aside background questionnaire is quiet, so it never wakes the agent", () => {
   for (const setAside of ["dismissed", "todo"] as const) {
     const input = createWorkbenchQuestionnaireResponseInput({ answers: {} }, {
-      questionnaire: 5, questions, context: "recall item-2", askedAfterItemId: "item-2", setAside,
+      questionnaire: 5, questions: [{ id: "route", question: "Ship it?" }], context: "recall item-2", setAside,
     });
-    assert.deepEqual(readWorkbenchSteerAnswers(input), [{
-      questionnaire: 5, questions: { route: "Ship it?" }, reactionQuestionIds: [], response: { answers: {} },
-      askedAfterItemId: "item-2", quiet: true, setAside,
-    }]);
     assert.equal(isWorkbenchQuietAnswerInput(input), true);
   }
 });
 
-test("reaction asks from before reactions became questions still read back, as quiet one-question answers", () => {
+test("reaction asks from before reactions became questions stay quiet and hidden", () => {
   const body = { reactionAsk: 2, question: "Swap?", reactions: [{ reaction: "Absolutely not", meaning: "never" }], note: "keep sqlite" };
   const legacy = [{ text: `<wb:reaction-response>\n${JSON.stringify(body)}\n</wb:reaction-response>`, text_elements: [], type: "text" as const }];
-  assert.deepEqual(readWorkbenchSteerAnswers(legacy), [{
-    questionnaire: 2, questions: { reaction: "Swap?" }, reactionQuestionIds: ["reaction"],
-    response: { answers: { reaction: { answers: ["never", "keep sqlite"] } } }, askedAfterItemId: null, quiet: true, setAside: null,
-  }]);
   assert.equal(isWorkbenchQuietAnswerInput(legacy), true);
-  assert.deepEqual(readWorkbenchSteerAnswers([{ text: "<wb:reaction-response>\nnot JSON\n</wb:reaction-response>", text_elements: [], type: "text" }]), []);
+  assert.equal(isWorkbenchHiddenSystemSteerInput(legacy), true);
+  const broken = [{ text: "<wb:reaction-response>\nnot JSON\n</wb:reaction-response>", text_elements: [], type: "text" as const }];
+  assert.equal(isWorkbenchQuietAnswerInput(broken), false);
 });
 
 test("mixed questionnaire response transport preserves only visible siblings for display", () => {

@@ -355,7 +355,7 @@ test("the shared provider admission gate wakes waits only for accepted steers", 
   assert.deepEqual(interrupted, ["parent"]);
   await handle.submitWithinAdmission({
     ...userMessage, intent: "steer", expectedTurnId: "turn", input: createWorkbenchQuestionnaireResponseInput({ answers: { reaction: { answers: ["defer"] } } }, {
-      questionnaire: 1, questions: [{ id: "reaction", question: "Later?", reaction: true }], context: null, askedAfterItemId: null,
+      questionnaire: 1, questions: [{ id: "reaction", question: "Later?", reaction: true }], context: null,
     }),
   }, ticket);
   assert.deepEqual(interrupted, ["parent"], "a steered reaction-only answer leaves waits alone");

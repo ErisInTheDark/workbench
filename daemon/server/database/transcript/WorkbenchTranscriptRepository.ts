@@ -2723,6 +2723,7 @@ export default class WorkbenchTranscriptRepository {
       threadApprovalCommandContexts: itemRows(interactionTables.threadApprovalCommandContexts),
       threadApprovalCommandActions: itemRows(interactionTables.threadApprovalCommandActions),
       threadInteractionPermissions: itemRows(interactionTables.threadInteractionPermissions),
+      threadInteractionBackgroundAsks: itemRows(interactionTables.threadInteractionBackgroundAsks),
       threadBrowseEntries,
       transcriptAssetRefs,
       transcriptAssets: this.#all(selectRows(evidenceTables.transcriptAssets, {

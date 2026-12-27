@@ -3,12 +3,10 @@
  * - WORKBENCH_THREAD_RECOVERY_MESSAGE/WORKBENCH_UNFINISHED_TURN_MESSAGE/WORKBENCH_THREAD_RECOVERY_ID_PREFIX/WORKBENCH_THREAD_WORKING_STATUS_MESSAGE: reserved hidden continuation and status contracts.
  * - wrapWorkbenchProviderRestartNotice/isWorkbenchProviderRestartNotice: Workbench's notice to a turn its provider resumed itself.
  * - createWorkbenchThreadRecoveryId/createWorkbenchThreadRecoveryInput/createWorkbenchUnfinishedTurnInput/createWorkbenchQuestionnaireResponseInput: construct provider-safe hidden Workbench steers.
- * - WorkbenchBackgroundQuestionnaireAnswerContext: what a background questionnaire's answer carries beside the response, reaction
- *   meanings included, or that the user set it aside unanswered.
- * - WorkbenchQuestionnaireSetAsideSchema/WorkbenchQuestionnaireSetAside: how the user set a background questionnaire aside (dismissed or todo).
- * - WorkbenchSteerAnswer/readWorkbenchSteerAnswers: background answers a steer carries (legacy reaction asks read as one), for display.
- * - isWorkbenchQuietAnswerText/isWorkbenchQuietAnswerInput: answers of only reaction picks, or set aside, which queue like agent messages
- *   and never end waits.
+ * - WorkbenchBackgroundQuestionnaireAnswerContext: what a background questionnaire's answer tells the agent beside the response,
+ *   reaction meanings included, or that the user set it aside unanswered.
+ * - isWorkbenchQuietAnswerText/isWorkbenchQuietAnswerInput: answers of only reaction picks, or set aside (legacy reaction asks
+ *   included), which queue like agent messages and never end waits.
  * - stripWorkbenchQuestionnaireResponseInput: remove valid wrapped questionnaire answers, including one opening a joined message, while preserving visible input.
  * - isWorkbenchThreadRecoveryInput/isWorkbenchBareResumeInput/isWorkbenchUnfinishedTurnInput/isWorkbenchQuestionnaireResponsePart/isWorkbenchQuestionnaireResponseInput/isWorkbenchHiddenSystemSteerInput/isWorkbenchThreadRecoveryUserMessage: recognize reserved hidden Workbench content.
  * - isWorkbenchThreadRecoveryEligible: derive the manual resume boundary from authoritative lifecycle and pending-input state.
@@ -19,7 +17,9 @@ import { getCurrentInProgressTurn } from "./thread-runtime-state.ts";
 import type { ThreadPayload, WorkbenchUserInputQuestion, WorkbenchUserInputResponse } from "../../types.ts";
 import { defineTagWrapper } from "./tag-wrapper.ts";
 import { z } from "workbench-shared/schema";
-import { WorkbenchUserInputResponseSchema } from "./thread-state.ts";
+import {
+  WorkbenchQuestionnaireSetAsideSchema, WorkbenchUserInputResponseSchema, type WorkbenchQuestionnaireSetAside,
+} from "./thread-state.ts";
 import { WorkbenchReactions } from "./thread-reactions.ts";
 import { stripWorkbenchActivatedSkillsInput } from "./thread-activated-skills.ts";
 import type { WorkbenchThreadLifecycle } from "./thread-state.ts";
@@ -92,23 +92,17 @@ export function createWorkbenchUnfinishedTurnInput(): UserInput[] {
 }
 
 /**
- * A background questionnaire's answer arrives without the call that asked it, so it names the questionnaire, its questions, which of
- * them are reaction questions and the command recalling where it was asked.
+ * A background questionnaire's answer reaches the agent without the call that asked it, so it names the questionnaire, its questions,
+ * which of them are reaction questions and the command recalling where it was asked.
  */
 export interface WorkbenchBackgroundQuestionnaireAnswerContext {
   questionnaire: number;
   questions: readonly Pick<WorkbenchUserInputQuestion, "id" | "question" | "reaction">[];
   /** Null when the thread had no narrative when it was asked. */
   context: string | null;
-  /** Where it was asked, for the transcript's jump back; null without narrative. */
-  askedAfterItemId: string | null;
   /** The user set it aside unanswered instead. */
   setAside?: WorkbenchQuestionnaireSetAside;
 }
-
-/** How the user set a background questionnaire aside unanswered: thrown away, or kept as a thread todo. */
-export const WorkbenchQuestionnaireSetAsideSchema = z.enum(["dismissed", "todo"]);
-export type WorkbenchQuestionnaireSetAside = z.infer<typeof WorkbenchQuestionnaireSetAsideSchema>;
 
 /** Each picked reaction carries what it asks of the agent, so the steer reads on its own. */
 export function createWorkbenchQuestionnaireResponseInput(
@@ -126,7 +120,6 @@ export function createWorkbenchQuestionnaireResponseInput(
       ...response,
       ...Object.keys(reactions).length ? { reactions } : {},
       ...background.context ? { context: background.context } : {},
-      ...background.askedAfterItemId ? { askedAfterItemId: background.askedAfterItemId } : {},
       ...background.setAside ? { setAside: background.setAside } : {},
     }
     : response;
@@ -139,34 +132,13 @@ export function createWorkbenchQuestionnaireResponseInput(
 
 const BackgroundAnswerBodySchema = z.object({
   questionnaire: z.number(),
-  questions: z.record(z.string(), z.string()),
   answers: WorkbenchUserInputResponseSchema.shape.answers,
   reactions: z.record(z.string(), z.unknown()).optional(),
-  askedAfterItemId: z.string().optional(),
   setAside: WorkbenchQuestionnaireSetAsideSchema.optional(),
 });
 
-/** Reaction asks before they became questions; transcripts keep them. */
-const LegacyReactionAnswerBodySchema = z.object({
-  reactionAsk: z.number(),
-  question: z.string(),
-  reactions: z.array(z.object({ reaction: z.string(), meaning: z.string() })),
-  note: z.string().optional(),
-  askedAfterItemId: z.string().optional(),
-});
-
-/** A background answer a steer carries, which the transcript shows as the answered questionnaire. */
-export interface WorkbenchSteerAnswer {
-  questionnaire: number;
-  questions: Record<string, string>;
-  reactionQuestionIds: string[];
-  response: WorkbenchUserInputResponse;
-  askedAfterItemId: string | null;
-  /** Only reaction picks, or set aside: it neither woke the agent nor ended its waits. */
-  quiet: boolean;
-  /** Set aside unanswered; null when answered. */
-  setAside: WorkbenchQuestionnaireSetAside | null;
-}
+/** Reaction asks before they became questions, which only ever carried picks; held ones may still wait for delivery. */
+const LegacyReactionAnswerBodySchema = z.object({ reactionAsk: z.number() });
 
 function parseBody(body: string): unknown {
   try {
@@ -176,55 +148,31 @@ function parseBody(body: string): unknown {
   }
 }
 
-const LEGACY_REACTION_QUESTION_ID = "reaction";
-
-/** Blocking questionnaire answers read as none: their history card shows them. */
-function readSteerAnswer(text: string): WorkbenchSteerAnswer | null {
+/**
+ * Only reaction picks, or set aside: steering with it never ends the agent's waits. A blocking questionnaire's answer names no
+ * questionnaire, so it is never quiet.
+ */
+function isQuietAnswer(text: string) {
   const legacy = WORKBENCH_REACTION_RESPONSE_TAG_WRAPPER.read(text);
-  if (legacy) {
-    const parsed = LegacyReactionAnswerBodySchema.safeParse(parseBody(legacy.body));
-    if (!parsed.success) return null;
-    const picked = parsed.data.reactions.flatMap(({ reaction: label }) => WorkbenchReactions.fromLabel(label) ?? []);
-    return {
-      questionnaire: parsed.data.reactionAsk, questions: { [LEGACY_REACTION_QUESTION_ID]: parsed.data.question },
-      reactionQuestionIds: [LEGACY_REACTION_QUESTION_ID],
-      response: { answers: { [LEGACY_REACTION_QUESTION_ID]: { answers: [...picked, ...parsed.data.note ? [parsed.data.note] : []] } } },
-      askedAfterItemId: parsed.data.askedAfterItemId ?? null, quiet: true, setAside: null,
-    };
-  }
+  if (legacy) return LegacyReactionAnswerBodySchema.safeParse(parseBody(legacy.body)).success;
   const answer = WORKBENCH_QUESTIONNAIRE_RESPONSE_TAG_WRAPPER.read(text);
   const parsed = answer ? BackgroundAnswerBodySchema.safeParse(parseBody(answer.body)) : null;
-  if (!parsed?.success) return null;
-  const reactionQuestionIds = Object.keys(parsed.data.reactions ?? {});
-  const response = { answers: parsed.data.answers };
-  return {
-    questionnaire: parsed.data.questionnaire, questions: parsed.data.questions, reactionQuestionIds, response,
-    askedAfterItemId: parsed.data.askedAfterItemId ?? null,
-    quiet: Boolean(parsed.data.setAside) || WorkbenchReactions.isQuiet(reactionQuestionIds, response),
-    setAside: parsed.data.setAside ?? null,
-  };
-}
-
-/** The background answers opening the input's text parts, in order. */
-export function readWorkbenchSteerAnswers(input: readonly UserInput[]): WorkbenchSteerAnswer[] {
-  return input.flatMap(part => {
-    const split = part.type === "text" ? splitWorkbenchQuestionnaireResponse(part.text) : null;
-    const answer = split && part.type === "text" ? readSteerAnswer(part.text.slice(0, split.answerEnd)) : null;
-    return answer ? [answer] : [];
-  });
+  if (!parsed?.success) return false;
+  return Boolean(parsed.data.setAside) || WorkbenchReactions.isQuiet(Object.keys(parsed.data.reactions ?? {}), { answers: parsed.data.answers });
 }
 
 /** True when the text opens with a quiet answer: steering with it never ends the agent's waits. */
 export function isWorkbenchQuietAnswerText(text: string) {
   const split = splitWorkbenchQuestionnaireResponse(text);
-  return split !== null && readSteerAnswer(text.slice(0, split.answerEnd))?.quiet === true;
+  return split !== null && isQuietAnswer(text.slice(0, split.answerEnd));
 }
 
 /** Only quiet answers: any typed word beside them makes the steer an ordinary one. */
 export function isWorkbenchQuietAnswerInput(input: readonly UserInput[]) {
   const visible = stripWorkbenchActivatedSkillsInput(input);
-  const answers = readWorkbenchSteerAnswers(visible);
-  return answers.length > 0 && answers.every(answer => answer.quiet) && stripWorkbenchQuestionnaireResponseInput(visible).length === 0;
+  const answers = visible.filter(isWorkbenchQuestionnaireResponsePart);
+  return answers.length > 0 && answers.every(part => part.type === "text" && isWorkbenchQuietAnswerText(part.text))
+    && stripWorkbenchQuestionnaireResponseInput(visible).length === 0;
 }
 
 function isWorkbenchQuestionnaireResponseText(text: string) {

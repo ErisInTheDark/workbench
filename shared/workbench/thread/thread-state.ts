@@ -8,6 +8,7 @@
  * - WorkbenchGitArcProposalState/WorkbenchGitArcProposalSummary: one observed lifecycle proposal and its Git-derived message and totals.
  * - WorkbenchDurableQuestionnaire/WorkbenchQuestionnaireHistoryEntryState: saved pending and answered questions.
  * - WorkbenchBackgroundQuestionnaireSchema/WorkbenchBackgroundQuestionnaire: a questionnaire asked without waiting, kept as a thread fact.
+ * - WorkbenchQuestionnaireSetAsideSchema/WorkbenchQuestionnaireSetAside: how the user set a background questionnaire aside (dismissed or todo).
  * - CommandActionSchema: one parsed action of an approval's command.
  * - WorkbenchPendingApprovalSchema: a live, non-durable approval prompt.
  * - WorkbenchShellQueueEntrySchema/WorkbenchShellQueueEntry: one live wb shell's expensive-queue timing.
@@ -684,6 +685,10 @@ export const ThreadRuntimeSchema = z.object({
 export type ThreadRuntime =z.infer<typeof ThreadRuntimeSchema>;
 export const ThreadRuntimeRecordSchema = z.record(z.string().min(1), ThreadRuntimeSchema);
 
+/** How the user set a background questionnaire aside unanswered: thrown away, or kept as a thread todo. */
+export const WorkbenchQuestionnaireSetAsideSchema = z.enum(["dismissed", "todo"]);
+export type WorkbenchQuestionnaireSetAside = z.infer<typeof WorkbenchQuestionnaireSetAsideSchema>;
+
 export const WorkbenchQuestionnaireHistoryEntrySchema = WorkbenchDurableQuestionnaireSchema.extend({
   insertAfterItemId: z.string().nullable(),
   insertAfterItemIndex: z.number().int().nonnegative().nullable(),
@@ -693,6 +698,10 @@ export const WorkbenchQuestionnaireHistoryEntrySchema = WorkbenchDurableQuestion
   turnId: z.string().min(1).brand<"WorkbenchTurnId">(),
   /** The personal agent thread that answered for the user; absent when the user answered. */
   delegate: ThreadDelegateSchema.optional(),
+  /** A background questionnaire's lead-in: the agent message it was asked after. */
+  askedAfterItemId: z.string().min(1).optional(),
+  /** A background questionnaire the user set aside unanswered. */
+  setAside: WorkbenchQuestionnaireSetAsideSchema.optional(),
 }).strict();
 export type WorkbenchQuestionnaireHistoryEntryState = z.infer<typeof WorkbenchQuestionnaireHistoryEntrySchema>;
 
