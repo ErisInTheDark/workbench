@@ -19,7 +19,7 @@
  * - GitArcHeldPathsSchema/GitArcHeldPaths/GitArcHeldPathsResultSchema/GitArcHeldPathsResult: per-repository held owners, the baseline tree holding their view bytes, those bytes on request, and the write stamps that change when those claims may.
  * - GitArcViewSchema/GitArcView/GitArcViewsResultSchema/GitArcViewsResult: claim holders and every unsettled thread, each a selectable view, with its parent.
  * - GitArcClaimCheckPathSchema/GitArcClaimCheckPath/GitArcClaimCheckResultSchema/GitArcClaimCheckResult: per-path claim state for tools writing from an agent shell, plus any denial.
- * - GitCheckpointProposalSchema/GitCheckpointProposal: durable proposal presentation.
+ * - GitCheckpointProposalSchema/GitCheckpointProposal: durable proposal presentation, with the submodule pin its acceptance bumps.
  * - GitArcProposalCommitEntry: one proposal's commit choices inside a batched acceptance.
  * - GitArcProposalCommitManyResultSchema/GitArcProposalCommitManyResult: landed proposals and the first failure of a batch.
  */
@@ -592,6 +592,11 @@ export const GitCheckpointProposalSchema = z.object({
     tree: checkpointSha,
   }).nullable().default(null).optional(),
   mode: z.enum(["amend", "commit"]),
+  /**
+   * A pinned submodule's acceptance also bumps its pin in `into`, the folder registering it; on a landed receipt, `failure`
+   * says why that bump did not happen. Later reads of a landed proposal omit it.
+   */
+  nestedRecord: z.object({ kind: z.enum(["bump"]), into: nonEmptyString, failure: z.string().nullable() }).strict().nullable().default(null).optional(),
   paths: checkpointPaths,
   proposalId: nonEmptyString,
   rootId: rootId.optional(),

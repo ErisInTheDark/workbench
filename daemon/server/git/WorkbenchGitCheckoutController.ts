@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchGitCheckoutController: own a folder's commit and stash reads and its user ref moves (stash restore
- *   and drop, branch switch and creation, linked worktree creation, undoing HEAD, pulling its upstream) under the worktree
+ *   and drop, branch switch and creation, linked worktree creation, undoing HEAD, pulling its upstream, which in a pinned
+ *   submodule also bumps its pin) under the worktree
  *   Git transition, reporting threads a move would disturb instead of stranding their claims or proposals, and a
  *   commit's owning threads through the commits rewrites made it from.
  */
@@ -21,6 +22,7 @@ import WorkbenchGitIntegration from "../lib/workbench/git/WorkbenchGitIntegratio
 import WorkbenchGitRefs from "../lib/workbench/git/WorkbenchGitRefs";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
 import WorkbenchWorkingTreeRepository from "../lib/workbench/git/WorkbenchWorkingTreeRepository";
+import WorkbenchNestedRootLanding from "./WorkbenchNestedRootLanding";
 import type { createWorktreeGitTransitions } from "./worktree-git-transitions";
 
 const WORKTREE_FOLDER = [".workbench", "worktrees"] as const;
@@ -128,7 +130,7 @@ export default class WorkbenchGitCheckoutController {
     if (!fetched) throw new Error("This branch has no upstream to pull from.");
     await this.options.fetchUpstream(request.projectId);
     try {
-      return await this.options.transitions.run(git.root, async () => {
+      const result = await this.options.transitions.run(git.root, async (): Promise<GitPeerIntegrationResult> => {
         const target = await refs.upstreamTarget();
         if (!target || target.branch !== fetched.branch || target.name !== fetched.name) {
           return { kind: "blocked", reason: "The checked-out branch changed; refresh and try again.", conflicts: [] };
@@ -141,6 +143,7 @@ export default class WorkbenchGitCheckoutController {
         return { kind: "applied", mode: plan.kind, fromSha: applied.fromSha, toSha: applied.toSha,
           warnings: applied.warnings.map(warning => String(warning).slice(0, 512)) };
       });
+      return await new WorkbenchNestedRootLanding(this.options.transitions).recordIntegration(git.root, result);
     } finally {
       WorkbenchGitRepository.forgetRefFacts(git.root);
     }

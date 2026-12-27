@@ -63,6 +63,7 @@ import {
   claimSnapshotsFor, isConfiguredMultiRoot, isNestedGitSubmoduleRoot, isNestedGitWorktreeRoot, qualifiesGitArcRoot,
 } from "./nested-git-roots";
 import { isMachineGitArcRoot, machineArcDisplayPath, machineArcPathRejection } from "./machine-git-arc-roots";
+import WorkbenchNestedRootLanding, { type NestedRootRecordReport } from "./WorkbenchNestedRootLanding";
 import { withBulkIo } from "../lib/bulk-io-lane";
 import { comparablePath as comparable, isPathInside as isInside } from "../lib/comparable-path";
 import { isDaemonWorkspacePath } from "../lib/daemon-workspace-paths";
@@ -1970,10 +1971,13 @@ export default class WorkbenchWorkspaceGitArcController {
     }
     const identity = { threadId: request.threadId };
     const worktrees = new Map<RepoMember, GitWorktreeSnapshot>();
-    const landed: GitCheckpointProposal[] = [];
+    const landed: Array<{ member: RepoMember; receipt: GitCheckpointProposal }> = [];
+    let failed: { error: unknown; proposalId: string } | null = null;
     const landRun = async ({ entries, member }: (typeof runs)[number]) => await this.transitions.runMany([member.repoRoot], async () => {
       // Other writers may have run while the gate was yielded, so ref facts restart with every run.
       WorkbenchGitRepository.forgetRefFacts(member.repoRoot);
+      const detached = await this.nestedDetachedHead(member);
+      if (detached) return { failed: { error: detached, proposalId: entries[0]!.proposalId }, landed: [] };
       let worktree = worktrees.get(member);
       if (!worktree) {
         worktree = await this.local.captureAcceptanceWorktree({
@@ -1988,10 +1992,12 @@ export default class WorkbenchWorkspaceGitArcController {
     try {
       for (const run of runs) {
         const result = await GitObjectReadSession.run(() => landRun(run), batchScope);
-        landed.push(...result.landed.map(receipt => this.withProposalRoot(run.member, receipt)));
-        if (result.failed) return { failed: result.failed, landed };
+        landed.push(...result.landed.map(receipt => ({ member: run.member, receipt: this.withProposalRoot(run.member, receipt) })));
+        if (result.failed) {
+          failed = result.failed;
+          break;
+        }
       }
-      return { failed: null, landed };
     } finally {
       try {
         await batchScope.close();
@@ -1999,6 +2005,45 @@ export default class WorkbenchWorkspaceGitArcController {
         await this.observeMemberClaims([...worktrees.keys()], { ...identity, project });
       }
     }
+    // Every landed run records once the batch's leases are released, so consecutive submodule acceptances share one bump.
+    const records = await this.recordNestedLandings(project, landed.map(({ member }) => member));
+    return { failed, landed: landed.map(({ member, receipt }) => this.withNestedRecord(project, member, receipt, records)) };
+  }
+
+  /** Pinned commits-mode submodules record their pin in the folder registering them, which a submodule's root names. */
+  private nestedPin(project: AgentEndpointProjectResolution, member: RepoMember) {
+    const root = member.roots.find(isNestedGitSubmoduleRoot);
+    if (root?.nested.mode !== "commits" || !root.nested.pinned) return null;
+    const registeredBy = root.nested.registeredBy;
+    const into = project.project.roots.find(candidate => comparable(candidate.root) === comparable(registeredBy));
+    return { into: into?.name ?? path.basename(registeredBy), root };
+  }
+
+  /** Commits-mode submodule commits must land on a branch, or the next submodule update orphans them. */
+  private async nestedDetachedHead(member: RepoMember) {
+    const root = member.roots.find(isNestedGitSubmoduleRoot);
+    if (root?.nested.mode !== "commits" || await new WorkbenchGitRepository(member.repoRoot).symbolicHead()) return null;
+    return new GitArcRejectionError({ reason: "nestedDetachedHead", rootId: root.id }, `Switch ${root.id} to a branch before accepting.`);
+  }
+
+  private async recordNestedLandings(project: AgentEndpointProjectResolution, members: readonly RepoMember[]) {
+    const moved = [...new Set(members)].filter(member => this.nestedPin(project, member));
+    if (!moved.length) return new Map<string, NestedRootRecordReport>();
+    const landing = new WorkbenchNestedRootLanding({ run: async (checkout, operation) => await this.transitions.runMany([checkout], operation) });
+    return await landing.recordHeadMoves(moved.map(member => member.repoRoot));
+  }
+
+  private withNestedRecord<T extends GitCheckpointProposal>(
+    project: AgentEndpointProjectResolution,
+    member: RepoMember,
+    proposal: T,
+    records?: ReadonlyMap<string, NestedRootRecordReport>,
+  ): T {
+    const pin = this.nestedPin(project, member);
+    // Only a landing knows whether its record happened, so a later read of a landed proposal states nothing.
+    if (!pin || (!records && proposal.status !== "proposed")) return proposal;
+    const failure = records ? records.get(path.resolve(member.repoRoot))?.failure ?? null : null;
+    return { ...proposal, nestedRecord: { kind: "bump", into: pin.into, failure } };
   }
 
   private withProposalRoot<T extends { paths: string[] }>(member: RepoMember, result: T) {
@@ -2051,13 +2096,18 @@ export default class WorkbenchWorkspaceGitArcController {
     const values = await this.runMembers([member], async () => {
       if (request.action === "proposalState") return await this.local.getProposal({ ...request, cwd: member.repoRoot });
       if (request.action === "proposalRescind") return await this.local.rescindProposal({ ...request, cwd: member.repoRoot });
+      const detached = await this.nestedDetachedHead(member);
+      if (detached) throw detached;
       return await this.local.commitProposal({ ...request, cwd: member.repoRoot });
     }, undefined, request.action === "proposalState" ? "read" : "write", request.action === "proposalState" ? undefined : {
       project,
       threadId: request.threadId,
     });
     const result = values[0]!.result;
-    return { ...result, rootId: this.proposalRootId(member, "paths" in result && Array.isArray(result.paths) ? result.paths : []) };
+    const placed = { ...result, rootId: this.proposalRootId(member, "paths" in result && Array.isArray(result.paths) ? result.paths : []) };
+    if (!("mode" in placed)) return placed;
+    const records = request.action === "proposalCommit" ? await this.recordNestedLandings(project, [member]) : undefined;
+    return this.withNestedRecord(project, member, placed, records);
   }
 
   /** A restack rewrites one repository's stack, so every named proposal must live in the same member. */

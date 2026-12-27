@@ -1,5 +1,5 @@
 /* Exports: none; real Git tests protect upstream counts, peer counts that set rewritten copies apart, marked history,
- * non-forced pushes and approved pushes landing only what was approved, pushes creating and tracking new or explicitly
+ * non-forced pushes and approved pushes landing only what was approved, pushes held back by unpublished submodule pins, pushes creating and tracking new or explicitly
  * targeted remote branches without guessing remotes, fetch failures that keep
  * git's reason, branch listings with their
  * occupying worktrees, stash listings, and commit/stash file sides including stashed untracked files. */
@@ -130,6 +130,35 @@ test("a push never overwrites upstream commits this branch lacks", async t => {
   await local.git("fetch", "--quiet");
   await assert.rejects(local.refs.push(), /pull them first/u);
   assert.equal((await execute("git", ["rev-parse", "main"], { cwd: origin, windowsHide: true })).stdout.trim(), theirs);
+});
+
+test("a push waits until the submodule commits its HEAD pins reached their own remotes", async t => {
+  const { scratch, origin, local } = await withOrigin(t);
+  const publicBare = path.join(scratch, "public.git");
+  await execute("git", ["clone", "--quiet", "--bare", origin, publicBare], { cwd: scratch, windowsHide: true });
+  await local.git("clone", "--quiet", ...[["user.name", "Workbench test"], ["user.email", "test@workbench.invalid"],
+    ["commit.gpgsign", "false"], ["core.autocrlf", "false"]].flatMap(([key, value]) => ["-c", `${key}=${value}`]), publicBare, "public");
+  const nested = repository(path.join(local.root, "public"));
+  const gitmodules = (extra = "") => fs.writeFile(path.join(local.root, ".gitmodules"),
+    `[submodule "public"]\n\tpath = public\n\turl = ${publicBare.replace(/\\/gu, "/")}\n${extra}`);
+  const pin = async (commit: string) => {
+    await local.git("update-index", "--add", "--cacheinfo", `160000,${commit},public`);
+    await local.git("commit", "--quiet", "-m", `pin ${commit.slice(0, 7)}`);
+  };
+  await gitmodules();
+  await local.git("add", ".gitmodules");
+  await pin(await nested.commit("fix.txt"));
+  await assert.rejects(local.refs.outgoing(), /Push public first/u);
+  await assert.rejects(local.refs.push(), /Push public first/u);
+
+  await gitmodules("\tignore = all\n");
+  assert.equal((await local.refs.outgoing()).ahead, 1, "floating submodules never hold a push back");
+  await gitmodules();
+  await nested.git("push", "--quiet", "origin", "HEAD:main");
+  assert.equal((await local.refs.outgoing()).ahead, 1);
+
+  await pin("1".repeat(40));
+  assert.equal((await local.refs.outgoing()).ahead, 2, "a pin the submodule checkout never fetched cannot be judged");
 });
 
 const remoteBranch = async (bare: string, branch: string) =>

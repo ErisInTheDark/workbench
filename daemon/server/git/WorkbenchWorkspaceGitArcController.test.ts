@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - No production exports; tests protect workspace Git arc routing, projection, rollback, process documents, nested
- *   repository roots and machine root claims.
+ *   repository roots (including submodule acceptance recording pins) and machine root claims.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -1858,6 +1858,60 @@ test("status always reads submodules, and reports only the pins the containing r
   const status = GitArcStatusSchema.parse(await controller.execute(project, { ...identity, action: "arcStatus", full: [] }));
   assert.deepEqual(reads.sort(), ["C:/repo/main", "C:/repo/main/notes", "C:/repo/main/public", "C:/repo/main/vendor/blitz"]);
   assert.deepEqual([...status.unclaimedDirt].sort(), ["blitz:inner.ts", "loose.ts", "notes:inner.ts", "public", "public:inner.ts"]);
+});
+
+test("accepted submodule proposals record their pin once the batch lands, and a detached submodule refuses acceptance", async (context) => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-submodule-accept-");
+  context.after(async () => await temporary.dispose());
+  const main = path.join(await realpath(temporary.path), "main");
+  const inner = path.join(main, "public");
+  await mkdir(inner, { recursive: true });
+  const git = async (cwd: string, ...args: string[]) => (await execFileAsync("git", args, { cwd })).stdout.trim();
+  for (const repo of [main, inner]) {
+    await git(repo, "init", "-q", "-b", "main");
+    for (const [key, value] of [["user.name", "Test"], ["user.email", "test@example.com"], ["commit.gpgsign", "false"]]) await git(repo, "config", key!, value!);
+  }
+  await git(inner, "commit", "-q", "--allow-empty", "-m", "public base");
+  await writeFile(path.join(main, ".gitmodules"), "[submodule \"public\"]\n\tpath = public\n", "utf8");
+  await git(main, "add", ".gitmodules", "public");
+  await git(main, "commit", "-q", "-m", "add public");
+  const mainRoot = { id: "main", name: "main", root: main, rootPath: main };
+  const project = await withNestedGitRoots({
+    cwd: main,
+    project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("main-project"), kind: "git", root: main, rootPath: main, roots: [mainRoot] },
+    root: mainRoot,
+  }, []);
+  const { controller, local } = createNestedRootController();
+  const landings: string[] = [];
+  Object.assign(local, {
+    captureAcceptanceWorktree: async () => ({}),
+    commitProposals: async (input: { cwd: string; entries: Array<{ proposalId: string; title: string }> }) => {
+      for (const entry of input.entries) {
+        await git(input.cwd, "commit", "-q", "--allow-empty", "-m", entry.title);
+        landings.push(entry.proposalId);
+      }
+      return { failed: null, landed: input.entries.map(({ proposalId }) => ({ paths: ["src/api.ts"], proposalId, status: "committed" })) };
+    },
+  });
+  const accept = async (title: string) => {
+    const { proposalId } = await local.createProposal({ cwd: inner, paths: ["src/api.ts"] });
+    return await controller.commitProposals(project, {
+      action: "proposalCommitMany", cwd: main, threadId: "thread-one",
+      entries: [{ description: "", includeNewer: false, proposalId, title }],
+    });
+  };
+
+  const accepted = await accept("fix login redirect");
+  assert.equal(accepted.failed, null);
+  assert.deepEqual(accepted.landed.map(receipt => receipt.nestedRecord), [{ kind: "bump", into: "main", failure: null }]);
+  assert.equal(await git(main, "log", "-1", "--format=%B"), "bump public\n\n- public: fix login redirect");
+  assert.equal(await git(main, "rev-parse", "HEAD:public"), await git(inner, "rev-parse", "HEAD"));
+
+  await git(inner, "checkout", "-q", "--detach");
+  const detached = await accept("lost on update");
+  assert.ok(detached.failed?.error instanceof GitArcRejectionError);
+  assert.equal(detached.failed.error.rejection.reason, "nestedDetachedHead");
+  assert.deepEqual({ landed: detached.landed, landings: landings.length }, { landed: [], landings: 1 });
 });
 
 test("a thread's scratch folder needs no claim, while unclaimed project files still do", async context => {

@@ -2,7 +2,7 @@
  * Exports:
  * - default WorkbenchGitPeerController: own this daemon's side of app-relayed peer transfers: held commits, branch bundles,
  *   received bundles, inspected ancestry, expected-tip integration (or force-push replacement, refused over arc work) of a
- *   peer's branch, both sides of a folder clone, and
+ *   peer's branch, which in a pinned submodule also bumps its pin, both sides of a folder clone, and
  *   both sides of an arc transfer, staged only for sending threads this daemon granted the folder, and both sides of a
  *   thread mirror send, whose installs need that grant too.
  */
@@ -36,6 +36,7 @@ import type WorkbenchProjectCreationController from "../project/WorkbenchProject
 import WorkbenchGitPeerTransport, { GitPeerMissingBranchError } from "../lib/workbench/git/WorkbenchGitPeerTransport";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
 import type WorkbenchGitMirrorController from "./WorkbenchGitMirrorController";
+import WorkbenchNestedRootLanding from "./WorkbenchNestedRootLanding";
 import type { createWorktreeGitTransitions } from "./worktree-git-transitions";
 
 const MAX_JSON_BYTES = 64 * 1024;
@@ -328,7 +329,7 @@ export default class WorkbenchGitPeerController {
     const repository = await this.repository(projectId);
     // Network I/O stays outside the worktree lease; expected tips are checked after it.
     if (input.mode === "replay" && (await repository.remotes()).length) await repository.fetchRemotes();
-    return await this.options.transitions.run(repository.root, async () => {
+    const result = await this.options.transitions.run(repository.root, async (): Promise<GitPeerIntegrationResult> => {
       const snapshot = await this.inspect(repository, peer, branch);
       if (snapshot.head !== input.expectedHead || snapshot.incoming !== input.incoming) {
         return { kind: "blocked", reason: "A branch changed after inspection; refresh and try again.", conflicts: [] };
@@ -345,5 +346,7 @@ export default class WorkbenchGitPeerController {
       return { kind: "applied", mode: plan.kind, fromSha: applied.fromSha, toSha: applied.toSha,
         warnings: applied.warnings.map(warning => bounded(new Error(String(warning)))) };
     });
+    // A pinned submodule folder's pull also bumps the pin of the folder registering it.
+    return await new WorkbenchNestedRootLanding(this.options.transitions).recordIntegration(repository.root, result);
   }
 }

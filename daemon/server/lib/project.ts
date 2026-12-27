@@ -26,7 +26,7 @@ import {
   getGitChanges, isLinkedGitWorktree, listGitTrackedFiles, readGitProjectMetadata, readPopulatedGitSubmodules,
   readRegisteredGitWorktrees, resolveGitDirectory,
 } from "./git";
-import { readGitSubmodules } from "./git-config-text";
+import { GitSubmodule, readGitSubmodules } from "./git-config-text";
 import { appRoot, projectRoot } from "./project-root";
 import { normalizeRelativePath, safeResolveProjectPath } from "./project-paths";
 import { localProjectKey, portableProjectKey, remoteProjectKey, workspaceProjectKey } from "./workbench/project/project-identity";
@@ -1017,7 +1017,7 @@ async function getCheckoutChanges(checkoutRoot: string) {
     return [];
   });
   const silent = new Set(submodules.flatMap(({ absolute, submodule }) => (
-    submodule.patch || submodule.ignore === "all" ? [comparablePath(absolute)] : []
+    GitSubmodule.recordsPins(submodule) ? [] : [comparablePath(absolute)]
   )));
   const repositories = [path.resolve(checkoutRoot), ...submodules.map(({ absolute }) => absolute)];
   const changes = await Promise.all(repositories.map(async (repository) => {

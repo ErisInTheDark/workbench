@@ -3,14 +3,17 @@
  * - default WorkbenchGitRefs: one checkout's ref facts and object reads: branch position against its upstream and peers,
  *   marked HEAD history, local branches, stashes, commit and stash details with their file sides, and the checked-out
  *   branch's upstream target, non-interactive fetch, what a push would send, and push, creating and tracking a missing
- *   remote branch.
+ *   remote branch; both refuse while HEAD pins a submodule commit that submodule's remotes lack.
  * - GitPushTarget: the remote, remote branch and upstream choice a push asks for.
  * - GitOutgoing: a push's resolved target, whether it becomes the upstream, the HEAD it sends and the commits the target lacks.
  * - GitObjectSides: the base commit and changed tree one object's file diffs and previews compare.
  */
+import path from "node:path";
 import type { GitBranchList, GitObjectDetail, GitObjectFile, GitObjectRef, GitStashList } from "workbench-shared/workbench/git/git-object-contracts";
 import type { GitBranchPosition, GitPeerAddress } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { GitHistory, GitHistoryRequest, GitPushResult } from "workbench-shared/workbench/git/git-history-contracts";
+import { resolveGitDirectory } from "../../git";
+import { GitSubmodule, readGitSubmodules } from "../../git-config-text";
 import readGitRef, { isGitRefName } from "./git-ref-files";
 import gitRepositoryFacts from "./git-repository-facts";
 import { listTreeFileChanges } from "./git-tree-file-changes";
@@ -18,6 +21,7 @@ import WorkbenchGitHistoryRewriter from "./WorkbenchGitHistoryRewriter";
 import WorkbenchGitPeerTransport from "./WorkbenchGitPeerTransport";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
 import { GitProcessError } from "./GitProcessHost";
+import { GITLINK_MODE } from "./GitTreeObjects";
 
 const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" };
 /** Git Credential Manager would otherwise open a sign-in window for a background fetch nobody is watching. */
@@ -383,6 +387,28 @@ export default class WorkbenchGitRefs {
   }
 
   /**
+   * Refuses a push whose HEAD pins a submodule commit no remote-tracking ref of that submodule holds, which would publish a
+   * pin nobody else can check out. Only pinned commits-mode submodules count; unpopulated ones, and pins their checkout
+   * lacks, cannot be judged and pass.
+   */
+  private async assertPinsPublished(branch: string, head: string) {
+    const submodules = (await readGitSubmodules(this.repository.root)).filter(GitSubmodule.recordsPins);
+    const pins = await this.repository.readTreeEntries(head, submodules.map(submodule => submodule.path));
+    const unpublished: string[] = [];
+    for (const submodule of submodules) {
+      const pin = pins.get(submodule.path);
+      const nestedRoot = path.join(this.repository.root, submodule.path);
+      if (pin?.mode !== GITLINK_MODE || !await resolveGitDirectory(nestedRoot)) continue;
+      const nested = new WorkbenchGitRepository(nestedRoot);
+      if (!await nested.resolveRevision(pin.id)) continue;
+      if (!(await nested.listRefsContaining(pin.id, "refs/remotes")).length) unpublished.push(submodule.name);
+    }
+    if (unpublished.length) {
+      throw new Error(`Push ${unpublished.join(", ")} first: ${branch} pins ${unpublished.length === 1 ? "a commit its remotes lack" : "commits their remotes lack"}.`);
+    }
+  }
+
+  /**
    * What a push would send: the checked-out branch's target (its upstream unless `request` names another), its HEAD and the
    * commits the target lacks, oldest first. A target not fetched yet lacks every commit no ref of its remote holds.
    */
@@ -392,6 +418,7 @@ export default class WorkbenchGitRefs {
     const target = await this.pushTarget(branch, request);
     const head = await this.head();
     if (!head) throw new Error(`Branch ${branch} has no commits to push.`);
+    await this.assertPinsPublished(branch, head);
     if (target.tip && (await this.counts(head, target.tip)).behind) {
       throw new Error(`${target.name} has commits this branch lacks; pull them first.`);
     }
@@ -413,7 +440,9 @@ export default class WorkbenchGitRefs {
     const target = approved ?? await this.upstreamTarget();
     if (!target) throw new Error(`Branch ${branch} has no upstream to push to.`);
     const { remote, merge, name, tip } = target;
-    const ahead = approved?.ahead ?? (await this.counts(await this.head(), tip)).ahead;
+    const head = approved?.head ?? await this.head();
+    if (!approved && head) await this.assertPinsPublished(branch, head);
+    const ahead = approved?.ahead ?? (await this.counts(head, tip)).ahead;
     try {
       try {
         await this.repository.run(["push", "--porcelain", remote, `${approved?.head ?? `refs/heads/${branch}`}:${merge}`], GIT_ENV, signal);

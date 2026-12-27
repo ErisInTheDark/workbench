@@ -9,7 +9,7 @@
  * firstParentRange walks only from HEAD back to the amend target; object and ref reads (currentHead, readCommitMessage,
  * symbolicHead, readBlobAtRef's torn-or-absent check) run in-process through the operation's object store, and only
  * resolveRevision hands user-typed revisions to Git's parser;
- * object writes, tree-to-tree path changes and writeTreeWithPathSources run in-process (GitObjectWriter/GitTreeObjects);
+ * object writes, tree-to-tree path changes, writeTreeWithPathSources and writeTreeWithEntries run in-process (GitObjectWriter/GitTreeObjects);
  * openTreeMerges answers a chain of merges through one `merge-tree --stdin` process (GitMergeTreeSession);
  * readCheckoutBytes reads selected tree entries through Git's checkout filters in one process (filtered-blob-batch),
  * and checkoutInto writes them into a directory through a temporary index, both under the tree's own attributes;
@@ -1272,6 +1272,11 @@ export default class WorkbenchGitRepository {
       }
       return { changedPaths: resolved.map(swap => swap.changedPaths), tree: edits.size ? await this.trees.withEdits(base, edits) : base };
     });
+  }
+
+  /** `base` with each path set to an existing object and mode (a gitlink's commit, say), or removed when null. */
+  async writeTreeWithEntries(baseTreeish: string | null, entries: ReadonlyMap<string, GitTreeEdit>) {
+    return await GitObjectReadSession.run(async () => await this.trees.withEdits(await this.resolveTree(baseTreeish), entries));
   }
 
   /** `base` with each file path set to the given bytes and mode, or removed when null; writes loose objects only. */

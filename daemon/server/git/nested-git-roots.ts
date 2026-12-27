@@ -19,6 +19,7 @@ import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchProjectOption } from "workbench-shared/types";
 
 import { readPopulatedGitSubmodules, readRegisteredGitWorktrees, resolveGitDirectory } from "../lib/git";
+import { GitSubmodule } from "../lib/git-config-text";
 import { isPathWithinRoot, normalizeRelativePath } from "../lib/project-paths";
 import type { ResolvedProjectRoot } from "../lib/project";
 import type { AgentEndpointProjectResolution } from "../lib/workbench/project/agent-endpoint-project";
@@ -65,7 +66,7 @@ async function readPopulatedSubmodules(checkout: string) {
     absolute,
     keep: submodule.patch
       ? { kind: "submodule", mode: "patch", patch: submodule.patch, registeredBy }
-      : { kind: "submodule", mode: "commits", pinned: submodule.ignore !== "all", registeredBy },
+      : { kind: "submodule", mode: "commits", pinned: GitSubmodule.recordsPins(submodule), registeredBy },
   } satisfies { absolute: string; keep: NestedGitSubmoduleKeep }));
 }
 

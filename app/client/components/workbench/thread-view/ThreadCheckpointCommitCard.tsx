@@ -7,7 +7,7 @@
  * - ThreadCommitDisclosure: caller-owned open state and closed-line action for a collapsible commit.
  * - getCheckpointProposalDisplayedChanges: choose fresh-commit or proposal changes for the selected mode.
  * - canCommitCheckpointProposal: decide whether the current message and mode can commit or amend.
- * - default ThreadCheckpointCommitCard: the one commit and proposal renderer; a full card while editable or expanded, a toggle between one-line and full card when it has a body, otherwise a one-line row.
+ * - default ThreadCheckpointCommitCard: the one commit and proposal renderer; a full card while editable or expanded, a toggle between one-line and full card when it has a body, otherwise a one-line row. Submodule proposals also name the pin bump they record.
  */
 "use client";
 
@@ -115,6 +115,26 @@ function CommitLine({ committedSha, title, totals }: {
       ) : null}
       {committedSha ? <span className="shrink-0 font-mono text-[0.86em] text-fg/muted">{committedSha.slice(0, 8)}</span> : null}
     </span>
+  );
+}
+
+/** What accepting a submodule proposal also records in the folder registering it, or why a landed one did not. */
+function NestedRecordLine({ committed, record }: {
+  committed: boolean;
+  record: NonNullable<GitCheckpointProposal["nestedRecord"]>;
+}) {
+  if (record.failure) {
+    return (
+      <p className="m-0 text-[length:calc(0.78rem*var(--transcript-scale))] text-danger">
+        {`${record.into} pin not bumped: ${record.failure}`}
+      </p>
+    );
+  }
+  return (
+    <p className="m-0 flex items-center gap-1 text-[length:calc(0.78rem*var(--transcript-scale))] text-fg/muted">
+      <PlusIcon size={12} />
+      <span>{committed ? `Bumped ${record.into} pin` : `Bumps ${record.into} pin`}</span>
+    </p>
   );
 }
 
@@ -568,6 +588,7 @@ export default function ThreadCheckpointCommitCard({
             {titleField}
           </div>
           {descriptionField}
+          {proposal?.nestedRecord ? <NestedRecordLine committed={committed} record={proposal.nestedRecord} /> : null}
         </div>
       </div>
 

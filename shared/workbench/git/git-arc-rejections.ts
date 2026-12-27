@@ -90,7 +90,7 @@ export const GitArcRejectionSchema = z.discriminatedUnion("reason", [
   z.object({ reason: z.enum(["restackConflict", "proposalEmptied"]), proposalId: fact, paths: facts, title: z.string().optional() }).strict(),
   z.object({ reason: z.literal("publishedCommit"), refs: facts }).strict(),
   z.object({
-    reason: z.enum(["unknownWorkspaceRoot", "rootNotRepository", "noClaimedRootPaths", "missingRestoreRef", "crossRootProposal"]),
+    reason: z.enum(["unknownWorkspaceRoot", "rootNotRepository", "noClaimedRootPaths", "missingRestoreRef", "crossRootProposal", "nestedDetachedHead"]),
     rootId: fact,
   }).strict(),
   z.object({ reason: z.literal("pathOutsideWorkspaceRoot"), rootId: fact, path: fact }).strict(),
@@ -134,6 +134,7 @@ const humanMessages = {
   noClaimedRootPaths: "The selected project has no claimed files to propose.",
   missingRestoreRef: "The selected project has no arc reference to restore.",
   crossRootProposal: "One proposal can't include files from different projects.",
+  nestedDetachedHead: "The submodule is not on a branch, so accepting would leave its commits on no branch.",
   pathOutsideWorkspaceRoot: "The selected path is outside its project.",
   conflictingRootRefs: "Projects in the same repository selected different arc references.",
   missingArgument: "The request is missing a required argument.",

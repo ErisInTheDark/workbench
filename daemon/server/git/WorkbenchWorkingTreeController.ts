@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - default WorkbenchWorkingTreeController: own project-bound reads, live claim admission and drained mutations.
+ * - default WorkbenchWorkingTreeController: own project-bound reads, live claim admission and drained mutations, whose
+ *   submodule commits bump their pins.
  */
 import type {
   WorkingTreeFileRequest, WorkingTreeMutation, WorkingTreeRead, WorkingTreeRepository, WorkingTreeSummary,
@@ -11,6 +12,7 @@ import GitArcRegistry, { getGitArcLiveClaimPaths, type GitArcRegistryEntry } fro
 import type { GitArcThreadIdentityResolver } from "../lib/workbench/git/git-arc-thread-identity";
 import WorkbenchWorkingTreeRepository from "../lib/workbench/git/WorkbenchWorkingTreeRepository";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
+import WorkbenchNestedRootLanding from "./WorkbenchNestedRootLanding";
 import type { createWorktreeGitTransitions } from "./worktree-git-transitions";
 
 /** A claim owns a working-tree file when its live paths overlap the file or the file's rename source. */
@@ -242,10 +244,11 @@ export default class WorkbenchWorkingTreeController {
     return result;
   }
 
+  /** A commit or amend in a pinned submodule also bumps its pin in the folder registering it, once this lease ends. */
   async mutate(request: WorkingTreeMutation) {
     return await this.run(async () => {
       const repository = await this.root(request.projectId, request.rootId);
-      return await this.options.transitions.run(repository.git.root, async () => {
+      const result = await this.options.transitions.run(repository.git.root, async () => {
         try {
           const snapshot = await this.attachClaims(await repository.read(), repository.git);
           const verifyClaims = async () => {
@@ -271,6 +274,16 @@ export default class WorkbenchWorkingTreeController {
           }
         }
       });
+      if (!result.commit) return result;
+      const records = await new WorkbenchNestedRootLanding(this.options.transitions).recordHeadMoves([repository.git.root]);
+      const failures = [...records.values()].flatMap(({ failure }) => failure ? [failure] : []);
+      if (records.size) {
+        // The bump moved other repositories this controller may have cached.
+        this.inspections.clear();
+        this.completedReads.clear();
+        this.cacheGeneration = {};
+      }
+      return failures.length ? { ...result, warnings: [...result.warnings, ...failures] } : result;
     });
   }
 }

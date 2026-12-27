@@ -2,7 +2,7 @@
  * Exports:
  * - readGitConfigValue: read one value from Git config text the way `git config --no-includes --get` does.
  * - readGitSubmodules/GitSubmodule/GitSubmoduleIgnore: the submodules a checkout's `.gitmodules` registers, with Workbench's
- *   `workbench-patch` key.
+ *   `workbench-patch` key; `GitSubmodule.recordsPins` says whether their HEAD moves get recorded as gitlinks.
  * Pure file reads and parsing, with no Git process host, so workers such as wb rg's can load it.
  */
 import fs from "node:fs/promises";
@@ -89,6 +89,13 @@ export interface GitSubmodule {
   branch: string | null;
   ignore: GitSubmoduleIgnore | null;
   patch: string | null;
+}
+
+export namespace GitSubmodule {
+  /** Whether the registering checkout records this submodule's HEAD moves as gitlinks: pinned commits-mode ones do. */
+  export function recordsPins(submodule: GitSubmodule) {
+    return !submodule.patch && submodule.ignore !== "all";
+  }
 }
 
 function containedRelativePath(value: string | undefined) {
