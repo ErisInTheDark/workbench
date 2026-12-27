@@ -593,10 +593,14 @@ export const GitCheckpointProposalSchema = z.object({
   }).nullable().default(null).optional(),
   mode: z.enum(["amend", "commit"]),
   /**
-   * A pinned submodule's acceptance also bumps its pin in `into`, the folder registering it; on a landed receipt, `failure`
-   * says why that bump did not happen. Later reads of a landed proposal omit it.
+   * A submodule's acceptance also records itself in `into`, the folder registering it: a pinned commits-mode submodule
+   * bumps its pin, a patch-mode one commits its `patch` file. On a landed receipt, `failure` says why that record did not
+   * happen. Later reads of a landed proposal omit it.
    */
-  nestedRecord: z.object({ kind: z.enum(["bump"]), into: nonEmptyString, failure: z.string().nullable() }).strict().nullable().default(null).optional(),
+  nestedRecord: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("bump"), into: nonEmptyString, failure: z.string().nullable() }).strict(),
+    z.object({ kind: z.literal("patch"), into: nonEmptyString, patch: nonEmptyString, failure: z.string().nullable() }).strict(),
+  ]).nullable().default(null).optional(),
   paths: checkpointPaths,
   proposalId: nonEmptyString,
   rootId: rootId.optional(),

@@ -122,7 +122,7 @@ function bounded(error: unknown) {
 export default class WorkbenchGitPeerController {
   constructor(private readonly options: {
     resolveRoot(projectId: string): Promise<string | null>;
-    transitions: Pick<ReturnType<typeof createWorktreeGitTransitions>, "run">;
+    transitions: Pick<ReturnType<typeof createWorktreeGitTransitions>, "run" | "runMany">;
     /** Places and fills a cloned folder as a new project. */
     creation: Pick<WorkbenchProjectCreationController, "checkPlacement" | "createWith">;
     /** Re-runs discovery so a folder whose identity changed is re-keyed. */

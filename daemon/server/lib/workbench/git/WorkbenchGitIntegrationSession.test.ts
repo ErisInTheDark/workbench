@@ -1,7 +1,8 @@
 /*
  * Exports: none; real Git tests protect scratch conflict resolution, stale-HEAD rejection, resolved accepted-proposal
  * remapping, sealed stacks and loose pending proposals pausing on conflicts and landing resolved under replay,
- * fast-forward and merge, claim-aware carrying and merge mode.
+ * fast-forward and merge, claim-aware carrying and merge mode, and patch baselines syncing onto a recorded baseline or
+ * carrying their patch onto a new pin.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -13,6 +14,7 @@ import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDire
 import { GIT_ARC_THREAD_REFS } from "workbench-shared/workbench/git/git-arc-storage";
 import GitArcHistoryRewriter from "./GitArcHistoryRewriter";
 import GitArcRegistry from "./GitArcRegistry";
+import { deriveBaseline, findDerivedBaseline, planBaselineSync, planBaselineUpdate, regeneratePatch } from "./git-patch-baseline";
 import WorkbenchGitCheckpointController from "./WorkbenchGitCheckpointController";
 import WorkbenchGitIntegrationSession, { type WorkbenchGitIntegrationClaim } from "./WorkbenchGitIntegrationSession";
 import WorkbenchGitRepository from "./WorkbenchGitRepository";
@@ -181,6 +183,43 @@ test("only the caller's own dirty claimed files carry; other owners and unclaime
   assert.equal(await f.git("rev-parse", "HEAD"), f.incoming);
   assert.equal(await fs.readFile(path.join(f.root, "notes.txt"), "utf8"), "zero\none\ntwo\nthree\nfour\n");
   assert.equal(await f.git("status", "--porcelain"), "M notes.txt");
+});
+
+test("a patch baseline sync replays newer commits onto the recorded baseline, and an update carries the patch onto a new pin", async t => {
+  const f = await fixture(t, { incoming: { "shared.txt": "release 2\n" }, local: {} });
+  const repository = new WorkbenchGitRepository(f.root);
+  const pin = f.local;
+  const patchFor = async (files: Record<string, string>) => {
+    for (const [file, content] of Object.entries(files)) await f.write(file, content);
+    await f.git("add", ".");
+    await f.git("commit", "-m", "patched elsewhere");
+    const patch = await regeneratePatch(repository, pin, "HEAD");
+    await f.git("reset", "--hard", pin);
+    return patch;
+  };
+  const patched = { "notes.txt": "one\npatched\nthree\n" };
+  await f.git("reset", "--hard", await deriveBaseline(repository, pin, await patchFor(patched)));
+  await f.write("local.txt", "local\n");
+  await f.git("add", "local.txt");
+  await f.git("commit", "-m", "local work");
+  const baselineSource = { kind: "baseline" as const, name: "blitz", pin };
+
+  const sync = (await planBaselineSync(repository, await f.git("rev-parse", "HEAD"), { pin, patch: await patchFor({ ...patched, "other.txt": "other\n" }) }))!;
+  assert.match(await f.session.start({ incoming: sync.incoming, source: baselineSource, mode: "replay", carryOwn: false, replay: sync.replay }),
+    /moving onto it and replaying 1 local commits[\s\S]*Run `wb git integrate apply`/u);
+  await f.session.apply();
+  assert.equal(await f.git("rev-parse", "HEAD~1"), sync.incoming);
+  assert.deepEqual((await f.git("ls-tree", "--name-only", "HEAD")).split("\n").sort(), ["local.txt", "notes.txt", "other.txt", "shared.txt"]);
+
+  const update = await planBaselineUpdate(repository, await f.git("rev-parse", "HEAD"), f.incoming);
+  await f.session.start({ incoming: update.incoming, source: { ...baselineSource, pin: f.incoming }, mode: "replay", carryOwn: false, replay: update.replay });
+  await f.session.apply();
+  const moved = (await findDerivedBaseline(repository, await f.git("rev-parse", "HEAD")))!;
+  assert.deepEqual({ pin: moved.pin, unrecorded: moved.unrecorded.map(({ metadata }) => metadata.message.trim()) },
+    { pin: f.incoming, unrecorded: ["local work"] });
+  assert.equal(await fs.readFile(path.join(f.root, "shared.txt"), "utf8"), "release 2\n");
+  assert.equal(await fs.readFile(path.join(f.root, "notes.txt"), "utf8"), "one\npatched\nthree\n");
+  assert.equal(await f.git("status", "--porcelain"), "");
 });
 
 test("local commits a peer already holds refuse replay and integrate by one merge commit instead", async t => {

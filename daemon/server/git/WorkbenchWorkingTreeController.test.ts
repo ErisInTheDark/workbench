@@ -47,7 +47,9 @@ test("retained directory claims protect rename sources and reject mutations afte
         },
       };
     },
-    transitions: { read: async (_root, operation) => operation(), run: async (_root, operation) => operation() },
+    transitions: {
+      read: async (_root, operation) => operation(), run: async (_root, operation) => operation(), runMany: async (_roots, operation) => operation(),
+    },
     log: () => {},
   });
   await assert.rejects(controller.mutate({
@@ -96,7 +98,9 @@ test("disposal rejects new work and drains an admitted mutation", async () => {
         return { status: "complete", commit: null, stash: null, message: "", warnings: [] };
       },
     }),
-    transitions: { read: async (_root, operation) => operation(), run: async (_root, operation) => operation() },
+    transitions: {
+      read: async (_root, operation) => operation(), run: async (_root, operation) => operation(), runMany: async (_roots, operation) => operation(),
+    },
   });
   const mutation = controller.mutate({
     projectId: "project", rootId: "root", mode: "amend", expectedHead: "a".repeat(40), targetCommit: "a".repeat(40),
@@ -134,7 +138,9 @@ test("content reuses the scan snapshot while mutations always read fresh and inv
       preview: async () => ({ identity: "version", before: "", after: "", encoding: "text", mime: "text/plain", unavailable: null }),
       mutate: async () => { throw new Error("publication failed"); },
     }),
-    transitions: { read: async (_root, operation) => operation(), run: async (_root, operation) => operation() },
+    transitions: {
+      read: async (_root, operation) => operation(), run: async (_root, operation) => operation(), runMany: async (_roots, operation) => operation(),
+    },
     log: () => {},
   });
   const request = { projectId: "project", rootId: "root", path: "a", identity: "version" };
@@ -185,7 +191,9 @@ test("cached openings bypass in-flight scans, expire, and are invalidated across
       preview: async () => ({ identity: "", before: null, after: null, encoding: "text", mime: "text/plain", unavailable: null }),
       mutate: async () => { throw new Error("publication failed"); },
     }),
-    transitions: { read: async (_root, operation) => operation(), run: async (_root, operation) => operation() },
+    transitions: {
+      read: async (_root, operation) => operation(), run: async (_root, operation) => operation(), runMany: async (_roots, operation) => operation(),
+    },
     log: () => {},
   });
   assert.notEqual((await controller.read("project", true)).cacheHit, true);

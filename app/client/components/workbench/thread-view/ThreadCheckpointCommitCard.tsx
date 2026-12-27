@@ -7,7 +7,7 @@
  * - ThreadCommitDisclosure: caller-owned open state and closed-line action for a collapsible commit.
  * - getCheckpointProposalDisplayedChanges: choose fresh-commit or proposal changes for the selected mode.
  * - canCommitCheckpointProposal: decide whether the current message and mode can commit or amend.
- * - default ThreadCheckpointCommitCard: the one commit and proposal renderer; a full card while editable or expanded, a toggle between one-line and full card when it has a body, otherwise a one-line row. Submodule proposals also name the pin bump they record.
+ * - default ThreadCheckpointCommitCard: the one commit and proposal renderer; a full card while editable or expanded, a toggle between one-line and full card when it has a body, otherwise a one-line row. Submodule proposals also name the pin bump or patch commit they record.
  */
 "use client";
 
@@ -124,16 +124,21 @@ function NestedRecordLine({ committed, record }: {
   record: NonNullable<GitCheckpointProposal["nestedRecord"]>;
 }) {
   if (record.failure) {
+    const missed = record.kind === "bump" ? `${record.into} pin not bumped` : `Not landed in ${record.into}`;
     return (
       <p className="m-0 text-[length:calc(0.78rem*var(--transcript-scale))] text-danger">
-        {`${record.into} pin not bumped: ${record.failure}`}
+        {`${missed}: ${record.failure}`}
       </p>
     );
   }
+  const patchFile = record.kind === "patch" ? record.patch.split("/").at(-1) : null;
+  const text = patchFile
+    ? `${committed ? "Landed" : "Lands"} in ${record.into} as ${patchFile}`
+    : `${committed ? "Bumped" : "Bumps"} ${record.into} pin`;
   return (
     <p className="m-0 flex items-center gap-1 text-[length:calc(0.78rem*var(--transcript-scale))] text-fg/muted">
       <PlusIcon size={12} />
-      <span>{committed ? `Bumped ${record.into} pin` : `Bumps ${record.into} pin`}</span>
+      <span>{text}</span>
     </p>
   );
 }

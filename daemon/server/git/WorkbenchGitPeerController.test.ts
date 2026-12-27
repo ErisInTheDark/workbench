@@ -26,6 +26,7 @@ test("peer HTTP inputs repair additive drift and isolated haves without inventin
     resolveRoot: async () => null,
     transitions: {
       run: async <TValue>(_root: string, operation: () => Promise<TValue>) => await operation(),
+      runMany: async <TValue>(_roots: readonly string[], operation: () => Promise<TValue>) => await operation(),
     },
     creation: { checkPlacement: async () => assert.fail("no clone here"), createWith: async () => assert.fail("no clone here") },
     rediscover: async () => undefined,
@@ -95,7 +96,10 @@ test("peer HTTP inputs repair additive drift and isolated haves without inventin
 test("a refused clone placement answers before reading any of the bundle", async context => {
   const controller = new WorkbenchGitPeerController({
     resolveRoot: async () => null,
-    transitions: { run: async <TValue>(_root: string, operation: () => Promise<TValue>) => await operation() },
+    transitions: {
+      run: async <TValue>(_root: string, operation: () => Promise<TValue>) => await operation(),
+      runMany: async <TValue>(_roots: readonly string[], operation: () => Promise<TValue>) => await operation(),
+    },
     creation: {
       checkPlacement: async () => ({ accepted: false, reason: "exists" }),
       createWith: async () => assert.fail("A refused placement must not create anything."),
@@ -135,7 +139,10 @@ for (const { label, route, idName } of [
   const asked: unknown[] = [];
   const controller = new WorkbenchGitPeerController({
     resolveRoot: async () => assert.fail("An unapproved sender must not reach the folder."),
-    transitions: { run: async <TValue>(_root: string, operation: () => Promise<TValue>) => await operation() },
+    transitions: {
+      run: async <TValue>(_root: string, operation: () => Promise<TValue>) => await operation(),
+      runMany: async <TValue>(_roots: readonly string[], operation: () => Promise<TValue>) => await operation(),
+    },
     creation: { checkPlacement: async () => assert.fail("no clone here"), createWith: async () => assert.fail("no clone here") },
     rediscover: async () => undefined,
     authorizeArcSender: async (caller, folder) => { asked.push({ caller, folder }); return false; },

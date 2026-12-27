@@ -85,7 +85,10 @@ async function fixture(t: test.TestContext, { claims = [], origin = false }: {
     resolveRoot: async () => root,
     resolveIdentity: async () => null,
     readOwner: async threadId => ({ id: threadId, projectId, entry: { title: threadId } as never }),
-    transitions: { read: async (_key, operation) => await operation(), run: async (_key, operation) => await operation() },
+    transitions: {
+      read: async (_key, operation) => await operation(), run: async (_key, operation) => await operation(),
+      runMany: async (_keys, operation) => await operation(),
+    },
     discoverProject: async () => null,
     fetchUpstream: async id => await positions.fetch(id),
     listClaims: async () => claims.map(claim => ({

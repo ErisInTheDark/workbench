@@ -4,7 +4,7 @@
  *   branch: replay or merge built in memory, conflicts in local commits and the arc work rewritten with them resolved
  *   through gitignored scratch files, claim-aware worktree blockers, and one atomic apply that carries the caller's own
  *   dirty claimed files three-way.
- * - WorkbenchGitIntegrationSource: where the incoming commits came from.
+ * - WorkbenchGitIntegrationSource: where the incoming commits came from: upstream, a peer, or a patch-mode baseline.
  * - WorkbenchGitIntegrationClaim: one thread's live claimed paths and stack tip.
  */
 import { execFile } from "node:child_process";
@@ -29,8 +29,16 @@ const sha = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u);
 const SourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("upstream"), ref: z.string().min(1) }).strict(),
   z.object({ kind: z.literal("peer"), hostname: z.string(), rootPath: z.string() }).strict(),
+  /** A patch-mode submodule moving onto the baseline its containing repository records, or onto a new pin. */
+  z.object({ kind: z.literal("baseline"), name: z.string().min(1), pin: sha }).strict(),
 ]);
 export type WorkbenchGitIntegrationSource = z.infer<typeof SourceSchema>;
+
+function sourceLabel(source: WorkbenchGitIntegrationSource) {
+  if (source.kind === "upstream") return source.ref;
+  if (source.kind === "peer") return `${source.hostname} (${source.rootPath})`;
+  return `${source.name} patch baseline at ${source.pin.slice(0, 12)}`;
+}
 const SessionSchema = z.object({
   version: z.literal(1),
   source: SourceSchema,
@@ -132,8 +140,18 @@ export default class WorkbenchGitIntegrationSession {
     await fs.rename(temporary, file);
   }
 
-  /** Builds the integration in memory up to its first conflict; the worktree, index and refs stay untouched. */
-  async start(input: { incoming: string; source: WorkbenchGitIntegrationSource; mode: "replay" | "merge"; carryOwn: boolean }) {
+  /**
+   * Builds the integration in memory up to its first conflict; the worktree, index and refs stay untouched. `replay`
+   * names the commits to replay instead of those since the merge base, for patch baselines (`planBaselineSync`,
+   * `planBaselineUpdate`); its `replaces` leaves history, so arc work built on it follows `incoming`.
+   */
+  async start(input: {
+    incoming: string;
+    source: WorkbenchGitIntegrationSource;
+    mode: "replay" | "merge";
+    carryOwn: boolean;
+    replay?: { base: string; local: readonly string[]; replaces: string | null };
+  }) {
     if (await this.read()) throw new Error("This thread already has an integration in progress. Run `wb git integrate view`, or `end` it first.");
     const repository = this.repository;
     const headRef = await repository.symbolicHead() ?? "";
@@ -143,7 +161,13 @@ export default class WorkbenchGitIntegrationSession {
     if (await repository.isAncestor(incoming, oldHead)) return `Already up to date: ${headRef.slice("refs/heads/".length)} contains ${incoming.slice(0, 12)}.`;
     let base: string;
     let local: string[] = [];
-    if (input.mode === "replay") {
+    const rewritten: Record<string, string> = {};
+    if (input.replay) {
+      if (input.mode !== "replay") throw new Error("Named replays cannot merge.");
+      base = input.replay.base;
+      local = [...input.replay.local];
+      if (input.replay.replaces) rewritten[input.replay.replaces] = incoming;
+    } else if (input.mode === "replay") {
       const replayable = await new WorkbenchGitIntegration(repository).replayable(oldHead, incoming);
       if (replayable.kind === "blocked") {
         throw new Error(`${replayable.reason ?? "Local commits cannot be replayed."} Use \`--merge\` to keep them and add one merge commit instead.`);
@@ -155,7 +179,7 @@ export default class WorkbenchGitIntegrationSession {
     }
     const session: Session = {
       version: 1, source: input.source, mode: input.mode, carryOwn: input.carryOwn, headRef, oldHead, incoming, base, local,
-      step: 0, parent: input.mode === "replay" ? incoming : oldHead, rewritten: {}, pending: null, resolutions: {},
+      step: 0, parent: input.mode === "replay" ? incoming : oldHead, rewritten, pending: null, resolutions: {},
       newHead: input.mode === "replay" && !local.length ? incoming : null,
     };
     await this.advance(session);
@@ -237,7 +261,7 @@ export default class WorkbenchGitIntegrationSession {
   }
 
   private async mergeCommit(session: Session, tree: string) {
-    const label = session.source.kind === "upstream" ? session.source.ref : `${session.source.hostname}:${session.source.rootPath}`;
+    const label = session.source.kind === "peer" ? `${session.source.hostname}:${session.source.rootPath}` : sourceLabel(session.source);
     return await this.repository.createCommitFromTree(tree, [session.oldHead, session.incoming],
       `merge ${session.headRef.slice("refs/heads/".length)} from ${label}`);
   }
@@ -321,9 +345,11 @@ export default class WorkbenchGitIntegrationSession {
   async view() {
     const session = await this.require();
     const branch = session.headRef.slice("refs/heads/".length);
-    const source = session.source.kind === "upstream" ? session.source.ref : `${session.source.hostname} (${session.source.rootPath})`;
-    const lines = [`Integrating ${session.incoming.slice(0, 12)} from ${source} into ${branch} by ${
-      session.mode === "merge" ? "merge commit" : session.local.length ? `replaying ${session.local.length} local commits` : "fast-forward"}.`];
+    const replaying = session.local.length ? `replaying ${session.local.length} local commits` : null;
+    const how = session.mode === "merge" ? "merge commit"
+      : session.source.kind === "baseline" ? ["moving onto it", replaying].filter(Boolean).join(" and ")
+        : replaying ?? "fast-forward";
+    const lines = [`Integrating ${session.incoming.slice(0, 12)} from ${sourceLabel(session.source)} into ${branch} by ${how}.`];
     if (session.pending) {
       const step = session.pending.arc ? session.pending.arc.label : session.mode === "replay" ? `local commit ${session.local[session.step]!.slice(0, 12)} (${session.step + 1}/${session.local.length})` : "the merge";
       lines.push(`Conflicts in ${step}. Edit these scratch files until no conflict markers remain (delete one to delete that file):`,
@@ -364,7 +390,7 @@ export default class WorkbenchGitIntegrationSession {
     const session = await this.require();
     if (session.pending || !session.newHead) throw new Error("Resolve the pending conflicts first; `wb git integrate view` lists them.");
     if (session.mode !== "replay" || !session.local.length) return null;
-    const source = session.source.kind === "upstream" ? session.source.ref : session.source.hostname;
+    const source = session.source.kind === "peer" ? session.source.hostname : sourceLabel(session.source);
     return {
       branch: session.headRef.slice("refs/heads/".length), source, newHead: session.newHead,
       replaced: session.local, commits: session.local.map(commit => session.rewritten[commit] ?? commit),
@@ -436,7 +462,7 @@ export default class WorkbenchGitIntegrationSession {
     }
     const conflicted = await this.carry(session.newHead, before, captured, moves);
     await this.end();
-    const rewritten = Object.keys(session.rewritten).length;
+    const rewritten = session.local.length;
     return [
       `Moved ${session.headRef.slice("refs/heads/".length)} ${applied.fromSha.slice(0, 12)} -> ${applied.toSha.slice(0, 12)}.`,
       ...rewritten ? [`Rewrote ${rewritten} local commits.`] : [],

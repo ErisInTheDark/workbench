@@ -418,7 +418,7 @@ export default class WorkbenchGitRepository {
 
   async runBufferWithInput(
     args: string[],
-    input: string,
+    input: string | Uint8Array,
     env: NodeJS.ProcessEnv = process.env,
     options: { maxBuffer?: number; signal?: AbortSignal | undefined } = {},
   ) {
@@ -720,8 +720,8 @@ export default class WorkbenchGitRepository {
     return await listVirtualArcRefs((await GitArcStateTransaction.forOperation(this)).view, namespace);
   }
 
-  async writeBlob(contents: string) {
-    return await this.objects.writeObject("blob", Buffer.from(contents, "utf8"));
+  async writeBlob(contents: string | Uint8Array) {
+    return await this.objects.writeObject("blob", typeof contents === "string" ? Buffer.from(contents, "utf8") : Buffer.from(contents));
   }
 
   async readBlob(blob: string) {
@@ -1750,11 +1750,14 @@ export default class WorkbenchGitRepository {
   /**
    * Move the real index and worktree from one commit's tree to another's, touching only paths that differ.
    * Git refuses before writing when a differing path is dirty or an untracked file would be overwritten; stat-only
-   * dirt is refreshed first so it never counts.
+   * dirt is refreshed first so it never counts. Never recurses, whatever `submodule.recurse` says: a submodule's HEAD
+   * moves only through its own arc.
    */
   async checkoutTreeTransition(from: string, to: string) {
     await this.refreshStaleIndexStat();
-    await this.writeRealIndex(async () => await this.run(["read-tree", "-m", "-u", this.normalizeCommit(from), this.normalizeCommit(to)]));
+    await this.writeRealIndex(async () => await this.run([
+      "read-tree", "-m", "-u", "--no-recurse-submodules", this.normalizeCommit(from), this.normalizeCommit(to),
+    ]));
   }
 
   async writeIndexTree() {

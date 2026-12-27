@@ -32,6 +32,7 @@ import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository"
 import { ensureMachineGitWorktree } from "../lib/workbench/git/machine-git-worktrees";
 import { daemonWorkspaceRoot } from "../lib/daemon-workspace-paths";
 import { withNestedGitRoots, type NestedGitRoot, type NestedGitSubmoduleKeep } from "./nested-git-roots";
+import { deriveBaseline } from "../lib/workbench/git/git-patch-baseline";
 
 const execFileAsync = promisify(execFile);
 const ScopeMembersSchema = z.object({ members: z.array(z.object({ phase: z.string() })) });
@@ -1842,6 +1843,22 @@ function createSubmoduleProject(main: string): AgentEndpointProjectResolution {
   };
 }
 
+test("a patch file is how its submodule lands, so no claim may cover it", async () => {
+  const { controller, local } = createNestedRootController();
+  const project = createSubmoduleProject("C:/repo/main");
+  const identity = { cwd: project.cwd, threadId: "thread-one" };
+  for (const covering of ["vendor/patches/blitz.patch", "vendor/patches", "*vendor/patches/blitz.patch"]) {
+    const adopting = covering.startsWith("*");
+    const claims = adopting ? { ...nestedClaims([]), adoptPaths: [covering.slice(1)] } : nestedClaims([covering]);
+    await assert.rejects(controller.execute(project, { ...identity, ...claims }), (error: unknown) => (
+      error instanceof GitArcRejectionError && error.rejection.reason === "nestedRecordPath" && /blitz\.patch is how blitz lands/u.test(error.message)
+    ));
+  }
+  assert.deepEqual(local.claimEditCalls, []);
+  await controller.execute(project, { ...identity, ...nestedClaims(["vendor/patches/readme.md", "blitz:src/dom.rs"]) });
+  assert.deepEqual(local.claimEditCalls.map(({ cwd }) => cwd), ["C:/repo/main", "C:/repo/main/vendor/blitz"]);
+});
+
 test("status always reads submodules, and reports only the pins the containing repository records", async () => {
   const { controller, local } = createNestedRootController();
   const project = createSubmoduleProject("C:/repo/main");
@@ -1850,7 +1867,7 @@ test("status always reads submodules, and reports only the pins the containing r
   Object.assign(local, {
     readStatus: async (input: { cwd: string }) => {
       reads.push(input.cwd);
-      const unclaimedDirt = input.cwd === "C:/repo/main" ? ["loose.ts", "public", "notes", "vendor/blitz"] : ["inner.ts"];
+      const unclaimedDirt = input.cwd === "C:/repo/main" ? ["loose.ts", "public", "notes", "vendor/blitz", "vendor/patches/blitz.patch"] : ["inner.ts"];
       return { pending: [], accepted: [], dirtyClaims: [], cleanClaims: [], stashedClaims: [], unclaimedDirt, recovery: [], unavailableRecovery: [] };
     },
   });
@@ -1912,6 +1929,56 @@ test("accepted submodule proposals record their pin once the batch lands, and a 
   assert.ok(detached.failed?.error instanceof GitArcRejectionError);
   assert.equal(detached.failed.error.rejection.reason, "nestedDetachedHead");
   assert.deepEqual({ landed: detached.landed, landings: landings.length }, { landed: [], landings: 1 });
+});
+
+test("accepted patch-mode proposals land as patch-file commits under their own titles", async (context) => {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-patch-accept-");
+  context.after(async () => await temporary.dispose());
+  const main = path.join(await realpath(temporary.path), "main");
+  const inner = path.join(main, "vendor", "blitz");
+  await mkdir(inner, { recursive: true });
+  const git = async (cwd: string, ...args: string[]) => (await execFileAsync("git", args, { cwd })).stdout.trim();
+  for (const repo of [main, inner]) {
+    await git(repo, "init", "-q", "-b", "main");
+    for (const [key, value] of [["user.name", "Test"], ["user.email", "test@example.com"], ["commit.gpgsign", "false"]]) await git(repo, "config", key!, value!);
+  }
+  await writeFile(path.join(inner, "dom.rs"), "upstream\n", "utf8");
+  await git(inner, "add", "dom.rs");
+  await git(inner, "commit", "-q", "-m", "upstream release");
+  const pin = await git(inner, "rev-parse", "HEAD");
+  await git(inner, "checkout", "-q", "-b", "workbench/patch", await deriveBaseline(new WorkbenchGitRepository(inner), pin, Buffer.alloc(0)));
+  await writeFile(path.join(main, ".gitmodules"), "[submodule \"blitz\"]\n\tpath = vendor/blitz\n\tworkbench-patch = vendor/patches/blitz.patch\n", "utf8");
+  await git(main, "add", ".gitmodules");
+  await git(main, "update-index", "--add", "--cacheinfo", `160000,${pin},vendor/blitz`);
+  await git(main, "commit", "-q", "-m", "add blitz");
+  const mainRoot = { id: "main", name: "main", root: main, rootPath: main };
+  const project = await withNestedGitRoots({
+    cwd: main,
+    project: { id: fixtureIdentitySchemas.ProjectIdSchema.parse("main-project"), kind: "git", root: main, rootPath: main, roots: [mainRoot] },
+    root: mainRoot,
+  }, []);
+  const { controller, local } = createNestedRootController();
+  Object.assign(local, {
+    captureAcceptanceWorktree: async () => ({}),
+    commitProposals: async (input: { cwd: string; entries: Array<{ proposalId: string; title: string }> }) => {
+      for (const entry of input.entries) {
+        await writeFile(path.join(input.cwd, "dom.rs"), `${entry.title}\n`, "utf8");
+        await git(input.cwd, "commit", "-q", "-am", entry.title);
+      }
+      return { failed: null, landed: input.entries.map(({ proposalId }) => ({ paths: ["dom.rs"], proposalId, status: "committed" })) };
+    },
+  });
+  const { proposalId } = await local.createProposal({ cwd: inner, paths: ["dom.rs"] });
+  const accepted = await controller.commitProposals(project, {
+    action: "proposalCommitMany", cwd: main, threadId: "thread-one",
+    entries: [{ description: "", includeNewer: false, proposalId, title: "fix dom layout" }],
+  });
+  assert.deepEqual(accepted.landed.map(receipt => receipt.nestedRecord), [
+    { kind: "patch", into: "main", patch: "vendor/patches/blitz.patch", failure: null },
+  ]);
+  assert.equal(await git(main, "log", "-1", "--format=%s"), "fix dom layout");
+  assert.equal(await git(main, "rev-parse", "HEAD:vendor/blitz"), pin);
+  assert.match(await git(main, "show", "HEAD:vendor/patches/blitz.patch"), /\+fix dom layout/u);
 });
 
 test("a thread's scratch folder needs no claim, while unclaimed project files still do", async context => {

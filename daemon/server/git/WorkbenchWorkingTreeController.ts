@@ -25,7 +25,7 @@ interface Options {
   resolveProject(projectId: string): Promise<{ roots: Array<{ id: string; name: string; rootPath: string }> }>;
   resolveIdentity: GitArcThreadIdentityResolver;
   readOwner(threadId: string): Promise<WorkingTreeRepository["owners"][number] | null>;
-  transitions: Pick<ReturnType<typeof createWorktreeGitTransitions>, "read" | "run">;
+  transitions: Pick<ReturnType<typeof createWorktreeGitTransitions>, "read" | "run" | "runMany">;
   openRepository?(cwd: string): Promise<RepositoryPort | null>;
   listClaims?(git: WorkbenchGitRepository): Promise<GitArcRegistryEntry[]>;
   /** Lines never carry Git stderr, which can quote source lines. */

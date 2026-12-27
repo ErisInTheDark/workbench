@@ -908,16 +908,31 @@ export default class WorkbenchWorkspaceGitArcController {
   }
 
   /**
-   * A member's repository-relative dirt without the gitlinks of submodules it registers whose pin moves are not its
-   * changes: floating roots, and patch roots, whose managed HEAD always differs from the pin it records.
+   * A member's repository-relative dirt without the records of submodules it registers that are not its changes:
+   * floating roots' gitlinks, and patch roots' gitlinks (their managed HEAD always differs from the pin) and patch files,
+   * which only landings write.
    */
   private withoutSilentPins(project: AgentEndpointProjectResolution, member: RepoMember, repoPaths: readonly string[]) {
-    const silent = new Set(project.project.roots.flatMap(root => isNestedGitSubmoduleRoot(root)
-      && comparable(root.nested.registeredBy) === comparable(member.repoRoot)
-      && (root.nested.mode === "patch" || !root.nested.pinned)
-      ? [comparable(root.root)] : []));
+    const silent = new Set(project.project.roots.flatMap(root => {
+      if (!isNestedGitSubmoduleRoot(root) || comparable(root.nested.registeredBy) !== comparable(member.repoRoot)) return [];
+      if (root.nested.mode === "patch") return [comparable(root.root), comparable(path.resolve(member.repoRoot, root.nested.patch))];
+      return root.nested.pinned ? [] : [comparable(root.root)];
+    }));
     if (!silent.size) return [...repoPaths];
     return repoPaths.filter(repoPath => !silent.has(comparable(path.resolve(member.repoRoot, repoPath))));
+  }
+
+  /** Patch files are how patch-mode submodules land and only landings write them, so no claim may cover one. */
+  private rejectPatchRecords(project: AgentEndpointProjectResolution, groups: ReadonlyArray<{ adoptPaths: string[]; paths: string[] }>) {
+    const patches = project.project.roots.flatMap(root => isNestedGitSubmoduleRoot(root) && root.nested.mode === "patch"
+      ? [{ file: path.resolve(root.nested.registeredBy, root.nested.patch), root }] : []);
+    if (!patches.length) return;
+    for (const absolute of groups.flatMap(({ adoptPaths, paths }) => [...paths, ...adoptPaths])) {
+      const covered = patches.find(({ file }) => isInside(file, absolute));
+      if (!covered) continue;
+      throw new GitArcRejectionError({ reason: "nestedRecordPath", rootId: covered.root.id, path: absolute },
+        `${path.basename(covered.file)} is how ${covered.root.id} lands; claim its files as ${covered.root.id}:<path> instead.`);
+    }
   }
 
   private qualify(project: AgentEndpointProjectResolution, member: RepoMember, repoPath: string) {
@@ -1201,6 +1216,7 @@ export default class WorkbenchWorkspaceGitArcController {
       rootId: root.rootId, paths: root.removePaths,
     })));
     await this.rejectMachinePaths(additions);
+    this.rejectPatchRecords(project, additions);
     const scopes = new Map(await Promise.all(members.map(async (member) => [
       member.repoRoot,
       await this.local.readScope({ cwd: member.repoRoot, threadId: request.threadId }),
@@ -1256,6 +1272,7 @@ export default class WorkbenchWorkspaceGitArcController {
     const unnamed = !request.paths.length && !request.adoptPaths.length && !request.roots.length;
     const groups = this.groupRootPaths(project, members, request.paths, request.roots, request.adoptPaths, unnamed ? await this.callerMember(project, members, request) : undefined);
     await this.rejectMachinePaths(groups);
+    this.rejectPatchRecords(project, groups);
     const values = await this.runMembers(groups.map(({ member }) => member), async (member) => {
       const group = groups.find((candidate) => candidate.member.repoRoot === member.repoRoot)!;
       await this.absorbMachineBaseline(member, group.paths, group.adoptPaths);
@@ -2010,26 +2027,30 @@ export default class WorkbenchWorkspaceGitArcController {
     return { failed, landed: landed.map(({ member, receipt }) => this.withNestedRecord(project, member, receipt, records)) };
   }
 
-  /** Pinned commits-mode submodules record their pin in the folder registering them, which a submodule's root names. */
-  private nestedPin(project: AgentEndpointProjectResolution, member: RepoMember) {
+  /**
+   * How a submodule member's landings record in the folder registering them, which its root names: pinned commits-mode
+   * ones bump a gitlink, patch-mode ones commit their patch file. Null for other members.
+   */
+  private nestedRecordTarget(project: AgentEndpointProjectResolution, member: RepoMember) {
     const root = member.roots.find(isNestedGitSubmoduleRoot);
-    if (root?.nested.mode !== "commits" || !root.nested.pinned) return null;
+    if (!root || (root.nested.mode === "commits" && !root.nested.pinned)) return null;
     const registeredBy = root.nested.registeredBy;
-    const into = project.project.roots.find(candidate => comparable(candidate.root) === comparable(registeredBy));
-    return { into: into?.name ?? path.basename(registeredBy), root };
+    const into = project.project.roots.find(candidate => comparable(candidate.root) === comparable(registeredBy))?.name ?? path.basename(registeredBy);
+    return root.nested.mode === "patch" ? { kind: "patch" as const, into, patch: root.nested.patch } : { kind: "bump" as const, into };
   }
 
-  /** Commits-mode submodule commits must land on a branch, or the next submodule update orphans them. */
+  /** Submodule commits must land on a branch, or the next submodule update orphans them. */
   private async nestedDetachedHead(member: RepoMember) {
     const root = member.roots.find(isNestedGitSubmoduleRoot);
-    if (root?.nested.mode !== "commits" || await new WorkbenchGitRepository(member.repoRoot).symbolicHead()) return null;
-    return new GitArcRejectionError({ reason: "nestedDetachedHead", rootId: root.id }, `Switch ${root.id} to a branch before accepting.`);
+    if (!root || await new WorkbenchGitRepository(member.repoRoot).symbolicHead()) return null;
+    const action = root.nested.mode === "patch" ? `Run \`wb git submodule sync ${root.id}\`` : `Switch ${root.id} to a branch`;
+    return new GitArcRejectionError({ reason: "nestedDetachedHead", rootId: root.id }, `${action} before accepting.`);
   }
 
   private async recordNestedLandings(project: AgentEndpointProjectResolution, members: readonly RepoMember[]) {
-    const moved = [...new Set(members)].filter(member => this.nestedPin(project, member));
+    const moved = [...new Set(members)].filter(member => this.nestedRecordTarget(project, member));
     if (!moved.length) return new Map<string, NestedRootRecordReport>();
-    const landing = new WorkbenchNestedRootLanding({ run: async (checkout, operation) => await this.transitions.runMany([checkout], operation) });
+    const landing = new WorkbenchNestedRootLanding(this.transitions);
     return await landing.recordHeadMoves(moved.map(member => member.repoRoot));
   }
 
@@ -2039,11 +2060,11 @@ export default class WorkbenchWorkspaceGitArcController {
     proposal: T,
     records?: ReadonlyMap<string, NestedRootRecordReport>,
   ): T {
-    const pin = this.nestedPin(project, member);
+    const target = this.nestedRecordTarget(project, member);
     // Only a landing knows whether its record happened, so a later read of a landed proposal states nothing.
-    if (!pin || (!records && proposal.status !== "proposed")) return proposal;
+    if (!target || (!records && proposal.status !== "proposed")) return proposal;
     const failure = records ? records.get(path.resolve(member.repoRoot))?.failure ?? null : null;
-    return { ...proposal, nestedRecord: { kind: "bump", into: pin.into, failure } };
+    return { ...proposal, nestedRecord: { ...target, failure } };
   }
 
   private withProposalRoot<T extends { paths: string[] }>(member: RepoMember, result: T) {

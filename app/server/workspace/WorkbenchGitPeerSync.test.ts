@@ -173,7 +173,10 @@ async function checkouts(t: test.TestContext) {
   for (const [id, root] of roots) {
     const controller = new WorkbenchGitPeerController({
       resolveRoot: async () => root,
-      transitions: { run: async <T>(_root: string, operation: () => Promise<T>) => operation() },
+      transitions: {
+        run: async <T>(_root: string, operation: () => Promise<T>) => operation(),
+        runMany: async <T>(_roots: readonly string[], operation: () => Promise<T>) => operation(),
+      },
       creation: new WorkbenchProjectCreationController({ catalog: {
         readDiscoverySettings: async () => ({ paths: [projectsRoot] }), discoverCreatedProject: async () => null,
       } }),

@@ -9,7 +9,8 @@
  * - whileGitSignInMayWait: run a Git network call, reporting a likely credential-window wait once it runs long.
  * - CommitThreadLookup/findCommitThreadId: classify committed proposal ownership across thread arc summaries.
  * - default WorkbenchThreadGitFeature: own validated thread-scoped mutations, committed-proposal owner lookup through
- *   rewrite origins, `wb git history` and `wb git integrate` sessions, `wb git transfer` sends, receives and
+ *   rewrite origins, `wb git history` and `wb git integrate` sessions (an applied one records submodule moves like any
+ *   integration), `wb git transfer` sends, receives and
  *   staged-transfer housekeeping, and `wb git mirror`; pushes, commits, history edits and mirrors happen only as the
  *   user approved.
  */
@@ -28,6 +29,7 @@ import {
 } from "workbench-shared/workbench/git/git-arc-history";
 import type { GitGatedAction } from "workbench-shared/workbench/thread/thread-grants";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
+import WorkbenchNestedRootLanding from "../git/WorkbenchNestedRootLanding";
 import WorkbenchGitRefs from "../lib/workbench/git/WorkbenchGitRefs";
 import { approvalCommits } from "../lib/workbench/git/git-approval-preview";
 import { approveThreadGitAction, type GitApprovalSubject, type ThreadGitApprovalPorts } from "./thread-git-approval";
@@ -167,7 +169,7 @@ export interface WorkbenchThreadGitFeatureOptions {
   /** The thread's newest turn created by `time`, epoch milliseconds. */
   readTurnAt?(threadId: string, time: number): Promise<string | null>;
   resolveProjectFromCwd(cwd: string, ownerThreadId?: string): Promise<{ cwd: string; project?: { id: ProjectId } }>;
-  transitions: Pick<WorkbenchThreadTransitionCoordinator, "read" | "run">;
+  transitions: Pick<WorkbenchThreadTransitionCoordinator, "read" | "run" | "runMany">;
   /** `wb git integrate`: live claims per thread, and re-running a blocked check whenever claims change. */
   integrations?: {
     listClaims(repository: WorkbenchGitRepository): Promise<WorkbenchGitIntegrationClaim[]>;
@@ -544,7 +546,20 @@ export default class WorkbenchThreadGitFeature {
           });
           if (denied) return denied;
         }
-        return textResponse(await this.options.transitions.run(repository.root, () => session.apply(preview?.newHead)));
+        const applied = await this.options.transitions.run(repository.root, async () => {
+          WorkbenchGitRepository.forgetRefFacts(repository.root);
+          const fromSha = await repository.currentHead();
+          const text = await session.apply(preview?.newHead);
+          WorkbenchGitRepository.forgetRefFacts(repository.root);
+          return { fromSha, text, toSha: await repository.currentHead() };
+        });
+        if (applied.fromSha === applied.toSha) return textResponse(applied.text);
+        // A submodule's integration bumps its pin, and one that changes a patch record moves that submodule onto it.
+        const recorded = await new WorkbenchNestedRootLanding(this.options.transitions).recordIntegration(repository.root, {
+          kind: "applied", mode: preview ? "replay" : "fastForward", fromSha: applied.fromSha, toSha: applied.toSha, warnings: [],
+        });
+        const warnings = recorded.kind === "applied" ? recorded.warnings : [];
+        return textResponse(`${applied.text}${warnings.map(warning => `Warning: ${warning}\n`).join("")}`);
       }
       case "end": return textResponse(await session.end());
     }

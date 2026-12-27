@@ -2,7 +2,9 @@
  * Exports:
  * - No production exports; tests protect recording submodule HEAD moves as bump commits: fresh bumps, folds into the
  *   newest unpushed bump (squashing older ones, replaying later commits), pushed bumps and merges stopping folds, floating
- *   submodules recording nothing and detached checkouts reporting instead of moving.
+ *   submodules recording nothing and detached checkouts reporting instead of moving. Patch-mode submodules land one
+ *   patch-file commit per new commit and rebuild their baseline, report stale baselines, follow integrations that change
+ *   their record when nothing needs replaying, and record pin moves as bumps that fold unless a patch landing builds on them.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -12,10 +14,14 @@ import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 
+import {
+  deriveBaseline, findDerivedBaseline, isBaselineOf, patchTree, readPatchRecord, regeneratePatch,
+} from "../lib/workbench/git/git-patch-baseline";
+import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
 import WorkbenchNestedRootLanding from "./WorkbenchNestedRootLanding";
 
 const execFileAsync = promisify(execFile);
-const landing = new WorkbenchNestedRootLanding({ run: async (_checkout, operation) => await operation() });
+const landing = new WorkbenchNestedRootLanding({ runMany: async (_roots, operation) => await operation() });
 
 async function git(cwd: string, ...args: string[]) {
   return (await execFileAsync("git", args, { cwd })).stdout.trim();
@@ -118,6 +124,125 @@ test("a merge after the newest bump starts a fresh one, since a fold never rewri
   await landing.recordHeadMoves([nested.public]);
   assert.deepEqual((await subjects()).slice(0, 3), ["bump public", "merge side", "bump public"]);
   assert.equal(await pin("public"), api);
+});
+
+/** A wrapper registering patch-mode `vendor/blitz` at its upstream pin, the submodule on that pin's empty-patch baseline. */
+async function createPatchWrapper(context: TestContext) {
+  const temporary = await WorkbenchTemporaryDirectory.create("workbench-patch-landing-");
+  context.after(async () => await temporary.dispose());
+  const wrapper = path.join(await realpath(temporary.path), "wrapper");
+  const blitz = path.join(wrapper, "vendor", "blitz");
+  await init(wrapper);
+  await init(blitz);
+  const pin = await commit(blitz, "dom.rs", "upstream dom");
+  const nested = new WorkbenchGitRepository(blitz);
+  await git(blitz, "checkout", "-q", "-b", "workbench/patch", await deriveBaseline(nested, pin, Buffer.alloc(0)));
+  await writeFile(path.join(wrapper, ".gitmodules"), [
+    "[submodule \"blitz\"]", "\tpath = vendor/blitz", "\tworkbench-patch = vendor/patches/blitz.patch", "",
+  ].join("\n"), "utf8");
+  await git(wrapper, "add", ".gitmodules");
+  await git(wrapper, "update-index", "--add", "--cacheinfo", `160000,${pin},vendor/blitz`);
+  await git(wrapper, "commit", "-q", "-m", "add blitz");
+  const submodule = { path: "vendor/blitz", patch: "vendor/patches/blitz.patch" };
+  const record = async (revision = "HEAD") => (await readPatchRecord(new WorkbenchGitRepository(wrapper), revision, submodule))!;
+  const subjects = async () => (await git(wrapper, "log", "--first-parent", "--format=%s")).split("\n");
+  const head = async (cwd: string) => await git(cwd, "rev-parse", "HEAD");
+  const clean = async () => await git(wrapper, "status", "--porcelain", "--ignore-submodules=all") === "";
+  /** Commits `message` into the patch file the way another device's recorded work arrives. */
+  const recordElsewhere = async (file: string, message: string) => {
+    await git(blitz, "checkout", "-q", "-b", `elsewhere-${file}`, await git(blitz, "rev-parse", "HEAD"));
+    await commit(blitz, file, message);
+    const patch = await regeneratePatch(nested, pin, "HEAD");
+    await git(blitz, "checkout", "-q", "workbench/patch");
+    await mkdir(path.join(wrapper, "vendor", "patches"), { recursive: true });
+    await writeFile(path.join(wrapper, submodule.patch), patch);
+    await git(wrapper, "add", submodule.patch);
+    await git(wrapper, "commit", "-q", "-m", message);
+    return await git(blitz, "rev-parse", `elsewhere-${file}^{tree}`);
+  };
+  return { blitz, clean, head, nested, pin, record, recordElsewhere, subjects, wrapper };
+}
+
+test("a patch-mode submodule lands each new commit as its own patch-file commit, then rebuilds its baseline", async (context) => {
+  const { blitz, clean, head, nested, pin, record, subjects, wrapper } = await createPatchWrapper(context);
+  await commit(blitz, "dom.rs", "fix dom");
+  const fixed = await git(blitz, "rev-parse", "HEAD^{tree}");
+  await commit(blitz, "paint.rs", "add paint");
+  const worked = await git(blitz, "rev-parse", "HEAD^{tree}");
+  assert.deepEqual([...(await landing.recordHeadMoves([blitz])).values()], [{ checkout: wrapper, failure: null }]);
+  assert.deepEqual(await subjects(), ["add paint", "fix dom", "add blitz"]);
+  assert.equal((await record()).pin, pin);
+  assert.equal(await patchTree(nested, pin, (await record()).patch), worked);
+  assert.equal(await patchTree(nested, pin, (await record("HEAD~1")).patch), fixed, "each landing carries its own commit's patch");
+  assert.equal(await clean(), true);
+  const rebuilt = await findDerivedBaseline(nested, await head(blitz));
+  assert.deepEqual({ pin: rebuilt?.pin, unrecorded: rebuilt?.unrecorded.length, tree: await git(blitz, "rev-parse", "HEAD^{tree}") },
+    { pin, unrecorded: 0, tree: worked });
+
+  const recorded = await head(wrapper);
+  await landing.recordHeadMoves([blitz]);
+  assert.equal(await head(wrapper), recorded, "nothing new records nothing");
+});
+
+test("a patch-mode submodule that no longer builds on its checkout's patch reports a sync instead of recording", async (context) => {
+  const { blitz, head, recordElsewhere, wrapper } = await createPatchWrapper(context);
+  await recordElsewhere("other.rs", "other device work");
+  const recorded = await head(wrapper);
+  await commit(blitz, "dom.rs", "fix dom");
+  const [report] = (await landing.recordHeadMoves([blitz])).values();
+  assert.match(report?.failure ?? "", /wb git submodule sync blitz/u);
+  assert.equal(await head(wrapper), recorded);
+});
+
+test("an integration changing a patch record moves a clean submodule onto its baseline, and leaves newer commits for sync", async (context) => {
+  const { blitz, head, nested, record, recordElsewhere, wrapper } = await createPatchWrapper(context);
+  const follow = async (fromSha: string) => {
+    const result = await landing.recordIntegration(wrapper, { kind: "applied", mode: "fastForward", fromSha, toSha: await head(wrapper), warnings: [] });
+    return result.kind === "applied" ? result : assert.fail(`integration became ${result.kind}`);
+  };
+  const before = await head(wrapper);
+  const elsewhere = await recordElsewhere("other.rs", "other device work");
+  assert.deepEqual((await follow(before)).warnings, []);
+  assert.equal(await git(blitz, "rev-parse", "HEAD^{tree}"), elsewhere);
+  const moved = (await findDerivedBaseline(nested, await head(blitz)))!;
+  assert.equal(await isBaselineOf(nested, moved, await record()), true);
+  assert.equal(moved.unrecorded.length, 0);
+
+  await commit(blitz, "dom.rs", "local fix");
+  const local = await head(blitz);
+  const again = await head(wrapper);
+  await recordElsewhere("more.rs", "more device work");
+  const [warning] = (await follow(again)).warnings;
+  assert.match(warning ?? "", /blitz stays on its old patch.*wb git submodule sync blitz/u);
+  assert.equal(await head(blitz), local);
+});
+
+test("a pin record lands the replayed baseline as a bump, folding later pin records unless a patch landing builds on it", async (context) => {
+  const { blitz, head, nested, record, subjects, wrapper } = await createPatchWrapper(context);
+  await commit(blitz, "paint.rs", "add paint");
+  await landing.recordHeadMoves([blitz]);
+  /** A new upstream release, then the baseline replayed onto it the way an update session leaves it. */
+  const update = async (release: string) => {
+    const baseline = (await findDerivedBaseline(nested, await head(blitz)))!.baseline;
+    await git(blitz, "checkout", "-q", "main");
+    const pin = await commit(blitz, "release.rs", release);
+    await git(blitz, "checkout", "-q", "-B", "workbench/patch", pin);
+    await git(blitz, "-c", "user.name=Test", "cherry-pick", "--allow-empty", "--keep-redundant-commits", baseline);
+    assert.deepEqual(await landing.recordPatchPin(blitz), { checkout: wrapper, failure: null });
+    assert.equal((await record()).pin, pin);
+    assert.equal(await patchTree(nested, pin, (await record()).patch), await git(blitz, "rev-parse", "HEAD^{tree}"));
+  };
+  await update("release 2");
+  assert.deepEqual(await subjects(), ["bump blitz", "add paint", "add blitz"]);
+  await update("release 3");
+  assert.deepEqual(await subjects(), ["bump blitz", "add paint", "add blitz"], "a later pin record folds into the unpushed bump");
+  assert.match(await git(wrapper, "log", "-1", "--format=%b"), /- blitz: release 2\n- blitz: release 3/u);
+
+  await commit(blitz, "dom.rs", "fix dom");
+  await landing.recordHeadMoves([blitz]);
+  await update("release 4");
+  assert.deepEqual(await subjects(), ["bump blitz", "fix dom", "bump blitz", "add paint", "add blitz"],
+    "a patch landing after the bump builds on its patch, so the next pin record lands fresh");
 });
 
 test("a detached checkout reports why the pin was not recorded and stays where it was", async (context) => {

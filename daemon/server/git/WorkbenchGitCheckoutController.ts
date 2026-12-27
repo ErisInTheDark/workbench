@@ -32,7 +32,7 @@ interface Options {
   resolveRoot(projectId: string): Promise<string | null>;
   resolveIdentity: GitArcThreadIdentityResolver;
   readOwner(threadId: string): Promise<GitCheckoutOwner | null>;
-  transitions: Pick<ReturnType<typeof createWorktreeGitTransitions>, "read" | "run">;
+  transitions: Pick<ReturnType<typeof createWorktreeGitTransitions>, "read" | "run" | "runMany">;
   /** Catalogue a just-created worktree folder, returning its project. */
   discoverProject(rootPath: string): Promise<string | null>;
   /** Fetch the project's upstream now, sharing the background fetcher's per-repository fetch. */

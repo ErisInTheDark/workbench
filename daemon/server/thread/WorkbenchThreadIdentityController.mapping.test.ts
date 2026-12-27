@@ -298,6 +298,7 @@ test("thread Git resolves public and native callers to the same existing selecti
     transitions: {
       read: async (_root, operation) => operation(),
       run: async (_root, operation) => operation(),
+      runMany: async (_roots, operation) => operation(),
     },
     createThreadGit: async ({ threadId }) => {
       selected.push(threadId);
