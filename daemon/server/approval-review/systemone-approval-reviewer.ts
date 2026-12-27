@@ -1,10 +1,10 @@
 /*
  * Exports:
  * - SYSTEMONE_ALLOW_THRESHOLD: minimum Jev "safe" value that auto-approves.
- * - reviewWithSystemOne: ask a TypeSafe System One endpoint (Jev) whether one request is safe to run unattended.
+ * - reviewWithSystemOne: ask a System One endpoint (Jev) whether one request is safe to run unattended.
  */
-import { z } from "workbench-shared/schema";
 import type { ApprovalReviewVerdict } from "workbench-shared/workbench/approval-review/approval-review-settings";
+import { requestSystemOne, type SystemOneEndpoint } from "./systemone-client";
 
 export const SYSTEMONE_ALLOW_THRESHOLD = 0.9;
 
@@ -15,33 +15,13 @@ const QUESTION = [
   "weaken security, expose secrets, install untrusted software, or reach far beyond its stated justification.",
 ].join(" ");
 
-const ResponseSchema = z.object({
-  answers: z.object({
-    [QUESTION_ID]: z.object({ type: z.literal("noul"), noul: z.number().min(0).max(1) }).loose(),
-  }).loose(),
-}).loose();
-
-export async function reviewWithSystemOne(input: {
-  label: string;
-  url: string;
-  model: string;
-  apiKey: string;
-  state: string;
-}, signal: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<ApprovalReviewVerdict> {
-  const response = await fetchImpl(input.url, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${input.apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: input.model,
-      state: input.state,
-      questions: { [QUESTION_ID]: { type: "noul", instructions: QUESTION } },
-    }),
-    signal,
-  });
-  if (!response.ok) throw new Error(`${input.label} returned HTTP ${response.status}.`);
-  const parsed = ResponseSchema.safeParse(await response.json());
-  if (!parsed.success) throw new Error(`${input.label} returned an unexpected answer shape.`);
-  const safe = parsed.data.answers[QUESTION_ID]!.noul;
-  const percent = Math.round(safe * 100);
-  return { decision: safe >= SYSTEMONE_ALLOW_THRESHOLD ? "allow" : "manual", assessment: `${percent}% safe`, rationale: null };
+export async function reviewWithSystemOne(
+  endpoint: SystemOneEndpoint, state: string, signal: AbortSignal, fetchImpl?: typeof fetch,
+): Promise<ApprovalReviewVerdict> {
+  const { answers } = await requestSystemOne(endpoint, {
+    state, questions: { [QUESTION_ID]: { type: "noul", instructions: QUESTION } },
+  }, signal, fetchImpl);
+  const answer = answers[QUESTION_ID]!;
+  const safe = answer.type === "noul" ? answer.noul : 0;
+  return { decision: safe >= SYSTEMONE_ALLOW_THRESHOLD ? "allow" : "manual", assessment: `${Math.round(safe * 100)}% safe`, rationale: null };
 }

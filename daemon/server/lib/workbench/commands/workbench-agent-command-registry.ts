@@ -36,6 +36,7 @@ import { WORKBENCH_TASK_SLICE_COMMANDS } from "./task-slice-command-definition";
 import { WORKBENCH_VIS_COMMANDS } from "./vis-command-definitions";
 import { WORKBENCH_WEB_COMMANDS } from "./web-command-definitions";
 import { WORKBENCH_HTML_COMMANDS } from "./html-command-definitions";
+import { WORKBENCH_CLASSIFY_COMMANDS } from "./classify-command-definition";
 import {
   getWorkbenchAgentCommandToolName,
   type WorkbenchAgentCommandDefinition,
@@ -68,6 +69,7 @@ const WORKBENCH_AGENT_COMMANDS: readonly WorkbenchAgentCommandDefinition[] = Obj
   ...WORKBENCH_GIT_REPO_COMMANDS,
   ...WORKBENCH_WEB_COMMANDS,
   ...WORKBENCH_HTML_COMMANDS,
+  ...WORKBENCH_CLASSIFY_COMMANDS,
   ...WORKBENCH_BROWSE_COMMANDS,
   ...WORKBENCH_LIVE_SCENARIO_COMMANDS,
   ...WORKBENCH_STORE_COMMANDS,

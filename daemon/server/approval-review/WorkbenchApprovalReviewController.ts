@@ -1,8 +1,9 @@
 /*
  * Exports:
  * - formatApprovalReviewState: describe one approval subject as reviewer input.
- * - WorkbenchApprovalReviewOptions: database, credential, model catalogue and provider reviewer ports.
- * - default WorkbenchApprovalReviewController: own the selected auto-approve reviewer, its sealed secrets, availability and dispatch.
+ * - WorkbenchApprovalReviewOptions: database, credential and provider reviewer ports.
+ * - default WorkbenchApprovalReviewController: own the selected auto-approve reviewer, its sealed secrets, availability and dispatch,
+ *   and typed classification through the Jev reviewers' credentials.
  */
 import os from "node:os";
 import { logProcess, type ProcessLogEntry, type ProcessLogPort } from "workbench-shared/process/process-log";
@@ -19,8 +20,8 @@ import {
 } from "workbench-shared/database/workbench-database-statements";
 import { approvalReviewSecrets, approvalReviewSelection } from "../lib/workbench/database/schema/approval-review-schema";
 import { deriveProjectStoreKey, openProjectStoreValue, sealProjectStoreValue } from "../store/project-store-crypto";
-import ReviewerModelCatalogue from "./ReviewerModelCatalogue";
 import { reviewWithSystemOne } from "./systemone-approval-reviewer";
+import { requestSystemOne, type SystemOneEndpoint, type SystemOneQuestions, type SystemOneResult, type SystemOneState } from "./systemone-client";
 
 export interface WorkbenchApprovalReviewOptions {
   database: {
@@ -28,13 +29,12 @@ export interface WorkbenchApprovalReviewOptions {
     query<Row extends WorkbenchDatabaseRow>(statement: WorkbenchDatabaseQuery<Row>): Promise<Row[]>;
   };
   readDeviceIdentity(): Promise<string>;
-  readOpenCodeApiKey(): Promise<string | null>;
+  readOpenCodeGoKey(): Promise<string | null>;
   /** The installed Codex provider's reviewer, or null when Codex is not installed. */
   codexReviewer(): {
     availability(): Promise<ApprovalReviewerAvailability>;
     review(state: string, signal: AbortSignal): Promise<ApprovalReviewVerdict>;
   } | null;
-  catalogue?: ReviewerModelCatalogue;
   fetch?: typeof fetch;
   user?: () => string;
   /** Receives availability check failures, which the snapshot reports only as short reasons. */
@@ -43,8 +43,6 @@ export interface WorkbenchApprovalReviewOptions {
 
 // Secrets are sealed with the project-store cipher, bound to this device, OS user and this settings scope.
 const SECRET_SCOPE = "approval-review";
-// OpenCode's own client sends this key when signed out; Zen then serves only its free models.
-const ZEN_ANONYMOUS_KEY = "public";
 
 function sanitize(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).replace(/\p{Cc}/gu, "?").slice(0, 200);
@@ -89,11 +87,8 @@ export function formatApprovalReviewState(subject: WorkbenchApprovalSubject) {
 
 export default class WorkbenchApprovalReviewController {
   #secret: Promise<Buffer> | null = null;
-  private readonly catalogue: ReviewerModelCatalogue;
 
-  constructor(private readonly options: WorkbenchApprovalReviewOptions) {
-    this.catalogue = options.catalogue ?? new ReviewerModelCatalogue({ fetch: options.fetch });
-  }
+  constructor(private readonly options: WorkbenchApprovalReviewOptions) {}
 
   async read(): Promise<ApprovalReviewSettingsSnapshot> {
     const [selected, secrets] = await Promise.all([this.readSelected(), this.readSecrets()]);
@@ -119,36 +114,25 @@ export default class WorkbenchApprovalReviewController {
         return { ready: false, detail: "Couldn't read your Codex account" };
       }
     }
-    let apiKey: string | null;
+    let endpoint: SystemOneEndpoint | null;
     try {
-      apiKey = await this.apiKey(id, secrets);
+      endpoint = await this.systemOneEndpoint(id, secrets);
     } catch (error) {
       this.log({ source: "APPROVAL", subject: "reviewer opencode credentials", status: "unavailable", error: sanitize(error) });
       return { ready: false, detail: "OpenCode login is unreadable" };
     }
-    if (!apiKey) {
-      return definition.credential === "workbench-secret"
-        ? { ready: false, detail: "Needs a key" }
-        : { ready: false, detail: "Run opencode auth login" };
-    }
-    try {
-      return await this.catalogue.resolve(definition.model, apiKey)
-        ? { ready: true, detail: null }
-        : { ready: false, detail: "Not offered right now" };
-    } catch (error) {
-      this.log({ source: "APPROVAL", subject: `reviewer ${definition.label} model list`, status: "failed", error: sanitize(error) });
-      return { ready: false, detail: "Couldn't reach OpenCode Zen" };
-    }
+    if (endpoint) return { ready: true, detail: null };
+    return definition.credential === "workbench-secret"
+      ? { ready: false, detail: "Needs a key" }
+      : { ready: false, detail: "Connect OpenCode Go in opencode" };
   }
 
-  /** The credential a System One reviewer sends; Zen's free tier falls back to its anonymous key. */
-  private async apiKey(id: ApprovalReviewerId, secrets: ReadonlyMap<ApprovalReviewerId, string>) {
-    switch (APPROVAL_REVIEWERS[id].credential) {
-      case "workbench-secret": return secrets.get(id) ?? null;
-      case "opencode-auth": return await this.options.readOpenCodeApiKey();
-      case "opencode-public": return await this.options.readOpenCodeApiKey() ?? ZEN_ANONYMOUS_KEY;
-      case "codex-login": return null;
-    }
+  /** Where a System One reviewer's requests go, or null for Codex and reviewers without a credential. */
+  private async systemOneEndpoint(id: ApprovalReviewerId, secrets: ReadonlyMap<ApprovalReviewerId, string>): Promise<SystemOneEndpoint | null> {
+    const definition = APPROVAL_REVIEWERS[id];
+    if (definition.transport !== "systemone") return null;
+    const apiKey = definition.credential === "workbench-secret" ? secrets.get(id) ?? null : await this.options.readOpenCodeGoKey();
+    return apiKey ? { label: definition.label, url: definition.url, model: definition.model, apiKey } : null;
   }
 
   async update(input: ApprovalReviewSettingsUpdate): Promise<ApprovalReviewSettingsSnapshot> {
@@ -187,11 +171,23 @@ export default class WorkbenchApprovalReviewController {
       if (!reviewer) throw new Error("Codex is not installed, so Codex auto-review is unavailable.");
       return await reviewer.review(state, signal);
     }
-    const apiKey = await this.apiKey(id, await this.readSecrets());
-    if (!apiKey) throw new Error(`${definition.label} has no usable credential.`);
-    const model = await this.catalogue.resolve(definition.model, apiKey);
-    if (!model) throw new Error(`${definition.label} is not offered right now.`);
-    return await reviewWithSystemOne({ label: definition.label, url: definition.url, model, apiKey, state }, signal, this.options.fetch);
+    const endpoint = await this.systemOneEndpoint(id, await this.readSecrets());
+    if (!endpoint) throw new Error(`${definition.label} has no usable credential.`);
+    return await reviewWithSystemOne(endpoint, state, signal, this.options.fetch);
+  }
+
+  /**
+   * Ask the selected Jev reviewer, else the first Jev reviewer with a credential, typed questions about one state.
+   * Codex is never used: it answers in prose, not typed probabilities.
+   */
+  async classify(request: { state: SystemOneState; questions: SystemOneQuestions }, signal: AbortSignal): Promise<SystemOneResult> {
+    const [selected, secrets] = await Promise.all([this.readSelected(), this.readSecrets()]);
+    const candidates = [...ApprovalReviewerIdSchema.options].sort((a, b) => Number(b === selected) - Number(a === selected));
+    for (const id of candidates) {
+      const endpoint = await this.systemOneEndpoint(id, secrets);
+      if (endpoint) return await requestSystemOne(endpoint, request, signal, this.options.fetch);
+    }
+    throw new Error("No Jev reviewer has a usable credential. Add a TypeSafe key or connect OpenCode Go in auto-approve settings.");
   }
 
   private log(entry: ProcessLogEntry) {

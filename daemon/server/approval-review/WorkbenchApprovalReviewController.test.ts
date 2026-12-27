@@ -1,6 +1,6 @@
 /*
  * No production exports. Tests protect reviewer settings and dispatch: sealed keys stay device-bound,
- * and a review only runs with a selected, usable reviewer.
+ * a review only runs with a selected, usable reviewer, and classification only reaches Jev reviewers.
  */
 import assert from "node:assert/strict";
 import { plainProcessLog } from "workbench-shared/process/process-log";
@@ -36,7 +36,7 @@ function setup(overrides: Partial<WorkbenchApprovalReviewOptions> = {}) {
     })(),
   };
   const create = (options: Partial<WorkbenchApprovalReviewOptions> = {}) => new WorkbenchApprovalReviewController({
-    database: port, readDeviceIdentity: async () => "device-a", readOpenCodeApiKey: async () => null,
+    database: port, readDeviceIdentity: async () => "device-a", readOpenCodeGoKey: async () => null,
     codexReviewer: () => null, user: () => "chiri", log: entry => { warnings.push(plainProcessLog(entry)); },
     fetch: (async () => { throw new Error("offline in tests"); }) as unknown as typeof fetch,
     ...overrides, ...options,
@@ -57,7 +57,7 @@ test("a saved key survives owner replacement, is never stored in plain text, and
     assert.equal(elsewhere.reviewers.find(reviewer => reviewer.id === "typesafe-jev")?.ready, false);
     await create().update({ secrets: { "typesafe-jev": null } });
     assert.equal((await create().read()).reviewers.find(reviewer => reviewer.id === "typesafe-jev")?.secret, null);
-    await assert.rejects(create().update({ secrets: { "zen-jev": "nope" } }), /Workbench-held key/u);
+    await assert.rejects(create().update({ secrets: { "opencode-go-jev": "nope" } }), /Workbench-held key/u);
   } finally { close(); }
 });
 
@@ -66,18 +66,12 @@ test("reviews go to the selected reviewer and refuse without a selection or usab
   try {
     await assert.rejects(create().review(subject, new AbortController().signal), /No auto-approve reviewer/u);
 
-    await create().update({ selected: "zen-jev" });
+    await create().update({ selected: "opencode-go-jev" });
     await assert.rejects(create().review(subject, new AbortController().signal), /no usable credential/u);
     const sent: string[] = [];
-    const zen = create({
-      readOpenCodeApiKey: async () => "oc-key",
-      fetch: (async (url: string, init: RequestInit) => {
-        sent.push(`${url} ${(init.headers as Record<string, string>).Authorization}`);
-        return new Response(JSON.stringify({ answers: { safe_unattended: { type: "noul", noul: 0.2 } } }));
-      }) as unknown as typeof fetch,
-    });
-    assert.equal((await zen.review(subject, new AbortController().signal)).decision, "manual");
-    assert.deepEqual(sent, ["https://opencode.ai/zen/v1/systemone Bearer oc-key"]);
+    const go = create({ readOpenCodeGoKey: async () => "go-key", fetch: jevFetch(sent, { safe_unattended: { type: "noul", noul: 0.2 } }) });
+    assert.equal((await go.review(subject, new AbortController().signal)).decision, "manual");
+    assert.deepEqual(sent, ["https://opencode.ai/inference/go/systemone/v1/systemone Bearer go-key jev-1.16"]);
 
     await create().update({ selected: "codex-auto-review" });
     await assert.rejects(create().review(subject, new AbortController().signal), /Codex is not installed/u);
@@ -91,28 +85,36 @@ test("reviews go to the selected reviewer and refuse without a selection or usab
   } finally { close(); }
 });
 
-function zenFetch(models: readonly string[], sent: string[]) {
+function jevFetch(sent: string[], answers: object) {
   return (async (url: string, init: RequestInit) => {
-    sent.push(`${url} ${(init.headers as Record<string, string>).Authorization}${init.body ? ` ${JSON.parse(String(init.body)).model}` : ""}`);
-    return url.endsWith("/models")
-      ? new Response(JSON.stringify({ data: models.map(id => ({ id })) }))
-      : new Response(JSON.stringify({ answers: { safe_unattended: { type: "noul", noul: 0.95 } } }));
+    sent.push(`${url} ${(init.headers as Record<string, string>).Authorization} ${JSON.parse(String(init.body)).model}`);
+    return new Response(JSON.stringify({ model: "jev-test", answers }));
   }) as unknown as typeof fetch;
 }
 
-test("free Zen Jev works signed out with the catalogue's free model, and is unavailable when Zen lists none", async () => {
+const greeting = { state: "hi there", questions: { greeting: { type: "noul" as const, instructions: "Is this a greeting?" } } };
+
+test("classification uses the selected Jev reviewer, else the first Jev reviewer with a credential, never Codex", async () => {
   const { create, close } = setup();
   try {
-    await create().update({ selected: "zen-jev-free" });
-    const sent: string[] = [];
-    const signedOut = create({ fetch: zenFetch(["jev-latest", "jev-latest-free"], sent) });
-    assert.deepEqual((await signedOut.read()).reviewers.find(reviewer => reviewer.id === "zen-jev-free"), { id: "zen-jev-free", ready: true, detail: null });
-    assert.equal((await signedOut.review(subject, new AbortController().signal)).decision, "allow");
-    assert.ok(sent.includes("https://opencode.ai/zen/v1/systemone Bearer public jev-latest-free"));
+    await assert.rejects(create().classify(greeting, new AbortController().signal), /No Jev reviewer/u);
 
-    const withdrawn = create({ fetch: zenFetch(["jev-latest"], []) });
-    assert.equal((await withdrawn.read()).reviewers.find(reviewer => reviewer.id === "zen-jev-free")?.ready, false);
-    await assert.rejects(withdrawn.review(subject, new AbortController().signal), /not offered/u);
+    await create().update({ selected: "codex-auto-review", secrets: { "typesafe-jev": "ts-key" } });
+    const sent: string[] = [];
+    const codexSelected = create({ readOpenCodeGoKey: async () => "go-key", fetch: jevFetch(sent, { greeting: { type: "noul", noul: 0.97 } }) });
+    assert.deepEqual(await codexSelected.classify(greeting, new AbortController().signal), {
+      model: "jev-test", answers: { greeting: { type: "noul", noul: 0.97 } },
+    });
+    assert.deepEqual(sent, ["https://api.typesafe.ai/v1/systemone Bearer ts-key jev-latest"]);
+
+    await create().update({ selected: "opencode-go-jev" });
+    const preferred: string[] = [];
+    await create({ readOpenCodeGoKey: async () => "go-key", fetch: jevFetch(preferred, { greeting: { type: "noul", noul: 0.97 } }) })
+      .classify(greeting, new AbortController().signal);
+    assert.deepEqual(preferred, ["https://opencode.ai/inference/go/systemone/v1/systemone Bearer go-key jev-1.16"]);
+
+    const mismatched = create({ fetch: jevFetch([], { greeting: { type: "score", score: 1, confidence: 0.5 } }) });
+    await assert.rejects(mismatched.classify(greeting, new AbortController().signal), /unexpected answer shape/u);
   } finally { close(); }
 });
 
@@ -120,7 +122,7 @@ test("provider and credential failures read as unavailable reviewers and are rep
   const { create, warnings, close } = setup();
   try {
     const snapshot = await create({
-      readOpenCodeApiKey: async () => { throw new Error("bad auth.json"); },
+      readOpenCodeGoKey: async () => { throw new Error("bad auth.json"); },
       codexReviewer: () => ({
         availability: async () => { throw new Error("app server down"); },
         review: async () => ({ decision: "manual", assessment: "unused", rationale: null }),

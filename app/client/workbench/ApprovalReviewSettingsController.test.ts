@@ -12,7 +12,7 @@ function settings(selected: ApprovalReviewSettingsSnapshot["selected"], typesafe
     selected,
     reviewers: [
       { id: "typesafe-jev", ready: typesafeReady, detail: typesafeReady ? null : "Needs a key", secret: typesafeReady ? "key" : null },
-      { id: "zen-jev", ready: false, detail: "Run opencode auth login" },
+      { id: "opencode-go-jev", ready: false, detail: "Connect OpenCode Go in opencode" },
       { id: "codex-auto-review", ready: true, detail: null },
     ],
   };
@@ -42,7 +42,7 @@ test("a stale read never overwrites a newer save, and a failed save keeps the la
   assert.equal(controller.getSnapshot().settings?.selected, "typesafe-jev");
 
   failUpdate = true;
-  await controller.select("zen-jev");
+  await controller.select("opencode-go-jev");
   assert.equal(controller.getSnapshot().settings?.selected, "typesafe-jev");
   assert.match(controller.getSnapshot().error, /daemon offline/u);
   assert.equal(controller.getSnapshot().busy, false);

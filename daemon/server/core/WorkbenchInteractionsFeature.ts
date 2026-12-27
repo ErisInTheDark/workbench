@@ -15,7 +15,7 @@ import type WorkbenchGitArcFeature from "../git/WorkbenchGitArcFeature";
 import { DEFAULT_APPROVAL_MODE, resolveApprovalMode } from "workbench-shared/workbench/approval-review/approval-mode";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { isManagedSubagent, type ThreadRuntime } from "workbench-shared/workbench/thread/thread-state";
-import { readOpenCodeApiKey } from "../approval-review/opencode-auth-credential";
+import { readOpenCodeGoKey } from "../approval-review/opencode-auth-credential";
 import WorkbenchApprovalReviewController from "../approval-review/WorkbenchApprovalReviewController";
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon-runtime-objects";
@@ -108,7 +108,7 @@ export default class WorkbenchInteractionsFeature {
     const approvalReview = this.approvalReview = new WorkbenchApprovalReviewController({
       database: ports.database,
       readDeviceIdentity,
-      readOpenCodeApiKey: () => readOpenCodeApiKey(),
+      readOpenCodeGoKey: () => readOpenCodeGoKey(),
       codexReviewer: () => installedProviderKeys.includes("codex") ? lookup.provider("codex").approvalReview ?? null : null,
     });
     const approvals = this.approvals = new WorkbenchApprovalController({

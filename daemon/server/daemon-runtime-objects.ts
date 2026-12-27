@@ -261,6 +261,8 @@ export interface DaemonRuntimeObjects {
   /** Routes the user's answers to questionnaires, approvals and permission asks; personal agents answer through it too. */
   questionnaireResponses: import("./interactions/WorkbenchQuestionnaireResponseController").default;
   approvals: import("./interactions/WorkbenchApprovalController").default;
+  /** The auto-approve reviewer settings, whose Jev credentials also serve `wb classify`. */
+  approvalReview: Pick<import("./approval-review/WorkbenchApprovalReviewController").default, "classify">;
   /** Standing permissions each thread holds from the user's Always answers. */
   threadGrants: import("./core/WorkbenchThreadFactsFeature").default["grants"];
   /** Durable create-and-first-message launches of new threads. */

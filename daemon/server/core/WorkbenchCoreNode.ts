@@ -700,6 +700,7 @@ function createWorkbenchCoreFeature(
   const registrations: Pick<DaemonRuntimeObjects, typeof WORKBENCH_CORE_FEATURE_KEYS[number]> = {
     agentContext,
     approvals,
+    approvalReview,
     voiceSettings,
     browseSessionCleanup, daemonRequests, gitArc, gitPeer, branchPositions, harnesses, mcpServers, messages, modules, network, projectCatalog, projectSnapshot, projectStore, questionnaires, stats, subagents, subagentQueues: queues, threadGit, threadState: threadStateFeature, threadActions, threadInbox: inbox, threadSkills: facts.skills, threadTodos: facts.todos, backgroundQuestionnaires: facts.backgroundQuestionnaires, taskSlices, threadWorkflow, threadWorkflowSettings, threadInstructions, transcriptReader, transcriptReconciliation,
     vis,
@@ -768,7 +769,7 @@ function createWorkbenchCoreFeature(
       }));
       void startAutoResume();
       // The sweep settles turns a previous daemon left running without passing through provider observation.
-      if (coldStart) void turnSettlement.startColdSweep().finally(startAutoResume);
+      if (coldStart) void turnSettlement.startColdSweep().finally(() => { void startAutoResume(); });
       void compaction.retireStrandedBefore(generationStartedAt);
       void busyThreads.start();
       gitRuntime.start();

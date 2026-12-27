@@ -70,6 +70,7 @@ import WorkbenchRemoteCallController from "../network/WorkbenchRemoteCallControl
 import { formatUntrustedRemoteOutput } from "../network/network-untrusted-output";
 import { WorkbenchNetworkRequestSchema } from "../lib/workbench/commands/network-command-definitions";
 import { WebCommandRequestSchema } from "../lib/workbench/commands/web-command-definitions";
+import { ClassifyCommandRequestSchema } from "../lib/workbench/commands/classify-command-definition";
 import { HtmlCommandRequestSchema } from "../lib/workbench/commands/html-command-definitions";
 import { WorkbenchReloadOwnershipRequestSchema } from "../lib/workbench/commands/reload-command-definitions";
 import { nativeSidecarStale, type NativeSidecarArtifact } from "workbench-shared/native/native-sidecar-artifact";
@@ -966,6 +967,10 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
         const threadId = request.threadId ? (await nativeTarget(request.threadId, request.cwd)).identity.threadId : null;
         return await toolResultResponse(signal, async () => await build.get("html").execute({ ...request, threadId }, signal));
       },
+      executeClassifyRequest: async (body, signal) => await toolResultResponse(signal, async () => {
+        const result = await build.get("approvalReview").classify(ClassifyCommandRequestSchema.parse(body), signal);
+        return { text: `model ${result.model ?? "unknown"}\n${JSON.stringify(result.answers)}`, structuredContent: result };
+      }),
       readLocalCapabilities: () => settings.readLocalCapabilities(),
       hydrateRepoPath: async (absolutePath, signal) => await repo.hydrate(absolutePath, signal),
       executeSkillRequest: async (body, signal) => {
@@ -1197,7 +1202,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
   description: "Reload shared wb CLI and MCP command execution without replacing core state.",
   lifecycle: "atomic",
   provides: ["agentCommand"],
-  requires: ["approvals", "backgroundQuestionnaires","daemonRequests", "database", "gitArc", "harnesses", "html", "launches", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaireResponses", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadActions", "threadInbox", "threadGit", "threadGrants", "threadHandoffs", "threadInstructions", "threadRuntime", "threadSkills", "threadState", "threadSummaries", "threadTodos", "threadWorkflow", "threadWorkflowSettings", "toolGuards", "transcript", "transcriptIdentity", "threadIdentity", "vis", "web", "workspaceSearch"],
+  requires: ["approvalReview", "approvals", "backgroundQuestionnaires","daemonRequests", "database", "gitArc", "harnesses", "html", "launches", "mcpServers", "messages", "network", "repo", "projectCatalog", "projectStore", "questionnaireResponses", "questionnaires", "reloadDirt", "stats", "subagents", "subagentQueues", "taskSlices", "threadActions", "threadInbox", "threadGit", "threadGrants", "threadHandoffs", "threadInstructions", "threadRuntime", "threadSkills", "threadState", "threadSummaries", "threadTodos", "threadWorkflow", "threadWorkflowSettings", "toolGuards", "transcript", "transcriptIdentity", "threadIdentity", "vis", "web", "workspaceSearch"],
   safeAll: true,
   scope: "server:commands",
 });

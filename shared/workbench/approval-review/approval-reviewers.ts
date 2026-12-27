@@ -2,27 +2,23 @@
  * Exports:
  * - ApprovalReviewerIdSchema/ApprovalReviewerId: registered auto-approve reviewer identities.
  * - ApprovalReviewerCredential: where a reviewer's credential comes from.
- * - ApprovalReviewerModel: fixed model id, or a catalogue lookup for models whose ids change.
  * - ApprovalReviewerDefinition: endpoint, model and credential source for one reviewer.
  * - APPROVAL_REVIEWERS: registry of auto-approve reviewers; add endpoints here.
  */
 import { z } from "workbench-shared/schema";
 
-export const ApprovalReviewerIdSchema = z.enum(["typesafe-jev", "zen-jev", "zen-jev-free", "codex-auto-review"]);
+export const ApprovalReviewerIdSchema = z.enum(["typesafe-jev", "opencode-go-jev", "codex-auto-review"]);
 export type ApprovalReviewerId = z.infer<typeof ApprovalReviewerIdSchema>;
 
 /**
  * `workbench-secret`: key stored encrypted by Workbench.
- * `opencode-auth`: the OpenCode Zen login. `opencode-public`: the Zen login when present, else Zen's anonymous free tier.
+ * `opencode-go`: the OpenCode Go key in OpenCode's own credential store.
  * `codex-login`: the installed Codex provider's ChatGPT login.
  */
-export type ApprovalReviewerCredential = "workbench-secret" | "opencode-auth" | "opencode-public" | "codex-login";
-
-/** A catalogue lookup picks the first listed model id matching `pattern`; the reviewer is unavailable when none does. */
-export type ApprovalReviewerModel = string | { catalogue: string; pattern: RegExp };
+export type ApprovalReviewerCredential = "workbench-secret" | "opencode-go" | "codex-login";
 
 export type ApprovalReviewerDefinition =
-  | { label: string; transport: "systemone"; url: string; model: ApprovalReviewerModel; credential: "workbench-secret" | "opencode-auth" | "opencode-public" }
+  | { label: string; transport: "systemone"; url: string; model: string; credential: "workbench-secret" | "opencode-go" }
   | { label: string; transport: "codex"; model: string; credential: "codex-login" };
 
 export const APPROVAL_REVIEWERS = {
@@ -33,19 +29,12 @@ export const APPROVAL_REVIEWERS = {
     model: "jev-latest",
     credential: "workbench-secret",
   },
-  "zen-jev": {
-    label: "Jev via OpenCode Zen",
+  "opencode-go-jev": {
+    label: "Jev via OpenCode Go",
     transport: "systemone",
-    url: "https://opencode.ai/zen/v1/systemone",
-    model: "jev-1.13",
-    credential: "opencode-auth",
-  },
-  "zen-jev-free": {
-    label: "Jev free via OpenCode Zen",
-    transport: "systemone",
-    url: "https://opencode.ai/zen/v1/systemone",
-    model: { catalogue: "https://opencode.ai/zen/v1/models", pattern: /^jev(?:-.*)?-free$/u },
-    credential: "opencode-public",
+    url: "https://opencode.ai/inference/go/systemone/v1/systemone",
+    model: "jev-1.16",
+    credential: "opencode-go",
   },
   "codex-auto-review": {
     label: "Codex auto-review",

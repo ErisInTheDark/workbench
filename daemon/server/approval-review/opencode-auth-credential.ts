@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - readOpenCodeApiKey: read the OpenCode Zen API key from OpenCode's own credential store, or null when it has none.
+ * - readOpenCodeGoKey: read the OpenCode Go API key from OpenCode's own credential store, or null when it has none.
  */
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -16,7 +16,7 @@ function authFilePath(environment: NodeJS.ProcessEnv) {
 const AuthFileSchema = z.record(z.string(), z.unknown());
 const ApiAuthSchema = z.object({ type: z.literal("api"), key: z.string().min(1) }).loose();
 
-export async function readOpenCodeApiKey(environment: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+export async function readOpenCodeGoKey(environment: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   let raw = environment.OPENCODE_AUTH_CONTENT;
   if (!raw) {
     try {
@@ -28,6 +28,6 @@ export async function readOpenCodeApiKey(environment: NodeJS.ProcessEnv = proces
   }
   const parsed = AuthFileSchema.safeParse(JSON.parse(raw) as unknown);
   if (!parsed.success) throw new Error("OpenCode's credential file is not a JSON object.");
-  const entry = ApiAuthSchema.safeParse(parsed.data.opencode);
+  const entry = ApiAuthSchema.safeParse(parsed.data["opencode-go"]);
   return entry.success ? entry.data.key : null;
 }

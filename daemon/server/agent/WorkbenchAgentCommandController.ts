@@ -97,6 +97,8 @@ interface WorkbenchAgentDirectPort {
   executeWebRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   /** `wb html` outlines, text searches and section reads. */
   executeHtmlRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
+  /** `wb classify` typed judgments. */
+  executeClassifyRequest?: (body: object, signal: AbortSignal) => Promise<Response>;
   /** Live local capability settings deciding which capability-gated commands the CLI offers. */
   readLocalCapabilities?: () => Promise<WorkbenchLocalCapabilitySettings>;
   /** Bulk-fetches a virtual repository subtree before wb rg walks it; other paths are ignored. */
@@ -517,6 +519,10 @@ export default class WorkbenchAgentCommandController {
     if (request.path === "/internal/html" && request.body) {
       if (!this.direct.executeHtmlRequest) throw new Error("Html tools are not configured.");
       return await this.direct.executeHtmlRequest(request.body, signal);
+    }
+    if (request.path === "/internal/classify" && request.body) {
+      if (!this.direct.executeClassifyRequest) throw new Error("Classification is not configured.");
+      return await this.direct.executeClassifyRequest(request.body, signal);
     }
     if (request.path === "/internal/tokens" && request.body) {
       if (!this.direct.executeTokenCount) throw new Error("Token counting is not configured.");
