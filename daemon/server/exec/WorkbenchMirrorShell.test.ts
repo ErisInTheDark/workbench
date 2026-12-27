@@ -1,7 +1,7 @@
 /*
  * Exports: none. Protect a mirrored thread's routed shell end to end over a relay that carries no cancellation: content
- * reaches the peer before the command, output follows live, changes come back, and stopping the call stops the peer's
- * command, which only its own thread may stop.
+ * reaches the peer before the command, output follows live, changes come back (each changed member submodule's through
+ * that member), and stopping the call stops the peer's command, which only its own thread may stop.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -25,14 +25,23 @@ const abandoned = (signal: AbortSignal) => new Promise<never>((_resolve, reject)
   signal.addEventListener("abort", () => reject(signal.reason), { once: true });
 });
 
-function setup(execute: Execute) {
+/** Member replicas the peer holds for the thread; each one's send id ends in its index. */
+type Members = Array<{ path: string; root: string; changed: boolean; pulled?: Error | { path: string; reason: string } }>;
+
+function setup(execute: Execute, members: Members = []) {
   const events: string[] = [];
   const runIds: string[] = [];
+  const memberSend = (index: number) => `00000000-0000-4000-8000-00000000010${index}`;
   const runs = new WorkbenchMirrorShellRuns({
     mirrors: {
       replicaRoot: async () => "/peer/workbench",
+      replicaSubmodules: async () => members.map(({ path, root }) => ({ path, root })),
       snapshot: async () => { events.push("snapshot"); return "tree"; },
-      exportPullBack: async () => ({ sendId, sendRef: "ref", commit: "c", paths: 1 }),
+      exportPullBack: async (root) => {
+        const index = members.findIndex(member => member.root === root);
+        if (index < 0) return { sendId, sendRef: "ref", commit: "c", paths: 1 };
+        return members[index]!.changed ? { sendId: memberSend(index), sendRef: "ref", commit: "c", paths: 1 } : null;
+      },
     },
     execute,
   });
@@ -44,7 +53,12 @@ function setup(execute: Execute) {
         shell: "bash", platform: "linux",
       }),
       barrier: async () => { events.push("barrier"); },
-      pullBack: async (_thread, _root, pulled) => { events.push(`pull ${pulled}`); return { written: 1, kept: [] }; },
+      pullBack: async (_thread, _root, pulled, submodule) => {
+        events.push(`pull ${pulled}${submodule ? ` ${submodule}` : ""}`);
+        const member = members.find(item => item.path === submodule);
+        if (member?.pulled instanceof Error) throw member.pulled;
+        return { written: 1, kept: member?.pulled ? [member.pulled] : [] };
+      },
     },
     // The relay forwards no cancellation: the peer side always runs on, only the local wait gives up.
     call: async (_caller, _daemonId, call: RemoteCall, signal) => {
@@ -99,6 +113,19 @@ test("a routed command runs after its content arrives, streams output as it prin
   assert.match(finished.stdout, /^one\ntwo\n\[ran on server in [^\]]+app\]\n\[brought back 1 changed file\]\n$/u);
   assert.deepEqual(events.filter(event => event !== "snapshot").map(event => event.split(" ")[0]), ["barrier", "run", "pull"]);
   assert.ok(events.includes(`pull ${sendId}`));
+});
+
+test("a routed command brings back each submodule it changed through that member, reporting one that stayed", async () => {
+  const { events, route } = setup(async input => ({ exitCode: 0, stdout: "", stderr: "", shell: "bash", cwd: input.cwd }), [
+    { path: "public", root: "/peer/workbench/public", changed: true, pulled: { path: "src/api.ts", reason: "changed here while the command ran" } },
+    { path: "docs", root: "/peer/workbench/docs", changed: false },
+    { path: "vendor/blitz", root: "/peer/workbench/vendor/blitz", changed: true, pulled: new Error("gone") },
+  ]);
+  const finished = await (await route()).execute(new AbortController().signal);
+  assert.deepEqual(events.filter(event => event.startsWith("pull")), [
+    `pull ${sendId}`, "pull 00000000-0000-4000-8000-000000000100 public", "pull 00000000-0000-4000-8000-000000000102 vendor/blitz",
+  ]);
+  assert.match(finished.stdout, /\[brought back 2 changed files\]\n\[kept local public\/src\/api\.ts: changed here while the command ran\]\n\[the command's changes in vendor\/blitz stayed on server: gone\]\n$/u);
 });
 
 test("stopping the call stops the peer's command, which no other thread can stop", async () => {

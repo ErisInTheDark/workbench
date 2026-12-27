@@ -2,7 +2,7 @@
  * Exports:
  * - WorkbenchMirrorShellRoute: one routed shell call: what its transcript shows, and how it runs on the peer.
  * - WorkbenchMirrorShellRuns: the peer's side: run a mirrored thread's command in its replica folder, follow its output
- *   for the source, stop it, and pack what it changed for the source to pull back.
+ *   for the source, stop it, and pack what it changed there and in each member submodule for the source to pull back.
  * - default WorkbenchMirrorShell: the source's side: route a mirrored thread's shell call to its peer: bring its
  *   content there first, run it, follow the output live, stop it with the call, and pull its changes back.
  */
@@ -105,15 +105,24 @@ export default class WorkbenchMirrorShell {
       await followed;
     }
     const notes = [`[ran on ${peer.hostname} in ${result.cwd}]`];
-    if (result.pullBack) {
+    const pulls = [
+      ...result.pullBack ? [{ submodule: null, sendId: result.pullBack.sendId }] : [],
+      ...(result.submodules ?? []).map(member => ({ submodule: member.path, sendId: member.sendId })),
+    ];
+    let written = 0;
+    const kept: string[] = [];
+    const stayed: string[] = [];
+    for (const pull of pulls) {
       try {
-        const pulled = await this.options.mirrors.pullBack(thread.threadId, root, result.pullBack.sendId);
-        notes.push(`[brought back ${pulled.written} changed file${pulled.written === 1 ? "" : "s"}]`);
-        for (const kept of pulled.kept) notes.push(`[kept local ${kept.path}: ${kept.reason}]`);
+        const pulled = await this.options.mirrors.pullBack(thread.threadId, root, pull.sendId, pull.submodule);
+        written += pulled.written;
+        for (const item of pulled.kept) kept.push(`[kept local ${pull.submodule ? `${pull.submodule}/` : ""}${item.path}: ${item.reason}]`);
       } catch (error) {
-        notes.push(`[the command's changes stayed on ${peer.hostname}: ${error instanceof Error ? error.message : "pull-back failed"}]`);
+        stayed.push(`[the command's changes${pull.submodule ? ` in ${pull.submodule}` : ""} stayed on ${peer.hostname}: ${error instanceof Error ? error.message : "pull-back failed"}]`);
       }
     }
+    if (pulls.length > stayed.length) notes.push(`[brought back ${written} changed file${written === 1 ? "" : "s"}]`);
+    notes.push(...kept, ...stayed);
     const stdout = `${result.stdout}${result.stdout && !result.stdout.endsWith("\n") ? "\n" : ""}${notes.join("\n")}\n`;
     return { exitCode: result.exitCode, stdout, stderr: result.stderr, ...result.queuedMs === undefined ? {} : { queuedMs: result.queuedMs } };
   }
@@ -162,7 +171,7 @@ export class WorkbenchMirrorShellRuns {
   private readonly arrivals = new Map<string, Set<() => void>>();
 
   constructor(private readonly options: {
-    mirrors: Pick<WorkbenchGitMirrorController, "replicaRoot" | "snapshot" | "exportPullBack">;
+    mirrors: Pick<WorkbenchGitMirrorController, "replicaRoot" | "replicaSubmodules" | "snapshot" | "exportPullBack">;
     /** Admits and runs one command in `cwd` under this daemon's sandbox and queue, writable in `root`. */
     execute(input: {
       threadId: string; root: string; cwd: string; command: string; login?: boolean; timeoutMs?: number; expensive: boolean; approved: boolean;
@@ -180,7 +189,9 @@ export class WorkbenchMirrorShellRuns {
     const cwd = path.resolve(root, call.workdir || ".");
     if (relativeInside(root, cwd) === null) throw new Error("Mirrored commands must run inside the mirrored folder.");
     if (this.runs.has(call.runId)) throw new Error("That command already runs here.");
+    const members = await this.options.mirrors.replicaSubmodules(caller, root);
     const before = await this.options.mirrors.snapshot(root);
+    const membersBefore = await Promise.all(members.map(async member => await this.options.mirrors.snapshot(member.root)));
     const run: Run = {
       owner: this.ownerKey(caller), abort: new AbortController(), running: true,
       streams: {
@@ -213,11 +224,18 @@ export class WorkbenchMirrorShellRuns {
       });
       const after = await this.options.mirrors.snapshot(root);
       const pulled = await this.options.mirrors.exportPullBack(root, caller.threadId, before, after);
+      const submodules: Array<{ path: string; sendId: string; paths: number }> = [];
+      for (const [index, member] of members.entries()) {
+        const exported = await this.options.mirrors.exportPullBack(member.root, caller.threadId, membersBefore[index]!,
+          await this.options.mirrors.snapshot(member.root));
+        if (exported) submodules.push({ path: member.path, sendId: exported.sendId, paths: exported.paths });
+      }
       return {
         exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr,
         ...result.queuedMs === undefined ? {} : { queuedMs: result.queuedMs },
         shell: result.shell, cwd: result.cwd,
         pullBack: pulled ? { sendId: pulled.sendId, paths: pulled.paths } : null,
+        ...submodules.length ? { submodules } : {},
       };
     } finally {
       run.running = false;

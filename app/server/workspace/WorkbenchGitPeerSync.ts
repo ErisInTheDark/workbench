@@ -4,7 +4,7 @@
  *   folders on any daemon, worktrees of its own checkout aside), fetch a peer's branch whenever its HEAD moves, Pull from
  *   and fast-forward or force Push to one peer as a remote, clone a folder into a new project folder on any daemon, and
  *   fetch a named peer, copy a folder into one of its folders, stream an approved arc transfer into one, or carry a
- *   thread mirror for a daemon's agent; peer rows
+ *   thread mirror (and its submodule members) for a daemon's agent; peer rows
  *   count threads mirroring between the folders.
  * - WorkbenchGitPeersFact: observed peer rows and freshness.
  */
@@ -21,6 +21,7 @@ import type { ProjectCreateResult } from "workbench-shared/workbench/project/pro
 import type { WorkspaceSourcePhase } from "workbench-shared/workbench/workspace/workspace-observation";
 import type { DaemonId } from "workbench-shared/workbench/identity";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
+import { isNestedLocation } from "workbench-shared/workbench/project/workbench-project-projection";
 import type WorkbenchDaemonSource from "./WorkbenchDaemonSource";
 import type WorkbenchWorkspaceController from "./WorkbenchWorkspaceController";
 import { GIT_PEER_UNSUPPORTED, type GitPeerLocation } from "./WorkbenchGitPeerRelay";
@@ -258,22 +259,44 @@ export default class WorkbenchGitPeerSync {
         return { kind: "failed", failure: "Threads can only mirror into another folder of the same project." };
       }
       if (request.direction === "follow") {
-        const incoming = await this.relay.fetch(own, peer, request.branch);
-        const destination = await this.relay.inspect(peer, own, request.branch);
-        if (!destination.behind) return { kind: "followed", state: "current", reason: null };
-        if (destination.ahead) return { kind: "followed", state: "blocked", reason: `it has ${destination.ahead} commits this folder lacks` };
-        const result = await this.relay.integrate(peer, own, request.branch, { mode: "fastForward", expectedHead: destination.head, incoming });
-        return result.kind === "blocked" ? { kind: "followed", state: "blocked", reason: result.reason ?? null }
-          : { kind: "followed", state: result.kind === "current" ? "current" : "applied", reason: null };
+        if (!request.submodule) return await this.follow(own, peer, request.branch);
+        // A member's branch lives in each folder's catalogued submodule folder.
+        const [ownMember, peerMember] = [this.submoduleFolder(own, request.submodule), this.submoduleFolder(peer, request.submodule)];
+        if (!ownMember || !peerMember) return { kind: "failed", failure: `${request.submodule} is not a catalogued folder on both devices.` };
+        return await this.follow(ownMember, peerMember, request.branch);
       }
       const [sender, receiver] = request.direction === "push" ? [own, peer] : [peer, own];
       const result = await this.relay.sendMirror(sender, receiver, {
         sendId: request.sendId, threadId: request.caller.threadId, callerThreadId: request.caller.threadId,
+        submodule: request.submodule ?? null,
       });
       return { kind: "done", result };
     } catch (error) {
       return { kind: "failed", failure: bounded(error) };
     }
+  }
+
+  /** Fast-forwards `peer`'s branch to `own`'s when it is strictly behind, as a peer push would. */
+  private async follow(own: GitPeerLocation, peer: GitPeerLocation, branch: string): Promise<GitMirrorRelayOutcome> {
+    const incoming = await this.relay.fetch(own, peer, branch);
+    const destination = await this.relay.inspect(peer, own, branch);
+    if (!destination.behind) return { kind: "followed", state: "current", reason: null };
+    if (destination.ahead) return { kind: "followed", state: "blocked", reason: `it has ${destination.ahead} commits this folder lacks` };
+    const result = await this.relay.integrate(peer, own, branch, { mode: "fastForward", expectedHead: destination.head, incoming });
+    return result.kind === "blocked" ? { kind: "followed", state: "blocked", reason: result.reason ?? null }
+      : { kind: "followed", state: result.kind === "current" ? "current" : "applied", reason: null };
+  }
+
+  /** The catalogued nested folder at `submodule` inside `folder`, on the same daemon; null when that daemon lists none. */
+  private submoduleFolder(folder: GitPeerLocation, submodule: string): GitPeerLocation | null {
+    const locations = this.options.workspace.getSnapshot().projects.flatMap(project => project.locations);
+    const parts = (rootPath: string) => rootPath.split(/[\\/]+/u).filter(Boolean);
+    const container = locations.find(item => item.target.daemonId === folder.daemonId && item.target.projectId === folder.projectId);
+    if (!container) return null;
+    const wanted = [...parts(container.rootPath), ...submodule.split("/")].join("/");
+    const found = locations.find(item => item.target.daemonId === folder.daemonId && isNestedLocation(item)
+      && parts(item.rootPath).join("/") === wanted);
+    return found ? { daemonId: found.target.daemonId, projectId: found.target.projectId } : null;
   }
 
   dispose() {

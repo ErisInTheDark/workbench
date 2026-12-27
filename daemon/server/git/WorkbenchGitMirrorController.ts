@@ -3,10 +3,13 @@
  * - WorkbenchGitMirrorOptions: the catalogue, leases, identity, app relay and remote calls a daemon's mirrors use.
  * - WorkbenchGitMirrorCaller: the local thread behind a mirror command.
  * - WorkbenchGitMirrorRoute: where a routed thread's shell commands run.
+ * - GitMirrorUnavailableError/GIT_MIRROR_UNAVAILABLE: a send names a folder or member submodule with no checkout here,
+ *   and the error name callers match.
  * - default WorkbenchGitMirrorController: this daemon's thread mirrors. Source threads: start, status, ignored roots, shell
  *   routing and stop; their claim growth installs on the peer before it publishes (git-arc-mirror-gate), and worktree
- *   changes, claim changes and branch moves follow there. Replicas other daemons' threads install here: the HTTP sides of
- *   their app-relayed sends, removal, and settlement release.
+ *   changes, claim changes and branch moves follow there. Each populated submodule of a mirrored folder is a member: its
+ *   own source in its own repository, installed at the same path in the peer folder. Replicas other daemons' threads
+ *   install here: the HTTP sides of their app-relayed sends, removal, and settlement release.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -20,7 +23,8 @@ import type {
 } from "workbench-shared/workbench/git/git-mirror-contracts";
 import type { GitPeerAddress } from "workbench-shared/workbench/git/git-peer-contracts";
 import type { DaemonId, ProjectId } from "workbench-shared/workbench/identity";
-import { normalizePathKey } from "../lib/comparable-path";
+import { isPathInside, normalizePathKey } from "../lib/comparable-path";
+import { readPopulatedGitSubmodules } from "../lib/git";
 import { GitBranchNameSchema } from "workbench-shared/workbench/git/git-peer-contracts";
 import { GitMirrorSendIdSchema } from "workbench-shared/workbench/git/git-mirror-contracts";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
@@ -34,6 +38,13 @@ import type { GitArcMirrorNode, GitArcMirrorPeer } from "../lib/workbench/git/ar
 import type { GitArcThreadIdentityResolver } from "../lib/workbench/git/git-arc-thread-identity";
 
 type SourceNode = Extract<GitArcMirrorNode, { role: "source" }>;
+
+/** Errors cross reload nodes, so callers recognise this one by name. */
+export const GIT_MIRROR_UNAVAILABLE = "GitMirrorUnavailableError";
+/** A send names a folder or member submodule this daemon has no checkout for; expected, so never logged as a fault. */
+export class GitMirrorUnavailableError extends Error {
+  override readonly name = GIT_MIRROR_UNAVAILABLE;
+}
 
 export interface WorkbenchGitMirrorCaller {
   threadId: string;
@@ -76,19 +87,33 @@ export interface WorkbenchGitMirrorOptions {
 interface Source {
   key: string;
   root: string;
+  /** The mirrored folder's project, for members too: peers address members through their folder. */
   projectId: ProjectId;
   threadId: string;
   title: string;
   node: SourceNode;
+  /** A member's submodule path inside its folder, and its folder's key; both null for a folder. */
+  submodule: string | null;
+  folder: string | null;
+  /** Commits-mode members follow their own branch; patch-mode ones move with their folder's. */
+  follows: boolean;
   /** Claimed paths and ignored roots, for telling which worktree changes need a sync. */
   scopes: GitArcPathSet;
-  /** Every send to the peer runs in order, so an older one never lands after a newer one. */
+  /** Every send of a folder and its members runs in order, so an older one never lands after a newer one. */
   queue: Promise<void>;
+  /** A folder's batched sync, which covers its members. */
   timer: ReturnType<typeof setTimeout> | null;
   /** The source HEAD last fast-forwarded onto the peer. */
   followed: string | null;
   last: { at: number; summary: string } | null;
   failure: string | null;
+}
+
+type Member = { folder: Source; submodule: string; follows: boolean };
+
+/** A member's share of its folder's ignored roots: those inside its submodule, relative to it. */
+function memberIgnored(ignored: readonly string[], submodule: string) {
+  return ignored.filter(item => item.startsWith(`${submodule}/`)).map(item => item.slice(submodule.length + 1));
 }
 
 function bounded(error: unknown) {
@@ -147,11 +172,14 @@ export default class WorkbenchGitMirrorController {
           continue;
         }
         for (const { threadId, value } of nodes) {
-          if (value.role !== "source") continue;
+          // Members resume through their folder, which may live in another catalogued folder or none.
+          if (value.role !== "source" || value.submodule) continue;
           if (value.stopping) void this.finishStop(root, threadId, threadId, value).catch(() => undefined);
           else this.track(repository.root, projectId, threadId, threadId, value, null);
         }
       }
+      // Never writes: a publication waiting on this load may hold a member's lease.
+      for (const folder of [...this.sources.values()]) await this.joinMembers(folder, { write: false });
     }).catch(error => this.options.log({ source: "GIT", subject: "mirror load", status: "failed", error }));
     return this.loaded;
   }
@@ -169,33 +197,87 @@ export default class WorkbenchGitMirrorController {
     return `${normalizePathKey(root)}\0${normalizeThreadId(threadId)}`;
   }
 
-  private track(root: string, projectId: ProjectId, threadId: string, title: string, node: SourceNode, claims: readonly GitMirrorClaim[] | null) {
+  /** Tracks a folder source, or with `member` one of its members, whose scopes the caller then refreshes. */
+  private track(root: string, projectId: ProjectId, threadId: string, title: string, node: SourceNode,
+    claims: readonly GitMirrorClaim[] | null, member: Member | null = null) {
     const key = this.key(root, threadId);
     const existing = this.sources.get(key);
     const source: Source = existing ?? {
-      key, root, projectId, threadId: normalizeThreadId(threadId), title, node, scopes: new GitArcPathSet([]),
-      queue: Promise.resolve(), timer: null, followed: null, last: null, failure: null,
+      key, root, projectId, threadId: normalizeThreadId(threadId), title, node,
+      submodule: member?.submodule ?? null, folder: member?.folder.key ?? null, follows: member?.follows ?? true,
+      scopes: new GitArcPathSet([]), queue: Promise.resolve(), timer: null, followed: null, last: null, failure: null,
     };
     source.node = node;
     source.title = title;
     if (claims) source.scopes = new GitArcPathSet([...claims.map(claim => claim.path), ...node.ignored]);
-    else if (!existing) void this.refreshScopes(source).catch(error => this.options.log({
+    else if (!existing && !member) void this.refreshScopes(source).catch(error => this.options.log({
       source: "GIT", subject: `mirror scopes ${source.threadId}`, status: "failed", error,
     }));
     this.sources.set(key, source);
     gitArcMirrorGate.setSource(root, source.threadId, true);
-    this.watchFolder(root);
+    // A folder's watcher sees its submodules' files too.
+    if (!member) this.watchFolder(root);
     return source;
   }
 
+  /** Untracks a source, and a folder's members with it. */
   private untrack(source: Source) {
     if (source.timer) clearTimeout(source.timer);
     this.sources.delete(source.key);
     gitArcMirrorGate.setSource(source.root, source.threadId, false);
-    if (![...this.sources.values()].some(other => normalizePathKey(other.root) === normalizePathKey(source.root))) {
+    for (const member of this.membersOf(source)) this.untrack(member);
+    if (source.folder) return;
+    if (![...this.sources.values()].some(other => !other.folder && normalizePathKey(other.root) === normalizePathKey(source.root))) {
       this.watchers.get(normalizePathKey(source.root))?.close();
       this.watchers.delete(normalizePathKey(source.root));
     }
+  }
+
+  private membersOf(folder: Source) {
+    return [...this.sources.values()].filter(source => source.folder === folder.key);
+  }
+
+  /** A member's folder, or a folder itself. */
+  private folderOf(source: Source) {
+    return source.folder ? this.sources.get(source.folder) ?? null : source;
+  }
+
+  /**
+   * Tracks a member per populated submodule of `folder` and drops members whose submodule went. With `write`, writes
+   * the nodes new members lack under their own leases; otherwise only members whose nodes exist resume.
+   */
+  private async joinMembers(folder: Source, { write }: { write: boolean }) {
+    const found = await readPopulatedGitSubmodules(folder.root).catch((error: unknown) => {
+      this.options.log({ source: "GIT", subject: `mirror members ${folder.root}`, status: "failed", error });
+      return null;
+    });
+    if (!found) return this.membersOf(folder);
+    const wanted = new Map(found.map(item => [this.key(item.absolute, folder.threadId), item]));
+    for (const member of this.membersOf(folder)) if (!wanted.has(member.key)) this.untrack(member);
+    for (const [key, { absolute, submodule }] of wanted) {
+      if (this.sources.has(key)) continue;
+      const relative = path.relative(folder.root, absolute).split(path.sep).join("/");
+      try {
+        const repository = await WorkbenchGitRepository.open(absolute);
+        const mirror = new GitArcMirror(repository, this.options.resolveIdentity);
+        const current = (await mirror.read(folder.threadId))?.value ?? null;
+        let node = current?.role === "source" && current.submodule === relative && !current.stopping ? current : null;
+        // Any other node there (a replica, or the thread mirroring that submodule as its own folder) keeps it out.
+        if (!node && write && (!current || current.role === "source" && current.submodule)) {
+          node = { version: 1, role: "source", peer: folder.node.peer, ignored: memberIgnored(folder.node.ignored, relative),
+            shell: folder.node.shell, peerFacts: null, stopping: false, submodule: relative };
+          const written = node;
+          await this.options.transitions.run(repository.root, async () => { await mirror.writeNode(folder.threadId, written); });
+        }
+        if (!node) continue;
+        const member = this.track(repository.root, folder.projectId, folder.threadId, folder.title, node, null,
+          { folder, submodule: relative, follows: !submodule.patch });
+        await this.refreshScopes(member);
+      } catch (error) {
+        this.options.log({ source: "GIT", subject: `mirror member ${relative}`, status: "failed", error });
+      }
+    }
+    return this.membersOf(folder);
   }
 
   private async refreshScopes(source: Source) {
@@ -214,29 +296,35 @@ export default class WorkbenchGitMirrorController {
     }
   }
 
+  /** A change in a watched folder schedules the folder's sync when it or a member's scopes reach it. */
   private changed(root: string, relative: string) {
-    if (relative === ".git" || relative.startsWith(".git/")) return;
+    // Git's own files, the folder's or a submodule's, never need a sync.
+    if (relative.split("/").includes(".git")) return;
     for (const source of this.sources.values()) {
-      if (normalizePathKey(source.root) !== normalizePathKey(root)) continue;
-      if (source.scopes.covers(relative) || source.scopes.overlapping(relative).length) this.schedule(source);
+      const folder = this.folderOf(source);
+      if (!folder || normalizePathKey(folder.root) !== normalizePathKey(root)) continue;
+      const inside = source.submodule === null ? relative
+        : relative.startsWith(`${source.submodule}/`) ? relative.slice(source.submodule.length + 1) : null;
+      if (inside !== null && (source.scopes.covers(inside) || source.scopes.overlapping(inside).length)) this.schedule(folder);
     }
   }
 
-  /** Batches a burst of changes into one sync. */
-  private schedule(source: Source) {
-    if (source.timer) clearTimeout(source.timer);
-    source.timer = setTimeout(() => {
-      source.timer = null;
-      void this.sync(source).catch(() => undefined);
+  /** Batches a burst of changes into one sync of a folder and its members. */
+  private schedule(folder: Source) {
+    if (folder.timer) clearTimeout(folder.timer);
+    folder.timer = setTimeout(() => {
+      folder.timer = null;
+      void this.sync(folder).catch(() => undefined);
     }, this.options.debounceMs ?? 1500);
   }
 
-  /** Runs `job` after every send already queued for `source`, counting it toward breaking lease cycles meanwhile. */
+  /** Runs `job` after every send already queued for `source`'s folder, counting it toward breaking lease cycles meanwhile. */
   private async enqueue<Value>(source: Source, job: () => Promise<Value>) {
+    const owner = this.folderOf(source) ?? source;
     const peer = source.node.peer.daemonId;
     this.outbound.set(peer, (this.outbound.get(peer) ?? 0) + 1);
-    const run = source.queue.then(job, job);
-    source.queue = run.then(() => undefined, () => undefined);
+    const run = owner.queue.then(job, job);
+    owner.queue = run.then(() => undefined, () => undefined);
     try {
       return await run;
     } finally {
@@ -257,11 +345,13 @@ export default class WorkbenchGitMirrorController {
       const outcome = await this.options.relay({ ...this.relayed(source), direction: "push", sendId: exported.sendId }, this.cancellation.signal)
         .catch((error: unknown) => ({ kind: "failed" as const, failure: bounded(error) }));
       if (outcome.kind === "failed") {
-        throw new Error(`The mirror peer ${where(source.node.peer)} is offline or unreachable (${outcome.failure}); wait for it, or stop mirroring with \`wb git mirror stop\`.`);
+        throw new Error(source.submodule
+          ? `The mirror peer ${where(source.node.peer)} cannot take submodule ${source.submodule} (${outcome.failure}); populate it there, or stop mirroring with \`wb git mirror stop\`.`
+          : `The mirror peer ${where(source.node.peer)} is offline or unreachable (${outcome.failure}); wait for it, or stop mirroring with \`wb git mirror stop\`.`);
       }
       if (outcome.kind !== "done" || outcome.result.kind === "staged") throw new Error("The mirror peer answered a push unexpectedly.");
       if (outcome.result.kind === "denied") {
-        throw new Error(`${where(source.node.peer)} refused: ${outcome.result.reason}${outcome.result.paths.length ? ` (${outcome.result.paths.join(", ")})` : ""}`);
+        throw new Error(`${where(source.node.peer)}${source.submodule ? ` (${source.submodule})` : ""} refused: ${outcome.result.reason}${outcome.result.paths.length ? ` (${outcome.result.paths.join(", ")})` : ""}`);
       }
       source.scopes = new GitArcPathSet([...exported.manifest.kind === "install" ? exported.manifest.claims.map(claim => claim.path) : [], ...source.node.ignored]);
       source.last = { at: Date.now(), summary: describeInstall(outcome.result) };
@@ -272,16 +362,47 @@ export default class WorkbenchGitMirrorController {
     }
   }
 
-  /** A background sync: content, then the branch when the source HEAD moved; failures wait for the next change. */
-  private async sync(source: Source) {
-    if (!this.sources.has(source.key)) return;
-    await this.enqueue(source, async () => {
+  /**
+   * Pushes each member a folder has now; a member failing while it holds nothing only reports, so a submodule the peer
+   * never populated cannot stop the folder's mirror.
+   */
+  private async pushMembers(folder: Source) {
+    for (const member of await this.joinMembers(folder, { write: true })) {
       try {
-        const { manifest } = await this.push(source);
-        if (manifest.kind === "install" && manifest.base !== source.followed) await this.follow(source, manifest.base);
+        await this.push(member);
       } catch (error) {
-        source.failure = bounded(error);
-        if (!this.cancellation.signal.aborted) this.options.log({ source: "GIT", subject: `mirror sync ${source.threadId}`, status: "failed", error: source.failure });
+        if (member.scopes.size) throw error;
+        member.failure = bounded(error);
+      }
+    }
+  }
+
+  /**
+   * A background sync: members joined, then each one's content, and its branch when its HEAD moved; failures wait for the
+   * next change. Members follow only once the folder's own branch is current there, since following a commits-mode
+   * submodule first would make the peer record a bump commit of its own and diverge from this folder.
+   */
+  private async sync(folder: Source) {
+    if (!this.sources.has(folder.key)) return;
+    await this.enqueue(folder, async () => {
+      let folderCurrent = false;
+      for (const source of [folder, ...await this.joinMembers(folder, { write: true })]) {
+        try {
+          const { manifest } = await this.push(source);
+          if (manifest.kind !== "install") continue;
+          if (source === folder) {
+            if (manifest.base !== source.followed) await this.follow(source, manifest.base);
+            folderCurrent = source.followed === manifest.base;
+          } else if (source.follows && folderCurrent && manifest.base !== source.followed) {
+            await this.follow(source, manifest.base);
+          }
+        } catch (error) {
+          source.failure = bounded(error);
+          if (source !== folder && !source.scopes.size) continue;
+          if (!this.cancellation.signal.aborted) {
+            this.options.log({ source: "GIT", subject: `mirror sync ${source.threadId}${source.submodule ? ` ${source.submodule}` : ""}`, status: "failed", error: source.failure });
+          }
+        }
       }
     });
   }
@@ -318,7 +439,8 @@ export default class WorkbenchGitMirrorController {
       if (!source) continue;
       if (committed) source.scopes = new GitArcPathSet([...change.claims.map(claim => claim.path), ...source.node.ignored]);
       // Shrinks and failed publications both leave the peer holding more than published; a sync brings it back.
-      this.schedule(source);
+      const folder = this.folderOf(source);
+      if (folder) this.schedule(folder);
     }
   }
 
@@ -338,20 +460,65 @@ export default class WorkbenchGitMirrorController {
       const node: SourceNode = { version: 1, role: "source", peer, ignored: options.ignored, shell: options.shell, peerFacts: null, stopping: false };
       await mirror.writeNode(caller.threadId, node);
       const source = this.track(repository.root, caller.projectId, caller.threadId, caller.title, node, null);
+      let installed = false;
       try {
         // Under this lease no claim of the thread can change until the peer holds the current ones.
-        const { result } = await this.enqueue(source, async () => await this.push(source));
+        const { result } = await this.enqueue(source, async () => {
+          const pushed = await this.push(source);
+          installed = true;
+          await this.pushMembers(source);
+          return pushed;
+        });
         const facts = result.kind === "installed" ? result.peer : null;
         source.node = { ...node, peerFacts: facts };
         await mirror.writeNode(caller.threadId, source.node);
         return `Mirroring into ${where(peer)} (${facts ? `${facts.platform}, ${facts.shell ?? "default"} shell` : "unknown platform"}): ${describeInstall(result)}.\n`
+          + this.describeMembers(source)
           + `Shell commands run ${options.shell === "peer" ? `on ${peer.hostname}` : "here"}; change with \`wb git mirror shell peer|local\`.\n`;
       } catch (error) {
+        await this.dropMembers(repository.root, caller.threadId);
         this.untrack(source);
-        await mirror.writeNode(caller.threadId, null);
+        if (!installed) {
+          await mirror.writeNode(caller.threadId, null);
+          throw error;
+        }
+        // A member refused after the folder installed: the peer gives the folder back, or retries that once reachable.
+        await mirror.writeNode(caller.threadId, { ...node, stopping: true });
+        await this.options.removeAtPeer({ threadId: caller.threadId, title: caller.title }, peer, this.cancellation.signal)
+          .then(async () => { await mirror.writeNode(caller.threadId, null); })
+          .catch((cleanup: unknown) => this.options.log({ source: "GIT", subject: `mirror start cleanup ${caller.threadId}`, status: "failed", error: cleanup }));
         throw error;
       }
     });
+  }
+
+  /** The members a folder mirrors, each with any problem; empty for a folder without populated submodules. */
+  private describeMembers(folder: Source) {
+    const members = this.membersOf(folder).sort((left, right) => left.submodule!.localeCompare(right.submodule!));
+    return members.length
+      ? `Submodules mirrored: ${members.map(member => `${member.submodule}${member.failure ? ` (problem: ${member.failure})` : ""}`).join(", ")}.\n`
+      : "";
+  }
+
+  /**
+   * Untracks the members of `threadId`'s mirror of `root` and deletes every member node its submodules hold, tracked or
+   * not, so their repositories stop gating claim growth at once.
+   */
+  private async dropMembers(root: string, threadId: string) {
+    const folder = this.sourceOf(root, threadId);
+    if (folder) for (const member of this.membersOf(folder)) this.untrack(member);
+    for (const { absolute } of await readPopulatedGitSubmodules(root).catch(() => [])) {
+      try {
+        const repository = await WorkbenchGitRepository.open(absolute);
+        const mirror = new GitArcMirror(repository, this.options.resolveIdentity);
+        await this.options.transitions.run(repository.root, async () => {
+          const current = (await mirror.read(threadId))?.value;
+          if (current?.role === "source" && current.submodule) await mirror.writeNode(threadId, null);
+        });
+      } catch (error) {
+        this.options.log({ source: "GIT", subject: `mirror member stop ${absolute}`, status: "failed", error });
+      }
+    }
   }
 
   async status(threadId: string, root: string) {
@@ -369,14 +536,18 @@ export default class WorkbenchGitMirrorController {
       `Ignored roots: ${value.ignored.length ? value.ignored.join(", ") : "none"}.`,
       `Last sync: ${source?.last ? `${new Date(source.last.at).toISOString()}: ${source.last.summary}` : "not yet this session"}.`,
       ...source?.failure ? [`Problem: ${source.failure}`] : [],
-    ].join("\n") + "\n";
+    ].join("\n") + "\n" + (source ? this.describeMembers(source) : "");
   }
 
   async setIgnored(caller: WorkbenchGitMirrorCaller, root: string, add: readonly string[], remove: readonly string[]) {
     const source = await this.requireSource(caller, root);
     const ignored = [...new Set([...source.node.ignored.filter(item => !remove.includes(item)), ...add])].sort();
     await this.rewriteNode(source, { ...source.node, ignored });
-    await this.enqueue(source, async () => { await this.push(source); });
+    for (const member of this.membersOf(source)) await this.rewriteNode(member, { ...member.node, ignored: memberIgnored(ignored, member.submodule!) });
+    await this.enqueue(source, async () => {
+      await this.push(source);
+      await this.pushMembers(source);
+    });
     return `Ignored roots mirrored: ${ignored.length ? ignored.join(", ") : "none"}.\n`;
   }
 
@@ -393,6 +564,7 @@ export default class WorkbenchGitMirrorController {
     const node = await new GitArcMirror(repository, this.options.resolveIdentity).read(caller.threadId);
     if (!node || node.value.role !== "source") return "This thread does not mirror into another folder.\n";
     const stopping: SourceNode = { ...node.value, stopping: true };
+    await this.dropMembers(repository.root, caller.threadId);
     const source = this.sourceOf(repository.root, caller.threadId);
     if (source) this.untrack(source);
     await this.options.transitions.run(repository.root, async () => {
@@ -419,7 +591,7 @@ export default class WorkbenchGitMirrorController {
   private async requireSource(caller: WorkbenchGitMirrorCaller, root: string) {
     await this.load();
     const source = this.sourceOf((await WorkbenchGitRepository.open(root)).root, caller.threadId);
-    if (!source) throw new Error("This thread does not mirror into another folder; start with `wb git mirror start`.");
+    if (!source || source.folder) throw new Error("This thread does not mirror into another folder; start with `wb git mirror start`.");
     return source;
   }
 
@@ -436,7 +608,7 @@ export default class WorkbenchGitMirrorController {
     await this.load();
     const thread = normalizeThreadId(threadId);
     for (const source of this.sources.values()) {
-      if (source.threadId !== thread || source.node.shell !== "peer") continue;
+      if (source.threadId !== thread || source.folder || source.node.shell !== "peer") continue;
       const relative = path.relative(source.root, cwd);
       if (relative.startsWith("..") || path.isAbsolute(relative)) continue;
       return { root: source.root, peer: source.node.peer, shell: source.node.peerFacts?.shell ?? null, platform: source.node.peerFacts?.platform ?? null };
@@ -444,7 +616,7 @@ export default class WorkbenchGitMirrorController {
     return null;
   }
 
-  /** Brings the routed thread's current content to the peer before a command runs there. */
+  /** Brings the routed thread's current content, its members' included, to the peer before a command runs there. */
   async barrier(threadId: string, root: string) {
     const source = this.sourceOf(root, threadId);
     if (!source) throw new Error("This thread stopped mirroring.");
@@ -452,20 +624,35 @@ export default class WorkbenchGitMirrorController {
       clearTimeout(source.timer);
       source.timer = null;
     }
-    await this.enqueue(source, async () => { await this.push(source); });
+    await this.enqueue(source, async () => {
+      await this.push(source);
+      await this.pushMembers(source);
+    });
   }
 
-  /** Streams a command's pull-back send from the peer and writes what it may into this folder. */
-  async pullBack(threadId: string, root: string, sendId: string) {
-    const source = this.sourceOf(root, threadId);
-    if (!source) throw new Error("This thread stopped mirroring.");
+  /**
+   * A checkout under some mirrored folder gained or lost populated submodules: those folders' mirrors take them as
+   * members now, instead of at their next sync.
+   */
+  async joinSubmodules(checkout: string) {
+    await this.load();
+    for (const folder of [...this.sources.values()].filter(source => !source.folder && isPathInside(checkout, source.root))) {
+      await this.enqueue(folder, async () => { await this.pushMembers(folder); });
+    }
+  }
+
+  /** Streams a command's pull-back send from the peer and writes what it may into this folder, or into its `submodule`. */
+  async pullBack(threadId: string, root: string, sendId: string, submodule: string | null = null) {
+    const folder = this.sourceOf(root, threadId);
+    const source = folder && submodule ? this.membersOf(folder).find(member => member.submodule === submodule) ?? null : folder;
+    if (!source) throw new Error(submodule ? `This thread no longer mirrors ${submodule}.` : "This thread stopped mirroring.");
     this.expectedPulls.add(sendId);
     try {
       const outcome = await this.options.relay({
         ...this.relayed(source), direction: "pull", sendId: GitMirrorSendIdSchema.parse(sendId),
       }, this.cancellation.signal);
       if (outcome.kind === "failed") throw new Error(outcome.failure);
-      const repository = await WorkbenchGitRepository.open(root);
+      const repository = await WorkbenchGitRepository.open(source.root);
       const peer = { daemonId: source.node.peer.daemonId, projectId: source.node.peer.projectId };
       const staged = { ref: WorkbenchGitPeerTransport.mirrorStagingRef(peer, sendId), commit: "" };
       return await this.options.transitions.run(repository.root, async () => {
@@ -483,16 +670,19 @@ export default class WorkbenchGitMirrorController {
 
   // ---- HTTP sides of app-relayed sends ----
 
-  /** Commits this folder holds that a send to it may skip: HEAD, and the replica's or source's last content. */
-  async haves(projectId: string, threadId: string) {
-    const repository = await this.repository(projectId);
+  /**
+   * Commits this folder (or its `submodule`, for a member's send) holds that a send to it may skip: HEAD, and the
+   * replica's or source's last content.
+   */
+  async haves(projectId: string, threadId: string, submodule?: string) {
+    const repository = await this.repository(projectId, submodule);
     const node = await new GitArcMirror(repository, this.options.resolveIdentity).read(threadId);
     const head = await repository.headOrNull();
     return [...new Set([head, node?.content ?? null].filter((commit): commit is string => commit !== null))];
   }
 
-  async bundle(projectId: string, sendId: string, haves: readonly string[], signal: AbortSignal) {
-    const repository = await this.repository(projectId);
+  async bundle(projectId: string, sendId: string, haves: readonly string[], signal: AbortSignal, submodule?: string) {
+    const repository = await this.repository(projectId, submodule);
     const sendRef = GitArcMirror.sendRef(sendId);
     const opened = await new WorkbenchGitPeerTransport(repository).bundleMirror(sendRef, haves, signal);
     // A send streams once, so its ref goes once streamed: a pull-back's sender never learns when it landed.
@@ -506,12 +696,14 @@ export default class WorkbenchGitMirrorController {
   }
 
   /**
-   * Receives one send from `peer`: a pull-back this daemon asked for stays staged for `pullBack`; an install lands as
-   * the sending thread's replica under this folder's lease, unless two daemons are sending to each other at once, when
-   * the higher daemon id's install is refused so the other proceeds.
+   * Receives one send from `peer` into this folder, or into its `submodule` for a member: a pull-back this daemon asked
+   * for stays staged for `pullBack`; an install lands as the sending thread's replica under that repository's lease,
+   * unless two daemons are sending to each other at once, when the higher daemon id's install is refused so the other
+   * proceeds.
    */
-  async receive(projectId: string, peer: GitPeerAddress, sendId: string, callerThreadId: string, body: Readable, signal: AbortSignal): Promise<GitMirrorReceiveResult> {
-    const repository = await this.repository(projectId);
+  async receive(projectId: string, peer: GitPeerAddress, sendId: string, callerThreadId: string, body: Readable, signal: AbortSignal,
+    submodule?: string): Promise<GitMirrorReceiveResult> {
+    const repository = await this.repository(projectId, submodule);
     const transport = new WorkbenchGitPeerTransport(repository);
     const staged = await transport.receiveMirror(peer, GitArcMirror.sendRef(sendId), sendId, body, signal);
     const mirror = new GitArcMirror(repository, this.options.resolveIdentity);
@@ -570,11 +762,33 @@ export default class WorkbenchGitMirrorController {
       await new GitArcMirror(repository, this.options.resolveIdentity).exportPullBack(threadId, before, after));
   }
 
+  /** The submodules of replica folder `root` where `caller` holds member replicas, by their path in it. */
+  async replicaSubmodules(caller: { daemonId: string; threadId: string }, root: string) {
+    const members: Array<{ path: string; root: string }> = [];
+    for (const { absolute } of await readPopulatedGitSubmodules(root)) {
+      const repository = await WorkbenchGitRepository.tryOpen(absolute);
+      if (!repository) continue;
+      const node = await new GitArcMirror(repository, this.options.resolveIdentity).read(caller.threadId);
+      if (node?.value.role !== "replica" || node.value.source.daemonId !== caller.daemonId) continue;
+      members.push({ path: path.relative(root, absolute).split(path.sep).join("/"), root: repository.root });
+    }
+    return members;
+  }
+
+  /** Drops `caller`'s replica in folder `projectId` and its member replicas there, returning their paths to HEAD. */
   async removeReplica(caller: { daemonId: string; threadId: string }, projectId: string) {
     const root = await this.replicaRoot(caller, projectId);
     if (!root) return { restored: 0, kept: [] };
-    const repository = await WorkbenchGitRepository.open(root);
-    return await this.options.transitions.run(root, async () => await new GitArcMirror(repository, this.options.resolveIdentity).removeReplica(caller.threadId));
+    let restored = 0;
+    const kept: Array<{ path: string; reason: string }> = [];
+    for (const target of [...await this.replicaSubmodules(caller, root), { path: null, root }]) {
+      const repository = await WorkbenchGitRepository.open(target.root);
+      const removed = await this.options.transitions.run(target.root, async () =>
+        await new GitArcMirror(repository, this.options.resolveIdentity).removeReplica(caller.threadId));
+      restored += removed.restored;
+      kept.push(...removed.kept.map(item => target.path ? { ...item, path: `${target.path}/${item.path}` } : item));
+    }
+    return { restored, kept: kept.slice(0, 200) };
   }
 
   /** Settlement: removes every replica `caller` holds in any catalogued folder; resolves how many. */
@@ -604,17 +818,23 @@ export default class WorkbenchGitMirrorController {
     return counts;
   }
 
-  private async repository(projectId: string) {
+  /** A folder's repository, or with `submodule` the repository of that populated submodule of it, checked as one. */
+  private async repository(projectId: string, submodule?: string) {
     const root = await this.options.resolveRoot(projectId);
     const repository = root ? await WorkbenchGitRepository.tryOpen(root) : null;
-    if (!repository) throw new Error("This folder is not a Git checkout.");
-    return repository;
+    if (!repository) throw new GitMirrorUnavailableError("This folder is not a Git checkout.");
+    if (!submodule) return repository;
+    const target = normalizePathKey(path.resolve(repository.root, submodule));
+    const found = (await readPopulatedGitSubmodules(repository.root)).find(({ absolute }) => normalizePathKey(absolute) === target);
+    if (!found) throw new GitMirrorUnavailableError(`${submodule} is not a populated submodule of this folder.`);
+    return await WorkbenchGitRepository.open(found.absolute);
   }
 
   private relayed(source: Source) {
     return {
       caller: { threadId: WorkbenchThreadIdSchema.parse(source.threadId), title: source.title.slice(0, 512) },
       projectId: source.projectId, peer: { daemonId: source.node.peer.daemonId, projectId: source.node.peer.projectId },
+      ...source.submodule ? { submodule: source.submodule } : {},
     };
   }
 }

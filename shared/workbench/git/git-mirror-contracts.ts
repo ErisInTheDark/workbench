@@ -9,8 +9,9 @@
  * - GitMirrorKeptPathSchema: a path a sync left alone, and why.
  * - GitMirrorReceiveResultSchema/GitMirrorReceiveResult: what receiving one send did: installed, denied or staged.
  * - GitMirrorRelayRequestSchema/GitMirrorRelayRequest, GitMirrorRelayOutcomeSchema/GitMirrorRelayOutcome: a daemon's
- *   relayed request to stream one send between its folder and a peer folder of the same project, to fast-forward
- *   the peer's branch to its own, or to copy its folder onto another device first, and the answer.
+ *   relayed request to stream one send between its folder (or one submodule of it, as a mirror member) and a peer
+ *   folder of the same project, to fast-forward the peer's branch to its own, or to copy its folder onto another device
+ *   first, and the answer.
  * - GitMirrorHavesRequestSchema, GitMirrorHavesResultSchema, GitMirrorBundleRequestSchema, GitMirrorReceiveQuerySchema:
  *   daemon HTTP shapes for one app-relayed send.
  * - GitMirrorShellResultSchema/GitMirrorShellResult, GitMirrorShellTailSchema, GitMirrorRemoveResultSchema: answers of
@@ -86,10 +87,14 @@ export const GitMirrorReceiveResultSchema = z.discriminatedUnion("kind", [
 ]);
 export type GitMirrorReceiveResult = z.infer<typeof GitMirrorReceiveResultSchema>;
 
+/** A mirror member's submodule path inside both folders; absent for the folder itself. */
+const submodule = repositoryPath.optional();
+
 const relayed = {
   caller: z.object({ threadId: WorkbenchThreadIdSchema, title: z.string().max(512) }).strict(),
   projectId: ProjectIdSchema,
   peer: GitPeerAddressSchema,
+  submodule,
 };
 /** The asking daemon owns `projectId`; the app stamps its identity from the connection, never from here. */
 export const GitMirrorRelayRequestSchema = z.discriminatedUnion("direction", [
@@ -116,15 +121,15 @@ export const GitMirrorRelayOutcomeSchema = z.discriminatedUnion("kind", [
 export type GitMirrorRelayOutcome = z.infer<typeof GitMirrorRelayOutcomeSchema>;
 
 export const GitMirrorHavesRequestSchema = z.object({
-  projectId: ProjectIdSchema, peer: GitPeerAddressSchema, threadId: WorkbenchThreadIdSchema,
+  projectId: ProjectIdSchema, submodule, peer: GitPeerAddressSchema, threadId: WorkbenchThreadIdSchema,
 }).strict();
 export const GitMirrorHavesResultSchema = z.object({ haves: z.array(sha).max(8) }).strict();
 export const GitMirrorBundleRequestSchema = z.object({
-  projectId: ProjectIdSchema, sendId: GitMirrorSendIdSchema, haves: z.array(sha).max(8),
+  projectId: ProjectIdSchema, submodule, sendId: GitMirrorSendIdSchema, haves: z.array(sha).max(8),
 }).strict();
 /** The bundle streams as the request body; the receiver authorizes the sending thread before reading it. */
 export const GitMirrorReceiveQuerySchema = z.object({
-  projectId: ProjectIdSchema, peerDaemonId: GitPeerAddressSchema.shape.daemonId, peerProjectId: ProjectIdSchema,
+  projectId: ProjectIdSchema, submodule, peerDaemonId: GitPeerAddressSchema.shape.daemonId, peerProjectId: ProjectIdSchema,
   sendId: GitMirrorSendIdSchema, callerThreadId: WorkbenchThreadIdSchema,
 }).strict();
 
@@ -138,6 +143,8 @@ export const GitMirrorShellResultSchema = z.object({
   cwd: z.string().min(1).max(4096),
   /** The command's changes, waiting as a send the caller pulls; null when it changed nothing it may bring back. */
   pullBack: z.object({ sendId: GitMirrorSendIdSchema, paths: count }).strict().nullable(),
+  /** The same per mirror member whose submodule the command changed. */
+  submodules: z.array(z.object({ path: repositoryPath, sendId: GitMirrorSendIdSchema, paths: count }).strict()).max(1000).optional(),
 }).strict();
 export type GitMirrorShellResult = z.infer<typeof GitMirrorShellResultSchema>;
 /** Output printed past the asked offsets; `running` false once the command finished and nothing more will come. */

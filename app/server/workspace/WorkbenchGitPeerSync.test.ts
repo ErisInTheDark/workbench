@@ -1,6 +1,6 @@
 /*
  * Exports: none; tests protect peer discovery and real cross-device integration, including partial completion, clones,
- * grant-checked arc transfers and thread mirrors.
+ * grant-checked arc transfers and thread mirrors with their submodule members.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -14,6 +14,7 @@ import {
   DaemonIdSchema, LogicalProjectIdSchema, ProjectIdSchema, WorkbenchThreadIdSchema, type DaemonId,
 } from "workbench-shared/workbench/identity";
 import { GitPeerTransferSchema, type GitBranchPosition } from "workbench-shared/workbench/git/git-peer-contracts";
+import { GitMirrorRelayRequestSchema } from "workbench-shared/workbench/git/git-mirror-contracts";
 import { checkpointNamespace } from "workbench-shared/workbench/git/git-arc-storage";
 import type { DaemonWorkspaceQuery, WorkspaceProjects } from "workbench-shared/workbench/workspace/workspace-observation";
 import WorkbenchGitPeerRelay, { GitPeerUnsupportedError, type GitPeerLocation } from "./WorkbenchGitPeerRelay";
@@ -57,10 +58,18 @@ function location(target: GitPeerLocation, hostname: string, rootPath = `/${host
       rootPath, roots: [] } };
 }
 
+/** A submodule's catalogued folder inside `nestedIn`, as daemons list commits-mode submodules. */
+function nestedLocation(target: GitPeerLocation, hostname: string, rootPath: string, nestedIn: string) {
+  const listed = location(target, hostname, rootPath);
+  return { ...listed, project: { ...listed.project, nestedIn } };
+}
+
 const desktopCopy = { daemonId: desktop, projectId: ProjectIdSchema.parse("desktop-copy") };
 type TransferPort = Omit<ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], "clone" | "cloneInto" | "sendArc" | "sendMirror">;
 
-function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], sameDevice = false) {
+/** `nested` folders form their own logical project, as a submodule's folders do. */
+function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"], sameDevice = false,
+  nested: ReadonlyArray<ReturnType<typeof nestedLocation>> = []) {
   const positions = new Map<string, GitBranchPosition>();
   const listeners = new Set<() => void>();
   const fetches: Array<{ sender: GitPeerLocation; receiver: GitPeerLocation; settle(error?: Error): void }> = [];
@@ -72,7 +81,10 @@ function harness(transferRelay?: ConstructorParameters<typeof WorkbenchGitPeerSy
       locations: [location(own, "desktop"),
         location({ daemonId: desktop, projectId: ProjectIdSchema.parse("desktop-worktree") }, "desktop", "/desktop/workbench/.workbench/worktrees/fix"),
         location(peer, "server"), ...sameDevice ? [location(desktopCopy, "desktop", "/desktop/workbench-copy")] : []],
-    }],
+    }, ...nested.length ? [{
+      id: LogicalProjectIdSchema.parse("00000000-0000-4000-8000-0000000000ab"), matchKey: "remote://example.com/public",
+      label: "public", locations: [...nested],
+    }] : []],
     observedProjects: [], summaries: {}, sources: [], catalogues: [], navigation: [],
   };
   const source = (daemonId: DaemonId) => ({
@@ -308,6 +320,84 @@ test("a mirrored thread's claimed files land in the peer folder, deny its thread
   await assert.rejects(fs.access(path.join(receiver, "mirror.txt")));
   await arcs.addToArc({ cwd: receiver, threadId: "local", paths: ["mirror.txt"] });
   assert.deepEqual(f.mirrorLogs, []);
+});
+
+test("a mirror's submodules are members: claimed files land in the peer's submodule, deny its threads there, grow first and leave on stop", async t => {
+  const f = await checkouts(t);
+  const sender = f.roots.get(desktop)!;
+  const receiver = f.roots.get(server)!;
+  const run = async (cwd: string, ...args: string[]) => (await f.execute("git", args, { cwd, windowsHide: true })).stdout.trim();
+  const upstream = path.join(path.dirname(receiver), "public-upstream");
+  await run(path.dirname(receiver), "init", "--quiet", "-b", "main", upstream);
+  await fs.writeFile(path.join(upstream, "readme.md"), "public\n");
+  await run(upstream, "add", "readme.md");
+  await run(upstream, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "public");
+  // The receiver lacks the second submodule, which the sender's thread never touches.
+  for (const [root, names] of [[sender, ["public", "docs"]], [receiver, ["public"]]] as const) {
+    for (const name of names) {
+      await run(root, "clone", "--quiet", upstream, name);
+      for (const [key, value] of [["user.name", "Test"], ["user.email", "test@example.com"], ["commit.gpgsign", "false"], ["core.autocrlf", "false"]]) {
+        await run(path.join(root, name), "config", key!, value!);
+      }
+    }
+    await fs.writeFile(path.join(root, ".gitmodules"), names.map(name => `[submodule "${name}"]\n\tpath = ${name}\n\turl = ${upstream.replace(/\\/gu, "/")}\n`).join(""));
+  }
+  const [senderPublic, receiverPublic] = [path.join(sender, "public"), path.join(receiver, "public")];
+  const arcs = new WorkbenchGitCheckpointController();
+  f.observe();
+  f.arcGrants.add(`${desktop}/sender`);
+  await arcs.createAndStartPlan({ cwd: senderPublic, threadId: "sender", intentName: "public work", paths: ["api.ts"] });
+  await fs.writeFile(path.join(senderPublic, "api.ts"), "mine\n");
+  await arcs.createAndStartPlan({ cwd: receiverPublic, threadId: "local", intentName: "peer work", paths: ["taken.ts"] });
+  const caller = { threadId: "sender", title: "sender", projectId: own.projectId, cwd: sender };
+  const desktopMirrors = f.mirrors.get(desktop)!;
+
+  const started = await desktopMirrors.start(caller, sender, { ...peer, hostname: "server", rootPath: receiver }, { ignored: [], shell: "local" });
+  assert.match(started, /Submodules mirrored: docs \(problem: .*cannot take submodule docs.*\), public\./u);
+  assert.equal(await fs.readFile(path.join(receiverPublic, "api.ts"), "utf8"), "mine\n");
+  const held = async () => (await new GitArcRegistry(await WorkbenchGitRepository.open(receiverPublic)).list())
+    .find(entry => entry.threadId === "sender" && entry.phase !== "resolved")?.claimedPaths ?? null;
+  assert.deepEqual(await held(), ["api.ts"]);
+  await assert.rejects(arcs.addToArc({ cwd: receiverPublic, threadId: "local", paths: ["api.ts"] }));
+
+  // Growth in a member installs first, like a folder's.
+  await assert.rejects(arcs.addToArc({ cwd: senderPublic, threadId: "sender", paths: ["taken.ts"] }), /\(public\) refused/u);
+  await arcs.addToArc({ cwd: senderPublic, threadId: "sender", paths: ["second.ts"] });
+  assert.deepEqual(await held(), ["api.ts", "second.ts"]);
+
+  assert.match(await desktopMirrors.stop(caller, sender), /went back to its HEAD/u);
+  assert.equal(await held(), null);
+  await assert.rejects(fs.access(path.join(receiverPublic, "api.ts")));
+  // Stopped members no longer gate the submodule's claims.
+  await arcs.addToArc({ cwd: senderPublic, threadId: "sender", paths: ["taken.ts"] });
+  assert.deepEqual(f.mirrorLogs, []);
+});
+
+test("a mirror member's branch follows between both folders' catalogued copies of its submodule", async () => {
+  const fetched: Array<[GitPeerLocation, GitPeerLocation]> = [];
+  const ownPublic = { daemonId: desktop, projectId: ProjectIdSchema.parse("desktop-public") };
+  const peerPublic = { daemonId: server, projectId: ProjectIdSchema.parse("server-public") };
+  const relay: ConstructorParameters<typeof WorkbenchGitPeerSync>[0]["relay"] = {
+    fetch: async (sender, receiver) => { fetched.push([sender, receiver]); return sha("b"); },
+    inspect: async () => ({ head: sha("a"), incoming: sha("b"), ahead: 0, behind: 1 }),
+    integrate: async () => ({ kind: "current" }),
+    clone: async () => assert.fail("no clone here"), cloneInto: async () => assert.fail("no folder copy here"),
+    sendArc: async () => assert.fail("no arc transfer here"), sendMirror: async () => assert.fail("no mirror send here"),
+  };
+  const nested = [
+    nestedLocation(ownPublic, "desktop", "/desktop/workbench/public", "/desktop/workbench"),
+    nestedLocation(peerPublic, "server", "/server/workbench/public", "/server/workbench"),
+  ];
+  const request = GitMirrorRelayRequestSchema.parse({
+    caller: { threadId: WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-0000000000aa"), title: "sender" },
+    projectId: own.projectId, peer, direction: "follow", branch: "main", submodule: "public",
+  });
+  assert.deepEqual(await harness(relay, false, nested).sync.mirrorForAgent(desktop, request, null), { kind: "followed", state: "current", reason: null });
+  assert.deepEqual(fetched, [[ownPublic, peerPublic]]);
+  assert.deepEqual(await harness(relay, false, nested.slice(0, 1)).sync.mirrorForAgent(desktop, request, null), {
+    kind: "failed", failure: "public is not a catalogued folder on both devices.",
+  });
+  assert.equal(fetched.length, 1);
 });
 
 test("fast-forward pulls refuse divergence without changing either checkout", async t => {

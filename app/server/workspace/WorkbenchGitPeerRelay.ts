@@ -4,7 +4,7 @@
  *   tracking ref, joining repeat requests, inspect ancestry, request expected-tip integration, stream a whole folder's
  *   clone (its populated submodules after it) into a new project folder on any daemon or into an empty folder inside
  *   one, stream an approved arc transfer into another folder's staging ref, and stream one thread mirror send between
- *   two folders.
+ *   two folders, or between the same submodule of each for a mirror member.
  * - GitPeerUnsupportedError/GIT_PEER_UNSUPPORTED: a daemon predates peer transfers, and the error name callers match.
  * - GitPeerLocation: one folder on one daemon.
  */
@@ -156,20 +156,24 @@ export default class WorkbenchGitPeerRelay {
   }
 
   /**
-   * Streams one mirror send from `sender` into `receiver`, whose answer says what it did. The receiver checks the
-   * mirroring thread's folder grant (or that it asked for this pull-back) before reading the body.
+   * Streams one mirror send from `sender` into `receiver`, both at `submodule` for a member, whose answer says what it
+   * did. The receiver checks the mirroring thread's folder grant (or that it asked for this pull-back) before reading
+   * the body.
    */
-  sendMirror(sender: GitPeerLocation, receiver: GitPeerLocation, send: { sendId: string; threadId: string; callerThreadId: string }) {
+  sendMirror(sender: GitPeerLocation, receiver: GitPeerLocation,
+    send: { sendId: string; threadId: string; callerThreadId: string; submodule: string | null }) {
+    // Folder sends keep their old shape, so daemons predating members still take them.
+    const member: Record<string, string> = send.submodule ? { submodule: send.submodule } : {};
     return this.withSources([sender, receiver], async ([senderSource, receiverSource], signal) => {
       const { haves } = await this.post(receiverSource, GIT_PEER_ROUTES.mirrorHaves, GitMirrorHavesResultSchema,
-        { projectId: receiver.projectId, peer: sender, threadId: send.threadId }, signal);
+        { projectId: receiver.projectId, ...member, peer: sender, threadId: send.threadId }, signal);
       const bundle = await this.send(senderSource, GIT_PEER_ROUTES.mirrorBundle, {
         method: "POST", signal, headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId: sender.projectId, sendId: send.sendId, haves }),
+        body: JSON.stringify({ projectId: sender.projectId, ...member, sendId: send.sendId, haves }),
       });
       if (!bundle.body) throw new Error("The sending daemon did not stream its mirror send.");
       const query = new URLSearchParams({
-        projectId: receiver.projectId, peerDaemonId: sender.daemonId, peerProjectId: sender.projectId,
+        projectId: receiver.projectId, ...member, peerDaemonId: sender.daemonId, peerProjectId: sender.projectId,
         sendId: send.sendId, callerThreadId: send.callerThreadId,
       });
       try {

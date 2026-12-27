@@ -1077,6 +1077,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     const mirrorRuns = new WorkbenchMirrorShellRuns({
       mirrors: {
         replicaRoot: async (caller, projectId) => await mirrors().replicaRoot(caller, projectId),
+        replicaSubmodules: async (caller, root) => await mirrors().replicaSubmodules(caller, root),
         snapshot: async root => await mirrors().snapshot(root),
         exportPullBack: async (root, threadId, before, after) => await mirrors().exportPullBack(root, threadId, before, after),
       },

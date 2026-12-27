@@ -5,7 +5,7 @@
  * - GitArcStateLifecycleSchema/GitArcStateLifecycle: a thread's ordered lifecycle proposal ids; the last is current.
  * - GitArcStateLayerSchema/GitArcStateLayer: one sealed stack layer and how many of its proposals are still pending.
  * - GitArcMirrorNodeSchema/GitArcMirrorNode, GitArcMirrorPeer: a thread's mirror node: a source thread's peer folder,
- *   ignored roots and shell routing, or a replica's source folder and the claims it mirrors.
+ *   ignored roots, shell routing and member submodule, or a replica's source folder and the claims it mirrors.
  * - GitArcStateProposalMetaSchema/GitArcStateOutcomeSchema: identity and status checks on stored proposal metadata and
  *   arc outcomes.
  * - parseStateBlob: decode and validate one state blob, failing closed on anything malformed.
@@ -93,6 +93,8 @@ export const GitArcMirrorNodeSchema = z.discriminatedUnion("role", [
     peerFacts: GitMirrorPeerFactsSchema.nullable(),
     /** Stopped here while the peer still holds the replica; removal retries until the peer confirms. */
     stopping: z.boolean(),
+    /** Marks a member: this submodule's path inside the mirrored folder, the same on both devices. */
+    submodule: z.string().min(1).max(4096).optional(),
   }).strict(),
   z.object({
     version: z.literal(1),

@@ -379,7 +379,7 @@ const specsByGitTestFile = new Map<string, GitTestFileSpec>([
     demand(APP_RELOAD_DIRT_FIXTURE, 1),
   ], nested: false }],
   ["WorkbenchGitPeerSync.test.ts", { fixtures: [
-    demand(PEER_SYNC_DIVERGED_FIXTURE, 14),
+    demand(PEER_SYNC_DIVERGED_FIXTURE, 15),
   ], nested: false }],
   ["GitArcLifecycleController.test.ts", { fixtures: [
     demand(SRC_ARC_READY_FIXTURE, 1),

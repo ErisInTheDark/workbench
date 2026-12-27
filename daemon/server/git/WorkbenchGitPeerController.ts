@@ -5,7 +5,7 @@
  *   peer's branch, which in a pinned submodule also bumps its pin, both sides of a folder clone (into a new project
  *   folder or an empty folder inside one, a folder's populated submodules listed to travel after it), and
  *   both sides of an arc transfer, staged only for sending threads this daemon granted the folder, and both sides of a
- *   thread mirror send, whose installs need that grant too.
+ *   thread mirror send (the folder's or a member submodule's), whose installs need that folder's grant too.
  */
 import type http from "node:http";
 import path from "node:path";
@@ -41,6 +41,7 @@ import type WorkbenchProjectCreationController from "../project/WorkbenchProject
 import WorkbenchGitPeerTransport, { GitPeerMissingBranchError } from "../lib/workbench/git/WorkbenchGitPeerTransport";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
 import type WorkbenchGitMirrorController from "./WorkbenchGitMirrorController";
+import { GIT_MIRROR_UNAVAILABLE } from "./WorkbenchGitMirrorController";
 import WorkbenchNestedRootLanding from "./WorkbenchNestedRootLanding";
 import type { createWorktreeGitTransitions } from "./worktree-git-transitions";
 
@@ -274,13 +275,13 @@ export default class WorkbenchGitPeerController {
         case GIT_PEER_ROUTES.mirrorHaves: {
           const body = parse(GitMirrorHavesRequestSchema, await readJson(request),
             { projectId: INVALID_PROJECT_ID, peer: INVALID_PEER, threadId: INVALID_THREAD_ID }, "mirror haves", this.options.log);
-          sendJson(response, 200, { haves: (await this.options.mirrors.haves(body.projectId, body.threadId)).slice(0, 8) });
+          sendJson(response, 200, { haves: (await this.options.mirrors.haves(body.projectId, body.threadId, body.submodule)).slice(0, 8) });
           return;
         }
         case GIT_PEER_ROUTES.mirrorBundle: {
           const body = parse(GitMirrorBundleRequestSchema, await readJson(request),
             { projectId: INVALID_PROJECT_ID, sendId: INVALID_TRANSFER_ID, haves: [] }, "mirror bundle", this.options.log);
-          const { bundle, done } = await this.options.mirrors.bundle(body.projectId, body.sendId, body.haves, cancellation.signal);
+          const { bundle, done } = await this.options.mirrors.bundle(body.projectId, body.sendId, body.haves, cancellation.signal, body.submodule);
           response.writeHead(200, { "Cache-Control": "no-store", "Content-Type": "application/x-git-bundle" });
           try {
             await Promise.all([pipeline(bundle, response), done]);
@@ -301,7 +302,8 @@ export default class WorkbenchGitPeerController {
             throw new RequestError(403, "The user has not approved the mirroring thread for this folder.");
           }
           sendJson(response, 200, await this.options.mirrors.receive(query.projectId,
-            { daemonId: query.peerDaemonId, projectId: query.peerProjectId }, query.sendId, query.callerThreadId, request, cancellation.signal));
+            { daemonId: query.peerDaemonId, projectId: query.peerProjectId }, query.sendId, query.callerThreadId, request, cancellation.signal,
+            query.submodule));
           return;
         }
         case GIT_PEER_ROUTES.inspect: {
@@ -318,7 +320,7 @@ export default class WorkbenchGitPeerController {
     } catch (error) {
       if (cancellation.signal.aborted) return;
       const status = error instanceof RequestError ? error.status
-        : error instanceof GitPeerMissingBranchError || error instanceof Error && error.name === GIT_PEER_CLONE_REFUSED ? 409 : 500;
+        : error instanceof GitPeerMissingBranchError || error instanceof Error && [GIT_PEER_CLONE_REFUSED, GIT_MIRROR_UNAVAILABLE].includes(error.name) ? 409 : 500;
       if (status === 500) this.options.log({ source: "GIT", subject: `peer ${url.pathname}`, status: "failed", error });
       if (response.headersSent) response.destroy();
       else sendJson(response, status, { error: bounded(error) });

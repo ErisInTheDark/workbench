@@ -500,7 +500,7 @@ function transferStep(operation: "receive" | "discard", description: string) {
 const shellMode = z.enum(["peer", "local"]);
 
 const mirrorStart = defineWorkbenchAgentCommand({
-  description: "After the user approves, mirror this thread's claimed and sealed files, plus chosen ignored files or folders, into another folder of this project on another device, held there so that folder's threads cannot claim them; later claims join the mirror. `--clone <parent>` first copies the project into that parent folder on the host. Shell commands then run there by default.",
+  description: "After the user approves, mirror this thread's claimed and sealed files, plus chosen ignored files or folders, into another folder of this project on another device, held there so that folder's threads cannot claim them; later claims join the mirror, and submodules' claimed files mirror into the same submodule there. `--clone <parent>` first copies the project into that parent folder on the host. Shell commands then run there by default.",
   helpGroups: ["git"],
   mcpDeferred: true,
   mcpWorkdir: true,

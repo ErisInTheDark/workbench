@@ -683,6 +683,7 @@ export default class WorkbenchThreadGitFeature {
         }
         await this.options.transitions.run(checkout, () => submodules.register(place, { url, floating: request.floating, patch }));
         await options.rediscover(checkout);
+        await this.joinMirrors(checkout);
         const nested = new WorkbenchGitRepository(place.absolute);
         const head = await nested.currentHead();
         const detached = !patch && !await nested.symbolicHead();
@@ -707,6 +708,7 @@ export default class WorkbenchThreadGitFeature {
           await submodules.remove(place, submodule);
         });
         await options.rediscover(checkout);
+        await this.joinMirrors(checkout);
         return textResponse([
           `Removed ${place.path}: its checkout, Git data and .gitmodules section. Propose .gitmodules and ${place.path} to land it.`,
           ...submodule.patch ? [`${submodule.patch} is an ordinary file now; delete it too if nothing needs it.`] : [],
@@ -762,6 +764,7 @@ export default class WorkbenchThreadGitFeature {
         lines.push(`${submodule.name}: populated at ${pin.slice(0, 12)}.`);
       }
       await this.options.submodules?.rediscover(checkout.root);
+      await this.joinMirrors(checkout.root);
     }
     const head = await checkout.headOrNull();
     for (const { place, submodule } of selected) {
@@ -869,6 +872,13 @@ export default class WorkbenchThreadGitFeature {
         }
       }
     }
+  }
+
+  /** Mirrors of folders holding `checkout` take its submodules' changes as members now; a miss waits for their next sync. */
+  private async joinMirrors(checkout: string) {
+    await this.options.mirrors?.().joinSubmodules(checkout).catch((error: unknown) => {
+      logProcess({ source: "THREAD", subject: "mirror submodules", status: "failed", error });
+    });
   }
 
   /** `wb git mirror`: every start asks the user; the rest act on the thread's own mirror. */
