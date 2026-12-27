@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { Readable } from "node:stream";
+import { PassThrough, pipeline as connect, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { GitPeerAddress, GitPeerCommits, GitPeerCommitsRequest } from "workbench-shared/workbench/git/git-peer-contracts";
 import GitObjectReadSession from "./GitObjectReadSession";
@@ -149,7 +149,11 @@ export default class WorkbenchGitPeerTransport {
       child.once("close", code => code === 0 ? resolve()
         : reject(new Error(`git bundle create failed${stderr.length ? `: ${stderrText(stderr)}` : ` with exit ${code}`}.`)));
     });
-    return { bundle: child.stdout, done };
+    // Node discards a child's unread stdout once it exits, which a bundle small enough to fit the pipe outruns.
+    // The pipeline carries stdout's errors into `bundle`, and destroying `bundle` stops Git.
+    const bundle = new PassThrough();
+    connect(child.stdout, bundle, () => undefined);
+    return { bundle, done };
   }
 
   /**

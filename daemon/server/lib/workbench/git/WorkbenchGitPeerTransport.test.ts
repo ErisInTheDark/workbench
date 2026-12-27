@@ -1,5 +1,5 @@
-/* Exports: none; real Git tests protect incremental peer bundles, tracking-ref-only receives, peer counts and unsent
- * history marks read against received tracking refs. */
+/* Exports: none; real Git tests protect incremental peer bundles, bundles read after Git exits, tracking-ref-only
+ * receives, peer counts and unsent history marks read against received tracking refs. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFile } from "node:child_process";
@@ -86,6 +86,15 @@ test("a receive moves only the peer's tracking ref and later bundles carry only 
   const repeat = await f.transfer();
   assert.equal(repeat.bytes, null);
   assert.equal(repeat.tip, second);
+});
+
+test("a bundle first read after Git exits still arrives whole", async t => {
+  const f = await fixture(t);
+  const tip = await f.sender.commit("one.txt");
+  const sent = f.sender.transport.streamBundle(["refs/heads/main"], new AbortController().signal);
+  await sent.done;
+  await f.receiver.transport.receive(senderAddress, "main", tip, sent.bundle, new AbortController().signal);
+  assert.equal(await f.receiver.git("rev-parse", WorkbenchGitPeerTransport.trackingRef(senderAddress, "main")), tip);
 });
 
 test("a corrupt bundle leaves no tracking ref and no spool behind", async t => {
