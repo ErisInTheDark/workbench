@@ -524,7 +524,8 @@ export default function WorkbenchDock({
       <ExternalLinkIcon size={14} />
     </IconButton>
   ) : null;
-  const row = phone ? (
+  // On phones the row leads with the view's own tab, so it only appears once something is docked beside it.
+  const row = phone ? strip.tabs.length === 0 ? null : (
     <DockTabRow actionCount={0} actions={null}>
       <ColumnTab onSelect={() => onView({ focus: CHAT_TAB })} selected={focus === CHAT_TAB}
         tab={"status" in columnTab ? chatTab(columnTab.status) : columnTab} />
