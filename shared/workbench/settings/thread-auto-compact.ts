@@ -46,6 +46,7 @@ export const THREAD_AUTO_COMPACT_DEFAULTS: ThreadAutoCompactSettings = Object.fr
   claude: { enabled: true, idle: { tokenThreshold: 200_000, minutes: 60 }, turnEndTokenThreshold: 500_000 },
   opencode: { enabled: true, idle: { tokenThreshold: 200_000, minutes: 30 }, turnEndTokenThreshold: 500_000 },
   codex: { enabled: true, idle: null, turnEndTokenThreshold: 500_000 },
+  antigravity: { enabled: true, idle: null, turnEndTokenThreshold: 500_000 },
 });
 
 export const ThreadAutoCompactPatchSchema = z.object({

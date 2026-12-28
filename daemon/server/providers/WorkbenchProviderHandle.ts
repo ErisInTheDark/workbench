@@ -274,6 +274,7 @@ export default class WorkbenchProviderHandle implements ForwardedWorkbenchProvid
     interrupt: threadId => this.run(providerRegistrations[this.key], provider => provider.threads.interrupt(threadId), `${this.key}: threads.interrupt`),
     isTurnLive: (threadId, turnId) => this.run(providerRegistrations[this.key], provider => provider.threads.isTurnLive(threadId, turnId), `${this.key}: threads.isTurnLive`),
     materialize: (threadId, turnIds, signal) => this.run(providerRegistrations[this.key], provider => provider.threads.materialize(threadId, turnIds, signal), `${this.key}: threads.materialize`),
+    nativeCompactionInput: threadId => this.run(providerRegistrations[this.key], async provider => await provider.threads.nativeCompactionInput?.(threadId) ?? null, `${this.key}: threads.nativeCompactionInput`),
   };
 
   /** Admit a user message, answer continuation or compaction queue's merged delivery inside the admission its inbox or compaction holds. */

@@ -7,6 +7,7 @@
 import type { WorkbenchHarness, WorkbenchModelOption } from "workbench-shared/types";
 import type { WorkbenchClientStateSnapshot } from "../../workbench/state/WorkbenchClientStateController";
 import { openCodeProviderId, openCodeProviderLabel } from "./opencode-providers";
+import { formatHarnessLabel } from "./thread-view/harness-label";
 
 export function selectFavouriteModels(state: WorkbenchClientStateSnapshot) {
   return state.records.flatMap(record => record.kind === "modelPreference" && record.favourite
@@ -32,7 +33,7 @@ export interface WorkbenchModelGroup {
   providerId?: string;
 }
 
-const HARNESS_ORDER = ["claude", "codex", "opencode"] as const;
+const HARNESS_ORDER = ["claude", "codex", "antigravity", "opencode"] as const;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 function modelKey(harness: WorkbenchHarness, modelId: string) {
@@ -67,7 +68,7 @@ export function groupWorkbenchModels({
       });
       providers.push({
         id: `provider:${harness}`, kind: "provider",
-        label: harness === "claude" ? "Claude" : harness === "codex" ? "Codex" : harness,
+        label: formatHarnessLabel(harness),
         harness, models: entries,
       });
       continue;

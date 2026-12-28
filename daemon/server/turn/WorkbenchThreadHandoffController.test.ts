@@ -38,7 +38,7 @@ const providerSwitch: ContextCompactionProviderSwitch = {
 
 function fixture({
   fullTokens = 1_000_000, selectedTokens = null as number | null, reportsWorkTurn = true, cold = false, switching = false,
-  compactFails = false, continues = true,
+  compactFails = false, continues = true, native = false,
 } = {}) {
   const events: string[] = [];
   const waiters = new Map<string, Array<() => void>>();
@@ -75,6 +75,7 @@ function fixture({
     },
     readSwitch: async () => switching ? { target: "codex", providerSwitch } : { target: "claude", providerSwitch: null },
     replayUnavailable: async () => isCold,
+    nativeCompaction: async () => native ? { harness: "antigravity", input: [{ type: "text", text: "/compact", text_elements: [] }] } : null,
     observeFreshSession: async () => { log("freshSession"); },
     revealTools: async (_threadId, toolIds) => `revealed ${toolIds.join(",")}`,
     startCompactionTurn: async (startedThreadId, input) => {
@@ -625,4 +626,55 @@ test("a live compaction holds its turn's end; a stop, or the turn ending by itse
 test("a turn no compaction is stopping ends normally", () => {
   const f = fixture();
   assert.equal(f.ends().hold(workTurn), false);
+});
+
+test("a provider's own compaction runs its command as a hidden turn and keeps the session", async () => {
+  const f = fixture({ native: true });
+  const work = f.owner.compactInTurn(threadId, Object.freeze({ threadId }));
+  await f.until("record:started");
+  assert.deepEqual(f.openings, ["/compact"]);
+  assert.deepEqual(f.records[0].inPlace, { harness: "antigravity" }, "shows as the provider's own compaction from its start");
+  assert.equal(f.owner.isCompactionTurn(threadId, workTurn), true);
+  await assert.rejects(f.owner.start(threadId), /compacting this session itself/u);
+  await f.endTurn("completed", workTurn);
+  await work;
+  assert.deepEqual(f.events, ["startCompactionTurn:false", "record:started", "record:completed"], "no handoff, interrupt or fresh session");
+  assert.deepEqual(f.records.at(-1)?.inPlace, { harness: "antigravity" });
+  assert.equal(f.records.at(-1)?.handoff, undefined);
+  assert.equal(f.owner.isCompacting(threadId), false);
+});
+
+test("a provider's own compaction that ends early fails without a resume or recovery", async () => {
+  for (const ending of ["failed", "interrupted"] as const) {
+    const f = fixture({ native: true, cold: true });
+    const work = f.owner.compactInTurn(threadId, Object.freeze({ threadId }));
+    const rejected = assert.rejects(work);
+    await f.until("record:started");
+    await f.endTurn(ending, workTurn);
+    await rejected;
+    assert.equal(f.records.at(-1)?.phase, "failed", ending);
+    assert.equal(f.openings.length, 1, "never resumed");
+    assert.equal(f.events.includes("replaceSession"), false, "the cold cache never moves a native compaction");
+  }
+});
+
+test("a provider switch compacts through Workbench's handoff even when the provider compacts itself", async () => {
+  const f = fixture({ native: true, switching: true });
+  const work = f.owner.compactInTurn(threadId, Object.freeze({ threadId }));
+  await f.until("record:started");
+  await f.owner.start(threadId);
+  await f.owner.finish(threadId, null);
+  await work;
+  assert.deepEqual(f.replacedOn, ["codex"]);
+  assert.ok(f.records.at(-1)?.handoff);
+});
+
+test("a thread whose provider compacts itself gets no compaction notices, refuses compaction_start, and still forces at the edge", async () => {
+  const f = fixture({ native: true, selectedTokens: 400_000 });
+  for (const tokens of [350_000, 380_000]) await f.owner.observeUsage({ threadId, contextTokens: tokens, modelContextWindow: null });
+  assert.deepEqual(f.offers, []);
+  await assert.rejects(f.owner.start(threadId), /compacts this session itself/u);
+  await f.owner.observeUsage({ threadId, contextTokens: 400_000, modelContextWindow: null });
+  await f.until("continue after live:true");
+  assert.deepEqual(f.events, ["interrupt", "compact", "continue after live:true"]);
 });

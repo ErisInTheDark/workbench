@@ -204,6 +204,12 @@ export interface DaemonRuntimeObjects {
   claudeTranscriptAdapter: import("./providers/claude/ClaudeTranscriptAdapter").default;
   claudeConfiguration: import("./providers/claude/ClaudeConfigurationController").default;
   claudeProvider: WorkbenchProvider;
+  antigravitySessions: import("./providers/antigravity/AntigravitySessionHost").default;
+  antigravityThreadOperations: import("./providers/antigravity/AntigravityThreadOperations").default;
+  antigravityTranscriptAdapter: import("./providers/antigravity/AntigravityTranscriptAdapter").default;
+  antigravityConfiguration: import("./providers/antigravity/AntigravityConfigurationController").default;
+  antigravitySignIn: import("./providers/antigravity/AntigravitySignInController").default;
+  antigravityProvider: WorkbenchProvider;
   agentCommand: WorkbenchAgentCommandController;
   browseExecution: DaemonBrowseExecution;
   browseSessionCleanup: BrowseSessionCleanupSupervisor;

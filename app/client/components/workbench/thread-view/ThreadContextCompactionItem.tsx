@@ -5,7 +5,8 @@
  *   compaction's label opens onto the agent's work producing the handoff and the handoff its fresh session received, one disclosure
  *   per section with the narrative rendered as Thread Recall shows it and included tool results collapsed. A cold-cache compaction's
  *   label reads as recovery and opens onto the automatic handoff it received, then the recovery work. A provider-switching
- *   compaction shows the profile change beneath its label.
+ *   compaction shows the profile change beneath its label. A provider's own in-place compaction names that provider and opens onto
+ *   its summary turn.
  */
 "use client";
 
@@ -19,6 +20,7 @@ import {
 import Disclosure from "../../ui/Disclosure";
 import { tooltip } from "../../ui/tooltip-attributes";
 import { formatLongTimestamp } from "./thread-view-formatters";
+import { formatHarnessLabel } from "./harness-label";
 import ThreadProfileChange from "./ThreadProfileChange";
 import ThreadRecallOutput from "./ThreadRecallOutput";
 import ThreadRecallItem from "./transcript/ThreadRecallItem";
@@ -52,9 +54,11 @@ export default function ThreadContextCompactionItem ({
   const recovered = item.handoff !== undefined && isRecoveredCompactionHandoff(item.handoff.text);
   const failed = !isActive && item.status === "failed";
   const switching = item.providerSwitch ?? null;
+  const inPlace = item.inPlace ?? null;
   const label = recovered
     ? isActive ? "Recovering context" : failed ? "Context recovery failed" : "Context recovered"
-    : isActive ? "Compacting context" : failed ? "Context compaction failed" : "Context compacted";
+    : isActive ? "Compacting context" : failed ? "Context compaction failed"
+    : inPlace ? `Context compacted by ${formatHarnessLabel(inPlace.harness)}` : "Context compacted";
   const textClassName = `m-0 text-[0.92em] leading-[1.6] ${isActive ? "font-medium" : ""}`;
   const rule = <div className="h-[1px] grow bg-fg/muted opacity-10" />;
   const lineClassName = `
@@ -80,7 +84,7 @@ export default function ThreadContextCompactionItem ({
   ) : plainLine;
   if (!work && !item.handoff) return <section className="py-2">{line}</section>;
   const workSection = work ? (
-    <Disclosure defaultOpen={isActive} stateId={`compaction-work:${item.id}`} summary={<span className={SECTION_SUMMARY_CLASS}>{recovered ? "Recovery work" : "Generated handoff"}</span>}>
+    <Disclosure defaultOpen={isActive} stateId={`compaction-work:${item.id}`} summary={<span className={SECTION_SUMMARY_CLASS}>{recovered ? "Recovery work" : inPlace ? "Summary" : "Generated handoff"}</span>}>
       <div className="flex flex-col gap-1 py-1 pl-6">{work}</div>
     </Disclosure>
   ) : null;

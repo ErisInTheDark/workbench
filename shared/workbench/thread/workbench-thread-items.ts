@@ -16,6 +16,7 @@
  * - ImageGenerationItem/ImageGenerationFailure/SleepItem: image generation and waits.
  * - ContextCompactionStatus: Workbench-owned context compaction lifecycle.
  * - ContextCompactionProviderSwitch: the applied profiles a switching compaction moves its thread between.
+ * - ContextCompactionInPlace: the provider that compacted its own session, which the thread keeps.
  * - ThreadProfileSnapshot: applied profile settings and display labels frozen into a transcript item.
  */
 import type { ToolPatchPreviewFile } from "./tool-patch-preview.ts";
@@ -182,7 +183,11 @@ export type ThreadItem =
     handoff?: ContextCompactionHandoff;
     /** Present when the compaction moves the thread onto another provider's fresh session. */
     providerSwitch?: ContextCompactionProviderSwitch;
+    /** Present when the provider compacted its own session, which the thread keeps. */
+    inPlace?: ContextCompactionInPlace;
   };
+
+export type ContextCompactionInPlace = { harness: ProviderKey };
 
 export type ContextCompactionStatus = "inProgress" | "completed" | "failed";
 

@@ -1,11 +1,13 @@
 /*
  * Exports:
  * - ProviderRuntimeTarget/currentProviderRuntimeTarget: platform, arch and libc a runtime package must match.
- * - ProviderRuntimePin: npm package version plus the executable version it reports.
+ * - ProviderRuntimeArchiveAsset: one platform's pinned download with its sha256.
+ * - ProviderRuntimePin: npm package or archive release version plus the executable version it reports.
  * - locateDependencyManifest: real path of a dependency's installed manifest, read past Node's resolution cache.
  * - ProviderRuntimePins/captureProviderRuntimePins: each provider's pin, read once when the daemon process starts.
  * - preloadProviderRuntimeClients: load lazily imported provider clients alongside their captured pins.
- * - ProviderRuntimeDefinition/providerRuntimeDefinitions: per-provider platform packages and executable path.
+ * - ProviderRuntimeSource/ProviderRuntimeDefinition/providerRuntimeDefinitions: per-provider npm platform packages or pinned archive downloads.
+ * - providerRuntimeSupports: whether a definition has a build for a target.
  * - InstalledProviderRuntime: committed `installed.json` marker of one runtime version.
  * - ProviderRuntimeDirectory: data-root runtime directory key; Codex shares the layout but is staged from the checkout.
  * - providerRuntimeRoot/providerRuntimeVersionRoot/readInstalledProviderRuntime: data-root layout and marker reads.
@@ -31,11 +33,22 @@ export interface ProviderRuntimeTarget {
   musl: boolean;
 }
 
+/** One platform's pinned download: a bare executable or a gzipped tarball holding it. */
+export interface ProviderRuntimeArchiveAsset {
+  url: string;
+  sha256: string;
+  format: "tar.gz" | "executable";
+  /** Executable path inside the unpacked archive, or the bare executable's file name. */
+  executable: string;
+}
+
 export interface ProviderRuntimePin {
-  /** Version of the npm package to install. */
+  /** Version of the npm package or archive release to install; names its directory under the data root. */
   packageVersion: string;
   /** Version the executable reports and Workbench shows. */
   version: string;
+  /** Archive pins only: downloads keyed `<platform>-<arch>`. */
+  assets?: Readonly<Record<string, ProviderRuntimeArchiveAsset>>;
 }
 
 /**
@@ -44,12 +57,28 @@ export interface ProviderRuntimePin {
  */
 export type ProviderRuntimePins = Record<ProviderRuntimeKey, () => ProviderRuntimePin>;
 
+export type ProviderRuntimeSource =
+  | {
+    kind: "npm";
+    /** Candidate platform packages in preference order; empty when the target is unsupported. */
+    packages: (target: ProviderRuntimeTarget) => string[];
+    /** Executable path inside the installed package directory. */
+    executable: (target: ProviderRuntimeTarget) => string;
+  }
+  | {
+    kind: "archive";
+    /** The pinned download for the target; null when it is unsupported. */
+    asset: (target: ProviderRuntimeTarget, pin: ProviderRuntimePin) => ProviderRuntimeArchiveAsset | null;
+  };
+
 export interface ProviderRuntimeDefinition {
   label: string;
-  /** Candidate platform packages in preference order; empty when the target is unsupported. */
-  packages: (target: ProviderRuntimeTarget) => string[];
-  /** Executable path inside the installed package directory. */
-  executable: (target: ProviderRuntimeTarget) => string;
+  source: ProviderRuntimeSource;
+}
+
+/** Whether the definition has a build for the target under the pin. */
+export function providerRuntimeSupports(definition: ProviderRuntimeDefinition, target: ProviderRuntimeTarget, pin: ProviderRuntimePin) {
+  return definition.source.kind === "npm" ? definition.source.packages(target).length > 0 : definition.source.asset(target, pin) !== null;
 }
 
 export interface InstalledProviderRuntime {
@@ -109,6 +138,13 @@ const pinSources: Record<ProviderRuntimeKey, () => ProviderRuntimePin> = {
     const version = manifestString(readDependencyManifest(name), "version", name);
     return { packageVersion: version, version };
   },
+  // Google's own per-platform builds, as the ACP registry lists them, checked in so the checkout pins them.
+  antigravity: () => {
+    const pin = JSON.parse(readFileSync(path.join(__dirname, "antigravity", "antigravity-runtime-pin.json"), "utf8")) as {
+      version: string; assets: Record<string, ProviderRuntimeArchiveAsset>;
+    };
+    return { packageVersion: pin.version, version: pin.version, assets: pin.assets };
+  },
 };
 
 export function captureProviderRuntimePins(): ProviderRuntimePins {
@@ -134,23 +170,36 @@ export async function preloadProviderRuntimeClients() {
 export const providerRuntimeDefinitions: Record<ProviderRuntimeKey, ProviderRuntimeDefinition> = {
   claude: {
     label: "Claude Code",
-    packages: ({ platform, arch, musl }) => {
-      if (!["x64", "arm64"].includes(arch) || !["win32", "linux", "darwin"].includes(platform)) return [];
-      return [`@anthropic-ai/claude-agent-sdk-${platform}-${arch}${platform === "linux" && musl ? "-musl" : ""}`];
+    source: {
+      kind: "npm",
+      packages: ({ platform, arch, musl }) => {
+        if (!["x64", "arm64"].includes(arch) || !["win32", "linux", "darwin"].includes(platform)) return [];
+        return [`@anthropic-ai/claude-agent-sdk-${platform}-${arch}${platform === "linux" && musl ? "-musl" : ""}`];
+      },
+      executable: ({ platform }) => platform === "win32" ? "claude.exe" : "claude",
     },
-    executable: ({ platform }) => platform === "win32" ? "claude.exe" : "claude",
   },
   opencode: {
     label: "OpenCode",
-    packages: ({ platform, arch, musl }) => {
-      const os = ({ win32: "windows", linux: "linux", darwin: "darwin" } as Partial<Record<NodeJS.Platform, string>>)[platform];
-      if (!os || !["x64", "arm64"].includes(arch)) return [];
-      const base = `@opencode/cli-${os}-${arch}`;
-      const libc = platform === "linux" && musl ? "-musl" : "";
-      // x64 builds need AVX2; baseline builds are the fallback when the primary fails to run.
-      return arch === "x64" ? [`${base}${libc}`, `${base}-baseline${libc}`] : [`${base}${libc}`];
+    source: {
+      kind: "npm",
+      packages: ({ platform, arch, musl }) => {
+        const os = ({ win32: "windows", linux: "linux", darwin: "darwin" } as Partial<Record<NodeJS.Platform, string>>)[platform];
+        if (!os || !["x64", "arm64"].includes(arch)) return [];
+        const base = `@opencode/cli-${os}-${arch}`;
+        const libc = platform === "linux" && musl ? "-musl" : "";
+        // x64 builds need AVX2; baseline builds are the fallback when the primary fails to run.
+        return arch === "x64" ? [`${base}${libc}`, `${base}-baseline${libc}`] : [`${base}${libc}`];
+      },
+      executable: ({ platform }) => path.join("bin", platform === "win32" ? "opencode.exe" : "opencode"),
     },
-    executable: ({ platform }) => path.join("bin", platform === "win32" ? "opencode.exe" : "opencode"),
+  },
+  antigravity: {
+    label: "Antigravity",
+    source: {
+      kind: "archive",
+      asset: ({ platform, arch }, pin) => pin.assets?.[`${platform}-${arch}`] ?? null,
+    },
   },
 };
 

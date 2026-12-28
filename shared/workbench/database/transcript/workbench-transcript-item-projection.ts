@@ -590,10 +590,12 @@ function projectItem(
       const switched = indexes.contextCompactionSwitchProfiles.get(itemId) ?? [];
       const from = switched.find(row => row.side === "from");
       const to = switched.find(row => row.side === "to");
+      const inPlace = indexes.contextCompactionInPlace.get(itemId)?.[0];
       return {
         id: itemId, type: "contextCompaction", status: owner.state,
         ...handoff ? { handoff: { narrativeFrom: handoff.narrative_from, text: handoff.handoff_text } } : {},
         ...from && to ? { providerSwitch: { from: switchProfile(from), to: switchProfile(to) } } : {},
+        ...inPlace ? { inPlace: { harness: inPlace.harness_id } } : {},
       };
     }
     case "unknown": {
@@ -629,6 +631,7 @@ function createIndexes(rows: Rows, sourceIdsByItemId: ReadonlyMap<number, string
     contextCompactions: byItem(rows.threadItemContextCompactions, sourceIdsByItemId),
     contextCompactionHandoffs: byItem(rows.threadItemContextCompactionHandoffs ?? [], sourceIdsByItemId),
     contextCompactionSwitchProfiles: byItem(rows.threadItemContextCompactionSwitchProfiles ?? [], sourceIdsByItemId),
+    contextCompactionInPlace: byItem(rows.threadItemContextCompactionInPlace ?? [], sourceIdsByItemId),
     dynamicContent: byItem(rows.threadCallableDynamicContent, sourceIdsByItemId),
     fileChangeItems: byItem(rows.threadItemFileChanges, sourceIdsByItemId),
     fileChanges: byItem(rows.threadFileChanges, sourceIdsByItemId),

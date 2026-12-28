@@ -1,5 +1,5 @@
 /*
- * No exports. `wb codex|claude|opencode ...` runs the daemon's pinned provider executable in the caller's terminal.
+ * No exports. `wb codex|claude|opencode|antigravity ...` runs the daemon's pinned provider executable in the caller's terminal.
  */
 import WorkbenchBootstrapCommand, { WorkbenchChildExitError } from "../package/WorkbenchBootstrapCommand.mjs";
 import { locateCodexRuntime } from "../daemon/server/codex-executable.ts";

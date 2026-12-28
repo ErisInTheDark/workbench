@@ -16,7 +16,7 @@
 import { dim, green, red, stripTerminalStyle, yellow } from "./terminal-style.ts";
 
 export type ProcessLogSource =
-  | "APP" | "APPROVAL" | "BROWSE" | "CLAUDE" | "CLI" | "CLIENT" | "CODEX" | "DAEMON" | "DB" | "EXEC" | "GIT" | "HOST" | "HTTP" | "LEASE"
+  | "ANTIGRAVITY" | "APP" | "APPROVAL" | "BROWSE" | "CLAUDE" | "CLI" | "CLIENT" | "CODEX" | "DAEMON" | "DB" | "EXEC" | "GIT" | "HOST" | "HTTP" | "LEASE"
   | "LOOP" | "MCP" | "MEM" | "OPENCODE" | "PROJECT" | "PROVIDER" | "RELOAD" | "SKILL" | "STATS" | "SUBAGENT" | "THREAD"
   | "TRANSCRIPT" | "UPDATE" | "VIS" | "VOICE" | "WS";
 

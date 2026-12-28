@@ -7,7 +7,7 @@
  * - WorkbenchThreadInboxOwners: identity, provider, transcript, admission, questionnaire, compaction, hold and settlement ports.
  * - default WorkbenchThreadInbox: every input a thread receives, by bucket: userTurn (held on arrival, bouncing an unconfirmed send
  *   while compaction is due, then routed as a message or a questionnaire answer), agentTurn (held while stopped, usage limited or
- *   by its sender's hold choice, else queued behind or heading a compaction, else delivered), liveSteer (steers the live turn, else a
+ *   by its sender's hold choice or, unattended on an attended-only provider, unless steering a live turn, else queued behind or heading a compaction, else delivered), liveSteer (steers the live turn, else a
  *   reaction hold opening the next input), workbenchTurn (hidden turns, compacting by their own choice); plus the answer continuation a
  *   questionnaire's settlement admits, a held background answer's steer (routed as a message, or quietly as a live steer) and
  *   compaction-queue adoption. Only the inbox chooses a lane's compaction policy.
@@ -15,7 +15,7 @@
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchSkillSummary } from "workbench-shared/types";
 import type { WorkbenchQuestionnaireRespondRequest, WorkbenchQuestionnaireRespondResult } from "workbench-shared/workbench/daemon/workbench-daemon-requests";
-import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
+import { attendedOnlyProviderKeys, installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import type { WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
 import { createWorkbenchTextInput } from "workbench-shared/workbench/provider/provider-input";
 import { isWorkbenchBareResumeInput } from "workbench-shared/workbench/thread/thread-recovery-message";
@@ -230,13 +230,15 @@ export default class WorkbenchThreadInbox {
    * thread or its provider waits out a usage limit, and otherwise joins a running compaction's queue. `holdFor: "user"` also holds
    * it instead of compacting a due thread or dropping a questionnaire awaiting its answer; `"questionnaire"` holds it only for that
    * questionnaire, compacting first; null never holds for either. A compaction it finds due starts with it at the head of the queue.
+   * An `unattended` one on an attended-only provider only steers a live turn: idle, compacting or due, it is held for the user.
    */
   async agentTurn(
     reference: string,
     sent: Pick<WorkbenchAgentMessageInput, "cwd" | "message" | "context">,
-    { holdFor }: { holdFor: "user" | "questionnaire" | null },
+    { holdFor, unattended = false }: { holdFor: "user" | "questionnaire" | null; unattended?: boolean },
   ): Promise<WorkbenchAgentMessageResult> {
     const threadId = await this.threadId(reference);
+    const attendedOnly = unattended && attendedOnlyProviderKeys.has(await this.runningKey(threadId));
     const message = await this.owners.providers.renderAgentMessage(await this.runningKey(threadId), threadId, sent.message, sent.context);
     const input = { ...sent, threadId, message };
     const holds = this.owners.holds;
@@ -247,7 +249,7 @@ export default class WorkbenchThreadInbox {
     const awaitsAnswer = () => this.owners.questionnaireSteers.awaitsAnswer(threadId);
     // A compaction queue would deliver it as a turn once compaction ends, so a stopped thread leaves it to admission to hold, and
     // a questionnaire it holds for keeps it out of the queue too.
-    if (!await holds.awaitsResume(threadId) && (!holdFor || !await awaitsAnswer())
+    if (!attendedOnly && !await holds.awaitsResume(threadId) && (!holdFor || !await awaitsAnswer())
       && await this.owners.autoCompact.queueBehindCompaction(threadId, {
         clientMessageId: randomUUID(), intent: "continue", input: [createWorkbenchTextInput(createWorkbenchAgentMessageText(message))],
         ...(holdFor ? { heldForAnswer: "agentHold" as const } : {}),
@@ -256,10 +258,10 @@ export default class WorkbenchThreadInbox {
     }
     const beforeAdmission = async () => await holds.awaitsResume(threadId) || await holds.usageLimited(threadId) ? await held() : null;
     return await this.owners.autoCompact.run<WorkbenchAgentMessageResult>(threadId, this.runningProvider(threadId), async ticket => (
-      holdFor && await awaitsAnswer()
+      holdFor && await awaitsAnswer() || attendedOnly && !await this.isLive(threadId)
         ? await held()
         : await this.owners.providers.messageAgentWithinAdmission(await this.runningKey(threadId), input, ticket)
-    ), holdFor === "user"
+    ), holdFor === "user" || attendedOnly
       ? { kind: "hold", hold: held }
       : {
           kind: "compact",
@@ -326,6 +328,12 @@ export default class WorkbenchThreadInbox {
     const key = installedProviderKeys.find(candidate => candidate === harness);
     if (!key) throw new Error("The thread has no installed provider.");
     return key;
+  }
+
+  private async isLive(threadId: WorkbenchThreadId) {
+    const { provider } = await this.running(threadId);
+    const latest = await provider.threads.latestTurn(threadId);
+    return latest !== null && await provider.threads.isTurnLive(threadId, latest.id);
   }
 
   private async running(threadId: WorkbenchThreadId) {

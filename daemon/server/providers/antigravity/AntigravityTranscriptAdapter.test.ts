@@ -1,0 +1,80 @@
+/*
+ * No production exports. Tests protect how ACP session updates land in canonical history: message and thought chunks stream into
+ * one item per block, a kind change closes the open block, native tool calls become provider tool items while wb calls are left to
+ * Workbench's own record, and a turn ending fails the native calls agy never finished.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
+import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import type { WorkbenchTranscriptObservation } from "../../database/transcript/workbench-transcript-types";
+import AntigravityTranscriptAdapter, { isAntigravityWorkbenchCall } from "./AntigravityTranscriptAdapter";
+
+const threadId = WorkbenchThreadIdSchema.parse("00000000-0000-4000-8000-000000000001");
+const clientMessageId = "00000000-0000-4000-8000-000000000002";
+
+async function fixture() {
+  const items = new Map<string, ThreadItem>();
+  const order: string[] = [];
+  const live: string[] = [];
+  const turns: string[] = [];
+  const adapter = new AntigravityTranscriptAdapter({
+    threads: {
+      observe: async () => { throw new Error("unused"); },
+      observeTurn: async input => ({ turnId: WorkbenchTurnIdSchema.parse(input.turnId), turnIndex: 0 }) as never,
+    },
+    items: { admit: async ([request]) => [{ itemId: request!.sources[0]!.reference }] as never },
+    transcript: {
+      record: async (records: readonly WorkbenchTranscriptObservation[]) => {
+        for (const entry of records) {
+          if (entry.kind === "item" && entry.publicItemId) {
+            if (!items.has(entry.publicItemId)) order.push(entry.publicItemId);
+            items.set(entry.publicItemId, entry.item);
+          } else if (entry.kind === "turn") turns.push(entry.state);
+        }
+      },
+      acceptLiveUpdate: (update: { kind: string; text?: string }) => { if (update.kind === "text" && update.text) live.push(update.text); },
+      readContextUsage: async () => null,
+    } as never,
+  });
+  const turnId = await adapter.startTurn({ threadId, sessionId: "session", cwd: "C:/repo", clientMessageId, content: [] });
+  return { adapter, turnId, items, order, live, turns };
+}
+
+test("chunks stream into one item per block, and a kind change closes the open one", async () => {
+  const f = await fixture();
+  await f.adapter.apply(f.turnId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "think" } });
+  await f.adapter.apply(f.turnId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hel" } });
+  await f.adapter.apply(f.turnId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "lo" } });
+  await f.adapter.settleTurn(f.turnId, "completed");
+  const [, thought, message] = f.order.map(id => f.items.get(id));
+  assert.deepEqual(thought, { ...thought, type: "reasoning", content: ["think"] });
+  assert.equal(message?.type === "agentMessage" && message.text, "Hello");
+  assert.deepEqual(f.live, ["lo"], "later chunks append live instead of rewriting the item");
+  assert.deepEqual(f.turns, ["inProgress", "completed"]);
+});
+
+test("native tool calls become provider tool items, wb calls are skipped, and unfinished ones fail with the turn", async () => {
+  const f = await fixture();
+  await f.adapter.apply(f.turnId, { sessionUpdate: "tool_call", toolCallId: "wb", title: "Run mcp_wb_shell", status: "pending" });
+  await f.adapter.apply(f.turnId, { sessionUpdate: "tool_call", toolCallId: "read", title: "Read a.ts", kind: "read", status: "in_progress" });
+  await f.adapter.apply(f.turnId, {
+    sessionUpdate: "tool_call_update", toolCallId: "read", status: "completed",
+    content: [{ type: "content", content: { type: "text", text: "body" } }],
+  });
+  await f.adapter.apply(f.turnId, { sessionUpdate: "tool_call", toolCallId: "edit", title: "Edit b.ts", kind: "edit", status: "in_progress" });
+  await f.adapter.settleTurn(f.turnId, "interrupted");
+  assert.equal(f.items.has("tool:wb"), false);
+  const read = f.items.get("tool:read");
+  assert.ok(read?.type === "dynamicToolCall" && read.status === "completed" && read.success === true);
+  assert.deepEqual(read.contentItems, [{ type: "inputText", text: "body" }]);
+  const edit = f.items.get("tool:edit");
+  assert.ok(edit?.type === "dynamicToolCall" && edit.status === "failed");
+});
+
+test("wb calls are recognised by agy's eager and lazy MCP titles", () => {
+  assert.equal(isAntigravityWorkbenchCall({ title: "Running mcp_wb_git_arc_status" }), true);
+  assert.equal(isAntigravityWorkbenchCall({ title: "MCP Tool git_arc_status", rawInput: { ServerName: "wb" } }), true);
+  assert.equal(isAntigravityWorkbenchCall({ title: "MCP Tool search", rawInput: { ServerName: "github" } }), false);
+  assert.equal(isAntigravityWorkbenchCall({ title: "Read a.ts" }), false);
+});

@@ -12,7 +12,7 @@
  * - StarIcon/StarOffIcon: emphasise and de-emphasise model choices.
  * - BotIcon: composer profile glyph.
  * - BotCreateIcon/BotStopIcon/BotSettleIcon: subagent create, stop and settle glyphs.
- * - CodexIcon/CopilotIcon/OpenCodeIcon/ClaudeIcon/HarnessIcon: harness identity glyphs.
+ * - CodexIcon/CopilotIcon/OpenCodeIcon/ClaudeIcon/AntigravityIcon/HarnessIcon: harness identity glyphs.
  * - CommandCodeIcon/OpenDesignIcon/SyntheticIcon: brand glyphs of providers reached through OpenCode.
  * - BookIcon/BookBookmarkIcon/BookSearchIcon and dashed variants: Thread Recall activity and empty-result glyphs.
  * - SaveIcon: save glyph with disabled slash.
@@ -114,7 +114,7 @@
  * - ComputerIcon: daemon project glyph.
  * - ThumbsUpIcon/ThumbsDownIcon/FaceConfusedIcon/BanIcon: questionnaire reactions (with StarIcon and ClockIcon).
  */
-import { useId } from "react";
+import { useId, type ReactElement } from "react";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { GitArcCommandAction } from "../../workbench/thread/command-matchers/git-checkpoints";
 import SvgIcon, { type IconProps, type SvgIconMode } from "./SvgIcon";
@@ -494,6 +494,46 @@ export function ClaudeIcon(props: IconProps) {
   );
 }
 
+const ANTIGRAVITY_ARCH = "M175.277 181.636C185.19 189.071 200.06 184.115 186.429 170.484C145.536 130.83 154.211 21.7824 103.404 21.7824C52.598 21.7824 61.2723 130.83 20.3794 170.484C5.50927 185.354 21.6186 189.071 31.532 181.636C69.9465 155.614 67.4682 109.764 103.404 109.764C139.341 109.764 136.862 155.614 175.277 181.636Z";
+
+/** Blurred colour blobs the arch masks, each with its blur and the filter region that keeps the blur unclipped. */
+const ANTIGRAVITY_BLOBS: ReadonlyArray<{ shape: ReactElement; blur: number; region: [number, number, number, number] }> = [
+  { shape: <ellipse cx="48.4073" cy="56.9522" rx="48.4073" ry="56.9522" transform="matrix(-0.112784 0.99362 -0.99362 -0.112781 125.451 -50.4012)" fill="#FFE432" />, blur: 8.10535, region: [-9.66333, -73.4677, 146.133, 129.483] },
+  { shape: <ellipse cx="189.699" cy="57.2113" rx="62.6685" ry="64.0462" transform="rotate(76.9243 189.699 57.2113)" fill="#FC413D" />, blur: 39.1851, region: [47.3387, -83.9129, 284.721, 282.248] },
+  { shape: <ellipse cx="3.91232" cy="71.109" rx="65.4966" ry="84.8483" transform="rotate(74.1257 3.91232 71.109)" fill="#00B95C" />, blur: 33.3112, region: [-146.284, -62.6694, 300.391, 267.557] },
+  { shape: <ellipse cx="3.91232" cy="71.109" rx="65.4966" ry="84.8483" transform="rotate(74.1257 3.91232 71.109)" fill="#00B95C" />, blur: 33.3112, region: [-146.284, -62.6694, 300.391, 267.557] },
+  { shape: <ellipse cx="8.56518" cy="73.714" rx="64.1966" ry="70.6746" transform="rotate(45.6065 8.56518 73.714)" fill="#00B95C" />, blur: 33.3112, region: [-125.64, -60.3535, 268.41, 268.135] },
+  { shape: <ellipse cx="145.653" cy="205.274" rx="61.6425" ry="59.3594" transform="rotate(76.9243 145.653 205.274)" fill="#3186FF" />, blur: 31.6554, region: [22.8499, 80.4218, 245.606, 249.703] },
+  { shape: <ellipse cx="71.3047" cy="75.2095" rx="71.3047" ry="75.2095" transform="matrix(-0.409539 0.912293 -0.912294 -0.409537 199.817 -49.6213)" fill="#FBBC04" />, blur: 28.6888, region: [-29.9644, -144.74, 263.932, 258.738] },
+  { shape: <path d="M-9.81393 300.598C-48.8579 285.271 17.8672 159.164 34.4594 116.899C51.0516 74.6342 96.1536 52.7971 135.198 68.1246C174.242 83.4522 220.519 167.874 203.927 210.139C187.335 252.404 29.23 315.926 -9.81393 300.598Z" fill="#3186FF" />, blur: 25.6203, region: [-73.1258, 11.985, 331.76, 342.19] },
+  { shape: <path d="M226.758 143.638C216.305 155.838 189.027 149.617 165.831 129.743C142.634 109.868 132.304 83.867 142.757 71.667C153.209 59.4669 180.487 65.6881 203.684 85.5624C226.88 105.437 237.211 131.438 226.758 143.638Z" fill="#749BFF" />, blur: 22.9254, region: [92.8269, 19.5709, 183.861, 176.163] },
+  { shape: <ellipse cx="181.461" cy="33.1492" rx="93.9817" ry="58.4218" transform="rotate(34.0763 181.461 33.1492)" fill="#FC413D" />, blur: 19.3633, region: [58.2661, -77.0932, 246.39, 220.485] },
+  { shape: <ellipse cx="34.6362" cy="45.4552" rx="50.3612" ry="29.2875" transform="rotate(112.516 34.6362 45.4552)" fill="#FFEE48" />, blur: 23.9654, region: [-46.5224, -50.3416, 162.317, 191.594] },
+];
+
+/** Google's full-colour Antigravity mark: blurred colour blobs seen through the arch. */
+export function AntigravityIcon(props: IconProps) {
+  const id = `antigravity-${useId().replace(/[^\w-]/gu, "")}`;
+  return (
+    <BrandIcon {...props} fill="none" viewBox="0 0 207 207">
+      <defs>
+        <mask id={`${id}-arch`} maskUnits="userSpaceOnUse" x="14" y="21" width="178" height="165" style={{ maskType: "alpha" }}>
+          <path d={ANTIGRAVITY_ARCH} fill="white" />
+        </mask>
+        {ANTIGRAVITY_BLOBS.map(({ blur, region: [x, y, width, height] }, index) => (
+          <filter key={index} id={`${id}-blur-${index}`} x={x} y={y} width={width} height={height} filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
+            <feGaussianBlur stdDeviation={blur} />
+          </filter>
+        ))}
+      </defs>
+      <path d={ANTIGRAVITY_ARCH} fill="white" />
+      <g mask={`url(#${id}-arch)`}>
+        {ANTIGRAVITY_BLOBS.map(({ shape }, index) => <g key={index} filter={`url(#${id}-blur-${index})`}>{shape}</g>)}
+      </g>
+    </BrandIcon>
+  );
+}
+
 export function FlameIcon(props: IconProps) {
   return <SvgIcon {...props}>
     <path d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4" />
@@ -511,6 +551,10 @@ export function HarnessIcon({ harness, ...props }: IconProps & { harness: Workbe
 
   if (harness === "claude") {
     return <ClaudeIcon {...props} />;
+  }
+
+  if (harness === "antigravity") {
+    return <AntigravityIcon {...props} />;
   }
 
   return harness === "codex" ? <CodexIcon {...props} /> : <BotIcon {...props} />;

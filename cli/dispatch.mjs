@@ -14,7 +14,7 @@ const BUSY_EXIT_CODE = 75;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const view = args[0] === "view" && (args.length === 1 || args.length === 2 && ["daemon", "app"].includes(args[1]));
-const provider = ["codex", "claude", "opencode"].includes(args[0]);
+const provider = ["codex", "claude", "opencode", "antigravity"].includes(args[0]);
 const command = view ? "view" : args.length === 0 ? "start" : args.length === 1 ? args[0] : null;
 try {
   const native = ["start", "shortcut", "connect", "disconnect", "view", "repair"].includes(command);

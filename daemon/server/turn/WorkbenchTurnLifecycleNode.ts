@@ -19,6 +19,7 @@ import WorkbenchReloadDirtController, { type WorkbenchReloadDirtControllerState 
 import WorkbenchTurnRecoveryController from "../WorkbenchTurnRecoveryController";
 import OpenCodeBridgeNode from "../providers/opencode/OpenCodeBridgeNode";
 import ClaudeBridgeNode from "../providers/claude/ClaudeBridgeNode";
+import AntigravityBridgeNode from "../providers/antigravity/AntigravityBridgeNode";
 import WorkbenchDaemonSleepController from "../WorkbenchDaemonSleepController";
 import { loadedPackageDirectories } from "../../../shared/process/loaded-packages.mjs";
 
@@ -31,7 +32,7 @@ interface WorkbenchTurnLifecycleState {
 
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>()({
   access: "agent",
-  children: [WorkbenchCoreNode, WorkbenchRepoNode, WorkbenchAgentCommandNode, WorkbenchMcpNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, WorkbenchWebSocketNode, WorkbenchInstallationUpdateNode],
+  children: [WorkbenchCoreNode, WorkbenchRepoNode, WorkbenchAgentCommandNode, WorkbenchMcpNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, AntigravityBridgeNode, WorkbenchWebSocketNode, WorkbenchInstallationUpdateNode],
   create: (context, build) => {
     const state = build.handoffState as WorkbenchTurnLifecycleState | undefined;
     const daemonSleep = new WorkbenchDaemonSleepController(context.sleep);

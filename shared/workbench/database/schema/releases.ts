@@ -180,6 +180,7 @@ const databaseReleases = Object.freeze({
   claudeDefaultEffortRepair: release(170, "fd85751fcdf4f67ea07e1cd8f4b44438c95bc65daa72e9d9bcc4fc264b7e28b4"),
   nestedProjects: release(171, "f8d625dcf517f170c10438876e6fe934f16c9255b0cbb1e0536dc5362d746afe"),
   backgroundAnswerDelivery: release(172, "351acda67331457623443b573ddbf82e5eaef3d2be440119c68910d4d1f20b3a"),
+  compactionInPlace: release(173, "e82600edef0269e0909b8cd7913fa16f3af0cb98201c2bc59d9f7a70851007c4"),
 });
 
 export default databaseReleases;

@@ -654,6 +654,7 @@ function fixture() {
     codexProvider: WorkbenchProvider;
     openCodeProvider: WorkbenchProvider;
     claudeProvider: WorkbenchProvider;
+    antigravityProvider: WorkbenchProvider;
     providers: WorkbenchProviderDispatcher;
   };
   let generation = 0;

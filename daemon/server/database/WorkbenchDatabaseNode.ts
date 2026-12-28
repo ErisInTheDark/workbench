@@ -23,6 +23,7 @@ import ReloadableNode from "../runtime/ReloadableNode";
 import CodexBridgeNode from "../providers/codex/CodexBridgeNode";
 import OpenCodeBridgeNode from "../providers/opencode/OpenCodeBridgeNode";
 import ClaudeBridgeNode from "../providers/claude/ClaudeBridgeNode";
+import AntigravityBridgeNode from "../providers/antigravity/AntigravityBridgeNode";
 import WorkbenchAgentCommandNode from "../agent/WorkbenchAgentCommandNode";
 import WorkbenchCoreNode from "../core/WorkbenchCoreNode";
 import WorkbenchWebSocketNode from "../transport/WorkbenchWebSocketNode";
@@ -44,7 +45,7 @@ export default ReloadableNode.define<
   DaemonProviderNotification
 >()({
   access: "agent",
-  children: [CodexConfigurationNode,WorkbenchInstructionsNode, WorkbenchCodexInstructionNode, WorkbenchCoreNode, WorkbenchWebNode, WorkbenchAgentCommandNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, WorkbenchWebSocketNode, WorkbenchMcpNode, WorkbenchBrowseNode, WorkbenchExecReaperNode],
+  children: [CodexConfigurationNode,WorkbenchInstructionsNode, WorkbenchCodexInstructionNode, WorkbenchCoreNode, WorkbenchWebNode, WorkbenchAgentCommandNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, AntigravityBridgeNode, WorkbenchWebSocketNode, WorkbenchMcpNode, WorkbenchBrowseNode, WorkbenchExecReaperNode],
   create: (context, build) => {
     const databasePath = join(context.dataRootPath, "daemon", "workbench.sqlite3");
     const handoffState = build.handoffState as DatabaseReloadState | undefined;

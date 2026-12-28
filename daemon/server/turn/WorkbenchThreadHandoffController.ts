@@ -6,6 +6,8 @@
  *   paced warnings and kept-short results past it, then a forced compaction at the selected window), the compaction session the
  *   `compaction_*` tools build (in the live turn or a hidden compaction turn), completion with a durable handoff before any interrupt,
  *   the move to a fresh native session, and the turn that continues the work, which the ended live turn's end waits for.
+ *   A provider that compacts its own session (such as Antigravity's `/compact`) runs that as the hidden turn instead and keeps the
+ *   session; only a provider switch then needs the handoff.
  *   When the current session cannot be replayed (a cold provider cache, or a usage-limited provider) it builds the handoff itself and runs the hidden turn on the fresh session, recovering context there;
  *   a failed or interrupted hidden turn resumes once while warm, then recovers the same way. A stop fails the compaction. Also gives
  *   compaction context for a hidden turn its provider resumed itself after a restart. The fresh session runs on the provider the thread's
@@ -75,6 +77,8 @@ export interface WorkbenchThreadHandoffPorts {
   observeFreshSession(threadId: WorkbenchThreadId): Promise<void>;
   /** Full specs of the tools the thread's current context has not yet been shown; empty when it has seen them all. */
   revealTools(threadId: WorkbenchThreadId, toolIds: readonly string[]): Promise<string>;
+  /** The current provider's own in-place compaction for the thread's session; null when it only compacts through a handoff. */
+  nativeCompaction(threadId: WorkbenchThreadId): Promise<{ harness: WorkbenchHarness; input: UserInput[] } | null>;
   /** Start a hidden turn inside an admission the caller holds; it never changes thread lifecycle. */
   startCompactionTurn: (threadId: WorkbenchThreadId, input: UserInput[], admission: WorkbenchThreadAdmissionTicket) => Promise<WorkbenchTurnId>;
   /**
@@ -136,6 +140,8 @@ interface Session {
   notes: string[];
   /** What the compaction's admission waits for: the hidden turn's caller, or the live compaction's message queue. */
   done: PromiseWithResolvers<void>;
+  /** The provider compacts its own session in the hidden turn; the thread keeps that session, with no handoff or retry. */
+  native: WorkbenchHarness | null;
 }
 
 export default class WorkbenchThreadHandoffController {
@@ -208,6 +214,8 @@ export default class WorkbenchThreadHandoffController {
     }
     if (pressure.mark <= (this.#marks.get(threadId) ?? -1)) return;
     this.#marks.set(threadId, pressure.mark);
+    // Notices ask for `compaction_start`, which a provider compacting its own session refuses; force still compacts it natively.
+    if (await this.ports.nativeCompaction(threadId) || !this.#isCurrent()) return;
     const template = await this.ports.instruction(threadId, INSTRUCTIONS[pressure.kind]);
     if (!this.#isCurrent()) return;
     await this.ports.offer(threadId, wrapCompactionReminder(fillInstructionSlots(template, {
@@ -228,11 +236,16 @@ export default class WorkbenchThreadHandoffController {
     await this.#opening.get(threadId);
     let session = this.#sessions.get(threadId);
     if (session?.closing) throw new Error("This compaction is already finishing.");
+    if (session?.native) throw new Error("Your provider is compacting this session itself; there is no handoff to build.");
     if (session?.recovery) return await this.ports.instruction(threadId, INSTRUCTIONS.recover);
     if (!session) {
       const turn = await this.ports.latestTurn(threadId);
       if (!turn?.live) throw new Error("Compaction starts only inside a running turn.");
-      session = this.#open(threadId, turn.id, "live", { ...await this.ports.readSwitch(threadId), admission: null });
+      const selection = await this.ports.readSwitch(threadId);
+      if (!selection.providerSwitch && await this.ports.nativeCompaction(threadId)) {
+        throw new Error("Your provider compacts this session itself; Workbench compacts it when the context fills.");
+      }
+      session = this.#open(threadId, turn.id, "live", { ...selection, admission: null });
       this.ports.heldEnds.stopping(threadId, turn.id);
       try {
         await this.#mark(session, "started");
@@ -306,6 +319,10 @@ export default class WorkbenchThreadHandoffController {
     }
     const session = this.#sessions.get(event.threadId);
     if (!session || session.closing || session.turnId !== event.turnId) return;
+    if (session.native) {
+      await (event.state === "completed" ? this.#completeInPlace(session) : this.#fail(session, new Error("The provider's compaction ended before it finished.")));
+      return;
+    }
     if (session.mode === "turn" && event.state !== "completed") {
       await this.#retry(session).catch(error => this.#fail(session, error));
       return;
@@ -322,6 +339,12 @@ export default class WorkbenchThreadHandoffController {
   async compactInTurn(threadId: WorkbenchThreadId, admission: WorkbenchThreadAdmissionTicket) {
     if (this.#sessions.has(threadId)) throw new Error("This thread is already compacting.");
     const { target, providerSwitch } = await this.ports.readSwitch(threadId);
+    // A provider that compacts its own session keeps it, so only a switch needs Workbench's handoff and fresh session.
+    const native = providerSwitch ? null : await this.ports.nativeCompaction(threadId);
+    if (native) {
+      await this.#compactInPlace(threadId, native, admission, target);
+      return;
+    }
     const recovery = await this.ports.replayUnavailable(threadId) ? await this.#recoveryHandoff(threadId) : null;
     if (recovery) await this.#moveTo(threadId, target);
     const input = recovery ? await this.#recoveryInput(threadId, recovery)
@@ -342,6 +365,43 @@ export default class WorkbenchThreadHandoffController {
       throw error;
     }
     await opened.session!.done.promise;
+  }
+
+  /** Run the provider's own compaction as a hidden turn on the session, which the thread keeps once it completes. */
+  async #compactInPlace(
+    threadId: WorkbenchThreadId, native: { harness: WorkbenchHarness; input: UserInput[] },
+    admission: WorkbenchThreadAdmissionTicket, target: WorkbenchHarness,
+  ) {
+    const opened: { session?: Session } = {};
+    try {
+      await this.#startHiddenTurn(threadId, native.input, admission, true, async turnId => {
+        opened.session = this.#open(threadId, turnId, "turn", { target, providerSwitch: null, admission, native: native.harness });
+        await this.#mark(opened.session, "started");
+      });
+    } catch (error) {
+      if (opened.session) this.#close(opened.session);
+      await this.ports.interrupt(threadId).catch(() => {});
+      throw error;
+    }
+    await opened.session!.done.promise;
+  }
+
+  async #completeInPlace(session: Session) {
+    session.closing = true;
+    try {
+      await this.ports.record({
+        kind: "contextCompaction", itemId: session.itemId, threadId: session.threadId, turnId: session.itemTurnId,
+        phase: "completed", observedAt: this.ports.now(), reference: null, inPlace: { harness: session.native! },
+      });
+    } catch (error) {
+      if (!this.#owns(session)) return;
+      await this.#fail(session, error);
+      return;
+    }
+    if (!this.#owns(session)) return;
+    this.#marks.delete(session.threadId);
+    this.#close(session);
+    session.done.resolve();
   }
 
   /**
@@ -441,12 +501,13 @@ export default class WorkbenchThreadHandoffController {
     threadId: WorkbenchThreadId,
     turnId: WorkbenchTurnId,
     mode: Session["mode"],
-    { target, providerSwitch, recovery = null, admission }: Pick<Session, "target" | "providerSwitch" | "admission"> & {
+    { target, providerSwitch, recovery = null, admission, native = null }: Pick<Session, "target" | "providerSwitch" | "admission"> & {
       recovery?: ContextCompactionHandoff | null;
+      native?: WorkbenchHarness | null;
     },
   ): Session {
     const session: Session = {
-      threadId, itemTurnId: turnId, turnId, mode, target, providerSwitch, admission, resumed: false, itemId: this.#newItemId(), recovery,
+      threadId, itemTurnId: turnId, turnId, mode, target, providerSwitch, admission, resumed: false, itemId: this.#newItemId(), recovery, native,
       // A recovery has no handoff to build, so it is under way from its first step.
       started: recovery !== null, narrativeStart: null, closing: false, continues: false, results: new Map(), notes: [],
       done: Promise.withResolvers<void>(),
@@ -477,7 +538,7 @@ export default class WorkbenchThreadHandoffController {
 
   /**
    * A recovery's start carries its handoff, already received by the fresh session, so the item shows as recovery from the first moment.
-   * A start also records the profiles a provider switch moves between.
+   * A start also records the profiles a provider switch moves between, or the provider compacting its own session.
    */
   async #mark(session: Session, phase: "started" | "failed") {
     const recovery = phase === "started" && session.recovery;
@@ -486,6 +547,7 @@ export default class WorkbenchThreadHandoffController {
       phase, observedAt: this.ports.now(), reference: null,
       ...recovery ? { handoff: recovery, handoffDelivered: true } : {},
       ...phase === "started" && session.providerSwitch ? { providerSwitch: session.providerSwitch } : {},
+      ...phase === "started" && session.native ? { inPlace: { harness: session.native } } : {},
     });
   }
 

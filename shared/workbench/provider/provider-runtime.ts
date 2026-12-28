@@ -8,7 +8,7 @@
  */
 import { z } from "workbench-shared/schema";
 
-export const ProviderRuntimeKeySchema = z.enum(["claude", "opencode"]);
+export const ProviderRuntimeKeySchema = z.enum(["claude", "opencode", "antigravity"]);
 export type ProviderRuntimeKey = z.infer<typeof ProviderRuntimeKeySchema>;
 
 export const ProviderRuntimeStateSchema = z.enum(["missing", "installing", "ready", "failed", "unsupported"]);

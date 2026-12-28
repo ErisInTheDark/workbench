@@ -16,6 +16,7 @@ import CodexBridgeNode from "../providers/codex/CodexBridgeNode";
 import WorkbenchCodexInstructionNode from "../providers/codex/WorkbenchCodexInstructionNode";
 import OpenCodeBridgeNode from "../providers/opencode/OpenCodeBridgeNode";
 import ClaudeBridgeNode from "../providers/claude/ClaudeBridgeNode";
+import AntigravityBridgeNode from "../providers/antigravity/AntigravityBridgeNode";
 import ProviderRuntimeNode from "../providers/ProviderRuntimeNode";
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type {
@@ -907,7 +908,7 @@ function createWorkbenchCoreFeature(
 
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, import("../daemon-runtime-objects").DaemonProviderNotification>()({
   access: "agent",
-  children: [WorkbenchTopologyNode, WorkbenchWebNode, WorkbenchAgentCommandNode, WorkbenchMcpNode, WorkbenchInstructionsNode, WorkbenchCodexInstructionNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, ProviderRuntimeNode, WorkbenchBrowseNode, WorkbenchVoiceNode, WorkbenchLanguageNode, WorkbenchInstallationUpdateNode, WorkbenchWebSocketNode],
+  children: [WorkbenchTopologyNode, WorkbenchWebNode, WorkbenchAgentCommandNode, WorkbenchMcpNode, WorkbenchInstructionsNode, WorkbenchCodexInstructionNode, CodexBridgeNode, OpenCodeBridgeNode, ClaudeBridgeNode, AntigravityBridgeNode, ProviderRuntimeNode, WorkbenchBrowseNode, WorkbenchVoiceNode, WorkbenchLanguageNode, WorkbenchInstallationUpdateNode, WorkbenchWebSocketNode],
   create: (context, { get, run, lease, handoffState, isReplacing, mode }) => {
     const reloadState = handoffState as WorkbenchCoreReloadState | undefined;
     return createWorkbenchCoreFeature(

@@ -1,11 +1,11 @@
 /*
  * Exports:
  * - transformCoreTranscriptItem: convert core transcript items to relational mutations.
- * - transformContextCompaction: write one context compaction's Workbench-owned state, with the handoff a completion delivers and the
- *   profiles a provider-switching compaction moves between.
+ * - transformContextCompaction: write one context compaction's Workbench-owned state, with the handoff a completion delivers, the
+ *   profiles a provider-switching compaction moves between, or the provider that compacted its own session in place.
  */
 import type {
-  ContextCompactionProviderSwitch, ContextCompactionStatus, ThreadItem,
+  ContextCompactionInPlace, ContextCompactionProviderSwitch, ContextCompactionStatus, ThreadItem,
 } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { ContextCompactionHandoff } from "workbench-shared/workbench/thread/thread-compaction-handoff";
 import type { WorkbenchFileChangeItem } from "workbench-shared/workbench/thread/workbench-file-change";
@@ -29,10 +29,11 @@ function itemLifecycleState(lifecycle: WorkbenchTranscriptItemTransformContext["
 export function transformContextCompaction(
   itemId: number,
   outcome: ContextCompactionStatus | "interrupted",
-  { handoff, handoffDeliveredAt = null, providerSwitch }: {
+  { handoff, handoffDeliveredAt = null, providerSwitch, inPlace }: {
     handoff?: ContextCompactionHandoff | undefined;
     handoffDeliveredAt?: number | null;
     providerSwitch?: ContextCompactionProviderSwitch | undefined;
+    inPlace?: ContextCompactionInPlace | undefined;
   } = {},
 ): WorkbenchTranscriptItemTransform {
   return {
@@ -62,6 +63,9 @@ export function transformContextCompaction(
           updateColumns: ["harness_id", "profile_name", "agent_path", "agent_label", "model", "model_label", "reasoning_effort", "service_tier"],
         });
       }) : [],
+      ...inPlace ? [upsertRow(itemTables.threadItemContextCompactionInPlace, { item_id: itemId, harness_id: inPlace.harness }, {
+        conflictColumns: ["item_id"], updateColumns: ["harness_id"],
+      })] : [],
     ],
   };
 }

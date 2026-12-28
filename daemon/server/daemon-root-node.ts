@@ -15,6 +15,7 @@ import WorkbenchAgentCliNode from "./agent/WorkbenchAgentCliNode";
 import WorkbenchDaemonFaultNode from "./runtime/WorkbenchDaemonFaultNode";
 import OpenCodeServiceNode from "./providers/opencode/OpenCodeServiceNode";
 import ClaudeSessionNode from "./providers/claude/ClaudeSessionNode";
+import AntigravitySessionNode from "./providers/antigravity/AntigravitySessionNode";
 
 const generation = beginReloadSourceGeneration();
 const graph = (() => {
@@ -31,6 +32,7 @@ const graph = (() => {
       // dxlint-ignore-end
       OpenCodeServiceNode,
       ClaudeSessionNode,
+      AntigravitySessionNode,
     ]);
     const repoRoot = path.resolve(__dirname, "../..");
     const observations = completeReloadSourceGeneration(generation)

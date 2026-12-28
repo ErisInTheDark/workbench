@@ -206,7 +206,8 @@ export default class WorkbenchThreadMessageController {
   /**
    * Deliver events a user's MCP server reported, attributed to that server and marked untrusted. Unlike agent messages they compact a
    * due sidebar thread instead of waiting for its user, since an unattended thread would otherwise never hear them; a questionnaire
-   * awaiting its answer still holds them. Rejects when nothing admitted or held the message, so the caller keeps its receipts.
+   * awaiting its answer still holds them. On an attended-only provider they only steer a live turn and otherwise wait for the user.
+   * Rejects when nothing admitted or held the message, so the caller keeps its receipts.
    */
   sendEvents(input: { threadId: WorkbenchThreadId; server: string; message: string; userVisibleSimpleVersion: string }) {
     if (!this.active) return Promise.reject(new Error("Thread message controller is draining for runtime reload."));
@@ -219,7 +220,7 @@ export default class WorkbenchThreadMessageController {
           message: input.message, senderName: input.server, senderThreadId: `mcp:${input.server}`, senderServer: input.server,
           userVisibleSimpleVersion: input.userVisibleSimpleVersion,
         },
-      }, { holdFor: isWorkbenchFamilyRoot(entry) ? "questionnaire" : null });
+      }, { holdFor: isWorkbenchFamilyRoot(entry) ? "questionnaire" : null, unattended: true });
     })();
     this.requests.add(operation);
     return operation.finally(() => this.requests.delete(operation));

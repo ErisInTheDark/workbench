@@ -13,6 +13,7 @@ import CodexSandboxAclController from "./CodexSandboxAclController";
 import CodexToolsNode from "./CodexToolsNode";
 import OpenCodeProvider from "../opencode/OpenCodeProvider";
 import ClaudeProviderNode from "../claude/ClaudeProviderNode";
+import AntigravityProviderNode from "../antigravity/AntigravityProviderNode";
 import WorkbenchShellRunnerNode from "../../exec/WorkbenchShellRunnerNode";
 import { logProcess } from "workbench-shared/process/process-log";
 import os from "node:os";
@@ -20,7 +21,7 @@ import WorkbenchCommandCapacity, { expensiveCommandSlots } from "../../exec/Work
 
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>()({
   access: "agent",
-  children: [WorkbenchShellRunnerNode, CodexToolsNode, OpenCodeProvider, ClaudeProviderNode],
+  children: [WorkbenchShellRunnerNode, CodexToolsNode, OpenCodeProvider, ClaudeProviderNode, AntigravityProviderNode],
   create: (context, build) => {
     const codex = build.get("codexRuntime");
     const relayBroker = process.platform === "linux"

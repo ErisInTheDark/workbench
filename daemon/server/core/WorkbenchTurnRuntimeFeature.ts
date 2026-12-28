@@ -186,6 +186,11 @@ export default class WorkbenchTurnRuntimeFeature {
       },
       observeFreshSession: threadId => ports.observeFreshSession(threadId),
       revealTools: (threadId, toolIds) => ports.toolReveals.reveal(threadId, toolIds),
+      nativeCompaction: async threadId => {
+        const harness = await providerKey(threadId);
+        const input = await providers().get(harness).threads.nativeCompactionInput?.(threadId) ?? null;
+        return input ? { harness, input } : null;
+      },
       startCompactionTurn: async (threadId, input, ticket) => WorkbenchTurnIdSchema.parse(
         await providers().startCompactionTurn(await providerKey(threadId), threadId, input, ticket),
       ),

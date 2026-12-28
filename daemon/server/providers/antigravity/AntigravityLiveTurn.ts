@@ -1,0 +1,297 @@
+/*
+ * Exports:
+ * - AntigravityLiveTurnSnapshot: plain turn state a reloading bridge hands to its replacement.
+ * - AntigravityLiveTurnCollaborators: bridge-generation collaborators one live turn needs.
+ * - default AntigravityLiveTurn: drive one Workbench turn over an `agy acp` session from its first prompt to its single
+ *   settlement: steers as further prompts, session updates into the transcript and context usage, permission requests through
+ *   Workbench approvals (wb calls allowed outright), and Stop as cancel then process restart.
+ */
+import { logProcess } from "workbench-shared/process/process-log";
+import type { ProjectId, WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
+import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
+import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
+import type { Turn } from "workbench-shared/workbench/thread/workbench-thread-turn";
+import type { WorkbenchProviderObservation, WorkbenchTranscriptNotification } from "workbench-shared/workbench/provider/provider-observation";
+import type { WorkbenchApprovalDecision, WorkbenchApprovalSubject } from "workbench-shared/workbench/provider/provider-approval";
+import type WorkbenchApprovalController from "../../interactions/WorkbenchApprovalController";
+import type AcpClient from "./acp-protocol";
+import {
+  AcpPermissionRequestSchema, AcpPromptResponseSchema,
+  type AcpPermissionRequest, type AcpPromptBlock, type AcpSessionUpdate,
+} from "./acp-protocol";
+import { AcpRequestError } from "./acp-wire";
+import { ANTIGRAVITY_SIGNED_OUT } from "./antigravity-process";
+import type AntigravityTranscriptAdapter from "./AntigravityTranscriptAdapter";
+import { isAntigravityWorkbenchCall } from "./AntigravityTranscriptAdapter";
+
+type Settlement = "completed" | "failed" | "interrupted";
+/** t3code waits for the cancelled prompt to answer before restarting agy; past this the process is ended anyway. */
+const CANCEL_WAIT_MS = 10_000;
+/** agy answers prompts it cannot run for want of a sign-in with this code (t3code antigravityAuthSupport.ts#L189). */
+const SIGN_IN_REQUIRED = -32000;
+
+interface Identity {
+  /** The process scope, which names it in the harness and in MCP requests. */
+  scope: string;
+  sessionId: string;
+  cwd: string;
+  projectId: ProjectId;
+  threadId: WorkbenchThreadId;
+  turnId: WorkbenchTurnId;
+}
+
+export interface AntigravityLiveTurnSnapshot extends Identity {
+  prompts: number[];
+  stopReasons: string[];
+  /** Shown approvals, so a decision made after the reload still answers agy. */
+  permissions: [string, { id: number | string; request: AcpPermissionRequest }][];
+  contextWindow: number | null;
+}
+
+export interface AntigravityLiveTurnCollaborators {
+  client: AcpClient;
+  transcript: Pick<AntigravityTranscriptAdapter, "apply" | "recordContextUsage" | "recordSteer" | "settleTurn">;
+  approvals: () => Pick<WorkbenchApprovalController, "open" | "close">;
+  observe(facts: WorkbenchProviderObservation): Promise<unknown>;
+  broadcast(notification: WorkbenchTranscriptNotification): void;
+  readTurn(): Promise<Turn | null>;
+  /** Mark the process busy or idle for idle retirement. */
+  busy(value: boolean): void;
+  /** End the process; the next turn resumes its session in a fresh one. */
+  restart(): Promise<void>;
+  /** Detach from the live registry before settlement is published. */
+  release(): Promise<void>;
+}
+
+function permissionSubject(request: AcpPermissionRequest, cwd: string): WorkbenchApprovalSubject {
+  const call = request.toolCall;
+  const input = call.rawInput && typeof call.rawInput === "object" ? call.rawInput as Record<string, unknown> : {};
+  const reason = call.title?.trim() || null;
+  if (call.kind === "execute" || typeof input.CommandLine === "string") {
+    return {
+      kind: "command", command: typeof input.CommandLine === "string" ? input.CommandLine : reason ?? "command", cwd,
+      commandActions: [], justification: reason, networkTarget: null, rememberable: false,
+    };
+  }
+  if (call.kind === "edit" || call.kind === "delete" || call.kind === "move") {
+    return { kind: "patch", reason, grantRoot: null, paths: (call.locations ?? []).map(location => location.path) };
+  }
+  return { kind: "permissions", cwd, reason, permissions: call.kind ?? null };
+}
+
+function chooseOption(request: AcpPermissionRequest, decision: WorkbenchApprovalDecision | null) {
+  const order = decision === null ? []
+    : decision.kind === "allowOnce" ? ["allow_once", "allow_always"]
+      : decision.kind === "allowSession" ? ["allow_always", "allow_once"] : ["reject_once", "reject_always"];
+  for (const kind of order) {
+    const option = request.options.find(candidate => candidate.kind === kind);
+    if (option) return { outcome: { outcome: "selected", optionId: option.optionId } };
+  }
+  return { outcome: { outcome: "cancelled" } };
+}
+
+export default class AntigravityLiveTurn {
+  static restore(snapshot: AntigravityLiveTurnSnapshot, collaborators: AntigravityLiveTurnCollaborators) {
+    return new AntigravityLiveTurn({ ...snapshot, ...collaborators, usage: null }, snapshot);
+  }
+
+  readonly scope: string;
+  readonly threadId: WorkbenchThreadId;
+  readonly turnId: WorkbenchTurnId;
+  readonly cwd: string;
+  private readonly prompts = new Set<number>();
+  private readonly stopReasons: string[] = [];
+  /** Shown approvals by request key, with the JSON-RPC id their answer echoes. */
+  private readonly permissions = new Map<string, { id: number | string; request: AcpPermissionRequest }>();
+  private started = false;
+  private stopped = false;
+  private ending = false;
+  private settled = false;
+  private failure: string | null = null;
+  private contextWindow: number | null;
+  private resolveSettled!: () => void;
+  private readonly settledPromise = new Promise<void>(resolve => { this.resolveSettled = resolve; });
+
+  constructor(private readonly options: Identity & AntigravityLiveTurnCollaborators & { usage: ThreadTokenUsage | null }, restored?: AntigravityLiveTurnSnapshot) {
+    this.scope = options.scope;
+    this.threadId = options.threadId;
+    this.turnId = options.turnId;
+    this.cwd = options.cwd;
+    this.contextWindow = restored?.contextWindow ?? options.usage?.modelContextWindow ?? null;
+    if (restored) {
+      this.started = true;
+      for (const id of restored.prompts) this.prompts.add(id);
+      this.stopReasons.push(...restored.stopReasons);
+      for (const [key, pending] of restored.permissions) this.permissions.set(key, pending);
+    }
+  }
+
+  get sessionId() { return this.options.sessionId; }
+
+  snapshot(): AntigravityLiveTurnSnapshot | null {
+    if (this.settled) return null;
+    return {
+      scope: this.scope, sessionId: this.options.sessionId, cwd: this.cwd, projectId: this.options.projectId,
+      threadId: this.threadId, turnId: this.turnId, prompts: [...this.prompts], stopReasons: [...this.stopReasons],
+      permissions: [...this.permissions].map(([key, pending]) => [key, { ...pending }]), contextWindow: this.contextWindow,
+    };
+  }
+
+  get acceptingInput() { return !this.stopped && !this.ending && !this.settled; }
+
+  whenSettled() { return this.settledPromise; }
+
+  /** Accept the turn's lifecycle, then send its first prompt; acceptance precedes it so approvals bind to the accepted turn. */
+  async start(content: AcpPromptBlock[]) {
+    let warning: string | null = null;
+    try {
+      await this.options.observe({
+        projectId: this.options.projectId, turnStarted: { threadId: this.threadId, startedAt: Date.now() },
+        lifecycle: { threadId: this.threadId, event: { kind: "acceptedIntent", turnId: this.turnId } }, displayLabel: null,
+      });
+      this.options.broadcast({ method: "thread/status/changed", params: { threadId: this.threadId, status: { type: "active", activeFlags: [] } } });
+      const turn = await this.options.readTurn();
+      if (turn) this.options.broadcast({ method: "turn/started", params: { threadId: this.threadId, turn } });
+    } catch (error) {
+      warning = `Turn started, but its working state could not be published: ${error instanceof Error ? error.message.slice(0, 300) : "unknown failure"}`;
+      logProcess({ source: "ANTIGRAVITY", subject: `turn ${this.turnId.slice(0, 8)} prompt`, status: "warning", detail: warning });
+    }
+    this.options.busy(true);
+    this.started = true;
+    this.send(content);
+    return { warning };
+  }
+
+  /**
+   * A prompt sent while agy works steers that turn: it finishes its reply in flight, then answers the steer within the same turn
+   * (t3code AntigravityProtocol.ts#L1534). False once the turn is ending, so the caller delivers it to a later turn.
+   */
+  async steer(entry: WorkbenchSteerHistoryEntry, content: AcpPromptBlock[]) {
+    if (!this.acceptingInput || !this.started) return false;
+    this.send(content);
+    await this.options.transcript.recordSteer({ ...entry, status: "sent", resolvedAt: Date.now(), canonicalItemId: entry.itemId ?? null });
+    return true;
+  }
+
+  private send(content: AcpPromptBlock[]) {
+    this.prompts.add(this.options.client.prompt(this.options.sessionId, content));
+  }
+
+  async update(update: AcpSessionUpdate) {
+    if (update.sessionUpdate === "usage_update") {
+      this.contextWindow = update.size > 0 ? update.size : this.contextWindow;
+      const breakdown = {
+        cacheWriteInputTokens: 0, cachedInputTokens: 0, inputTokens: update.used, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: update.used,
+      };
+      const tokenUsage = { last: breakdown, total: breakdown, modelContextWindow: this.contextWindow };
+      await this.options.transcript.recordContextUsage(this.threadId, tokenUsage);
+      this.options.broadcast({ method: "thread/tokenUsage/updated", params: { threadId: this.threadId, turnId: this.turnId, tokenUsage } });
+      return;
+    }
+    await this.options.transcript.apply(this.turnId, update);
+  }
+
+  /** agy asks before a gated action; wb calls are Workbench's own server, so they run unasked as in t3code's auto modes. */
+  async permission(id: number | string, params: unknown) {
+    const parsed = AcpPermissionRequestSchema.safeParse(params);
+    if (!parsed.success) {
+      this.options.client.respond(id, { error: { code: -32602, message: "Workbench could not read this permission request." } });
+      return;
+    }
+    const request = parsed.data;
+    if (isAntigravityWorkbenchCall(request.toolCall)) {
+      this.options.client.respond(id, { result: chooseOption(request, { kind: "allowOnce" }) });
+      return;
+    }
+    const requestKey = `${this.scope}:${String(id)}`;
+    this.permissions.set(requestKey, { id, request });
+    const opened = await this.options.approvals().open({
+      harness: "antigravity", threadId: this.threadId, turnId: this.turnId, itemId: null, requestKey,
+      subject: permissionSubject(request, this.cwd), allowSession: request.options.some(option => option.kind === "allow_always"),
+    });
+    if (opened.kind === "decided") this.deliver(requestKey, opened.decision);
+    else if (opened.kind === "closed") this.deliver(requestKey, null);
+  }
+
+  /** False when the request is no longer this turn's. */
+  deliver(requestKey: string, decision: WorkbenchApprovalDecision | null) {
+    const pending = this.permissions.get(requestKey);
+    if (!pending) return false;
+    this.permissions.delete(requestKey);
+    this.options.client.respond(pending.id, { result: chooseOption(pending.request, decision) });
+    return true;
+  }
+
+  /** One of this turn's prompts was answered; the turn ends once every prompt it sent is. */
+  async answered(id: number) {
+    if (!this.prompts.has(id)) return;
+    this.prompts.delete(id);
+    try {
+      const answer = await this.options.client.answer(id, AcpPromptResponseSchema, new AbortController().signal);
+      if (answer) this.stopReasons.push(answer.stopReason);
+    } catch (error) {
+      if (!this.stopped) {
+        this.failure = error instanceof AcpRequestError && error.code === SIGN_IN_REQUIRED
+          ? ANTIGRAVITY_SIGNED_OUT
+          : (error instanceof Error ? error.message : String(error)).slice(0, 500);
+      }
+      this.stopReasons.push("error");
+    }
+    if (this.prompts.size || this.stopped) return;
+    this.ending = true;
+    const last = this.stopReasons.at(-1);
+    if (last === "cancelled") await this.finish("interrupted");
+    else if (last === "end_turn" && !this.failure) await this.finish("completed");
+    else {
+      this.failure ??= last === "refusal" ? "Antigravity refused this request." : `Antigravity stopped: ${last ?? "unknown"}.`;
+      await this.finish("failed");
+    }
+  }
+
+  /** The process ended under the turn. */
+  async ended() {
+    if (this.settled) return;
+    this.ending = true;
+    if (!this.stopped) this.failure ??= "Antigravity exited during the turn.";
+    await this.finish(this.stopped ? "interrupted" : "failed");
+  }
+
+  /** Cancel, wait for agy to answer the cancelled prompts, then restart its process as t3code does after Stop. */
+  async interrupt() {
+    if (this.settled) return;
+    this.stopped = true;
+    try { this.options.client.cancel(this.options.sessionId); }
+    catch (error) { logProcess({ source: "ANTIGRAVITY", subject: `turn ${this.turnId.slice(0, 8)} cancel`, status: "failed", error }); }
+    const deadline = AbortSignal.timeout(CANCEL_WAIT_MS);
+    await Promise.all([...this.prompts].map(id => this.options.client.answer(id, AcpPromptResponseSchema, deadline).catch(() => null)));
+    this.prompts.clear();
+    await this.options.restart();
+    await this.finish("interrupted");
+  }
+
+  /** The only settlement path. */
+  private async finish(status: Settlement) {
+    if (this.settled) return;
+    this.settled = true;
+    for (const key of [...this.permissions.keys()]) {
+      this.options.approvals().close("antigravity", key);
+      this.deliver(key, null);
+    }
+    this.options.busy(false);
+    try {
+      await this.options.release();
+      await this.options.transcript.settleTurn(this.turnId, status);
+      await this.options.observe({
+        projectId: this.options.projectId, turnStarted: null, displayLabel: null,
+        lifecycle: { threadId: this.threadId, event: {
+          kind: "turnCompleted", turnId: this.turnId, status, ...(status === "failed" && this.failure ? { error: this.failure } : {}),
+        } },
+      });
+      const turn = await this.options.readTurn();
+      if (turn) this.options.broadcast({ method: "turn/completed", params: { threadId: this.threadId, turn } });
+      this.options.broadcast({ method: "thread/status/changed", params: { threadId: this.threadId, status: { type: "idle" } } });
+    } finally {
+      this.resolveSettled();
+    }
+  }
+}

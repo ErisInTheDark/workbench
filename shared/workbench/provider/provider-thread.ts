@@ -20,6 +20,7 @@ import type {
 } from "../thread/thread-actions.ts";
 import type { WorkbenchMessageContext } from "./provider-input.ts";
 import type { Turn } from "../thread/workbench-thread-turn.ts";
+import type { UserInput } from "../thread/workbench-thread-items.ts";
 import type { WorkbenchAgentMessage } from "../thread/thread-agent-message.ts";
 import type { ProjectId } from "../identity.ts";
 import type { WorkbenchTaskSliceStop } from "../thread/thread-task-slice.ts";
@@ -113,4 +114,9 @@ export interface WorkbenchProviderThreads {
   /** Runtime truth only: whether this provider still runs the turn. Workbench settles turns nobody runs. */
   isTurnLive(threadId: string, turnId: string): Promise<boolean>;
   materialize(threadId: string, turnIds: string[], signal?: AbortSignal): Promise<void>;
+  /**
+   * The provider's own in-place compaction command for the thread's current session, run as a hidden turn that keeps the session;
+   * null when the session offers none. Absent where providers only compact through a Workbench handoff.
+   */
+  nativeCompactionInput?(threadId: string): Promise<UserInput[] | null>;
 }

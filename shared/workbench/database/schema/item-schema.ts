@@ -7,8 +7,9 @@
  * - threadItemReasoning/threadReasoningSections: reasoning storage.
  * - threadItemFileChanges/threadFileChanges/threadFileChangeHunks/threadFileChangeCandidates: file-change storage.
  * - threadItemContextCompactions/threadItemContextCompactionExecutions/threadItemContextCompactionHandoffs/
- *   threadItemContextCompactionSwitchProfiles/threadItemUnknown: compaction, native execution evidence, the handoff a Workbench
- *   compaction delivers to its fresh session, the applied profiles a provider-switching compaction moved between, and opaque item storage.
+ *   threadItemContextCompactionSwitchProfiles/threadItemContextCompactionInPlace/threadItemUnknown: compaction, native execution
+ *   evidence, the handoff a Workbench compaction delivers to its fresh session, the applied profiles a provider-switching compaction
+ *   moved between, the provider that compacted its own session in place, and opaque item storage.
  * - threadItemToolOutputs/threadToolOutputParts: tool-output storage.
  * - threadItemTimelines/threadItemTimelineAliases: item timing and model-response evidence.
  * - itemTables/ItemSchemaRows: current item inventory and row types.
@@ -730,6 +731,16 @@ const threadItemContextCompactionSwitchProfilesHistory = initialHistory(
 );
 export const threadItemContextCompactionSwitchProfiles = threadItemContextCompactionSwitchProfilesHistory.current;
 
+const threadItemContextCompactionInPlaceV1 = defineTable("thread_item_context_compaction_in_place", {
+  item_id: integer().primaryKey().references("thread_item_context_compactions", "item_id", { onDelete: "CASCADE" }),
+  harness_id: text().notNull(),
+});
+const threadItemContextCompactionInPlaceHistory = initialHistory(
+  threadItemContextCompactionInPlaceV1,
+  databaseReleases.compactionInPlace.version,
+);
+export const threadItemContextCompactionInPlace = threadItemContextCompactionInPlaceHistory.current;
+
 const threadItemUnknownV1 = defineTable("thread_item_unknown", {
   item_id: integer().primaryKey(),
   item_type: enumText("unknown").notNull().default("unknown"),
@@ -833,6 +844,7 @@ export const itemTables = Object.freeze({
   threadItemContextCompactionExecutions,
   threadItemContextCompactionHandoffs,
   threadItemContextCompactionSwitchProfiles,
+  threadItemContextCompactionInPlace,
   threadItemUnknown,
   threadItemToolOutputs,
   threadToolOutputParts,
@@ -865,6 +877,7 @@ export const itemSchemaHistory = defineSubsystemHistory([
   threadItemContextCompactionExecutionsHistory,
   threadItemContextCompactionHandoffsHistory,
   threadItemContextCompactionSwitchProfilesHistory,
+  threadItemContextCompactionInPlaceHistory,
   threadItemUnknownHistory,
   threadItemToolOutputsHistory,
   threadToolOutputPartsHistory,

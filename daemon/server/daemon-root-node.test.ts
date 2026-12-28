@@ -239,6 +239,13 @@ const HARNESS_PLUMBING = [
 
 /** Process lifetime only: spawning, I/O, process environment and disposal. Grow only deliberately. */
 const HARNESS_FILES: Readonly<Record<string, readonly string[]>> = {
+  "harness:antigravity": [
+    "daemon/server/LinuxProcessGroupRetirement.ts",
+    "daemon/server/process-helpers.ts",
+    "daemon/server/providers/antigravity/AntigravitySessionHost.ts",
+    "daemon/server/providers/antigravity/AntigravitySessionNode.ts",
+    "daemon/server/providers/antigravity/acp-wire.ts",
+  ],
   "harness:claude": [
     "daemon/server/LinuxProcessGroupRetirement.ts",
     "daemon/server/process-helpers.ts",
@@ -320,16 +327,19 @@ test("server branch and topology closures never acquire harness roots", () => {
   const catalog = new Map(descriptors.map((descriptor) => [descriptor.scope, descriptor]));
   for (const scope of [
     "server:turns", "server:database", "server:core", "server:topology", "server:instructions", "server:codex/instructions",
-    "server:claude", "server:claude/def",
+    "server:claude", "server:claude/def", "server:antigravity", "server:antigravity/def",
   ] as const) {
     const closure = dependantClosure([scope]);
     assert.equal(closure.includes("harness:codex"), false, `${scope} must preserve the Codex harness root`);
     assert.equal(closure.includes("harness:claude"), false, `${scope} must preserve live Claude sessions`);
+    assert.equal(closure.includes("harness:antigravity"), false, `${scope} must preserve live agy processes`);
     assert.equal(closure.includes("server:process"), false, `${scope} must not become a process restart`);
   }
   assert.equal(catalog.get("harness:codex")!.destructive, true);
   assert.equal(catalog.get("harness:claude")!.destructive, true);
   assert.equal(catalog.get("harness:claude")!.safeAll, false);
+  assert.equal(catalog.get("harness:antigravity")!.destructive, true);
+  assert.equal(catalog.get("harness:antigravity")!.safeAll, false);
   assert.equal(catalog.get("server:process")!.destructive, true);
   assert.deepEqual(
     dependantClosure(["server:process"]),

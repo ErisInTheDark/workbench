@@ -80,6 +80,8 @@ export function resolveWorkbenchToolReference(
     return tool.codeModeEligible ? { name: `tools.wb.${id}`, invocation: "call" } : { name: `wbex_${id}`, invocation: "tool" };
   }
   if (harness === "claude") return { name: `mcp__wb__${id}`, invocation: "tool" };
+  // agy names eager MCP tools `mcp_<server>_<tool>` (Antigravity hooks docs, "Tool matchers").
+  if (harness === "antigravity") return { name: `mcp_wb_${id}`, invocation: "tool" };
   return null;
 }
 

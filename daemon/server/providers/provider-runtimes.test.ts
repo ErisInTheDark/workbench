@@ -15,8 +15,14 @@ import {
 
 const target = (platform: NodeJS.Platform, arch: string, musl = false): ProviderRuntimeTarget => ({ platform, arch, musl });
 
+function npmPackages(key: "claude" | "opencode") {
+  const { source } = providerRuntimeDefinitions[key];
+  assert.equal(source.kind, "npm");
+  return source.packages;
+}
+
 test("Claude Code installs the SDK platform package matching the daemon's platform and libc", () => {
-  const { packages } = providerRuntimeDefinitions.claude;
+  const packages = npmPackages("claude");
   assert.deepEqual(packages(target("win32", "x64")), ["@anthropic-ai/claude-agent-sdk-win32-x64"]);
   assert.deepEqual(packages(target("linux", "x64")), ["@anthropic-ai/claude-agent-sdk-linux-x64"]);
   assert.deepEqual(packages(target("linux", "arm64", true)), ["@anthropic-ai/claude-agent-sdk-linux-arm64-musl"]);
@@ -26,7 +32,7 @@ test("Claude Code installs the SDK platform package matching the daemon's platfo
 });
 
 test("OpenCode prefers the AVX2 build on x64 and keeps the baseline build as fallback", () => {
-  const { packages } = providerRuntimeDefinitions.opencode;
+  const packages = npmPackages("opencode");
   assert.deepEqual(packages(target("win32", "x64")), ["@opencode/cli-windows-x64", "@opencode/cli-windows-x64-baseline"]);
   assert.deepEqual(packages(target("linux", "x64", true)), ["@opencode/cli-linux-x64-musl", "@opencode/cli-linux-x64-baseline-musl"]);
   assert.deepEqual(packages(target("linux", "arm64")), ["@opencode/cli-linux-arm64"]);
@@ -42,6 +48,19 @@ test("pins follow the checkout's installed SDK versions", () => {
   assert.notEqual(claude.packageVersion, claude.version);
   const opencode = pins.opencode();
   assert.equal(opencode.packageVersion, opencode.version);
+});
+
+test("Antigravity's checked-in pin gives every supported platform a sha256-pinned Google download", () => {
+  const pin = captureProviderRuntimePins().antigravity();
+  const { source } = providerRuntimeDefinitions.antigravity;
+  assert.equal(source.kind, "archive");
+  for (const [platform, arch] of [["win32", "x64"], ["win32", "arm64"], ["linux", "x64"], ["linux", "arm64"], ["darwin", "x64"], ["darwin", "arm64"]] as const) {
+    const asset = source.asset(target(platform, arch), pin);
+    assert.ok(asset, `${platform}-${arch}`);
+    assert.match(asset.sha256, /^[0-9a-f]{64}$/u);
+    assert.match(asset.url, new RegExp(`^https://storage\\.googleapis\\.com/antigravity-public/antigravity-cli/${pin.version.replaceAll(".", "\\.")}-`, "u"));
+  }
+  assert.equal(source.asset(target("freebsd", "x64"), pin), null);
 });
 
 test("only a committed runtime for the current pin resolves", async () => {

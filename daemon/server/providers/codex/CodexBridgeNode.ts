@@ -24,6 +24,7 @@ import type { DaemonProviderNotification, DaemonRuntimeObjects } from "../../dae
 import ReloadableNode from "../../runtime/ReloadableNode";
 import OpenCodeProvider from "../opencode/OpenCodeProvider";
 import ClaudeProviderNode from "../claude/ClaudeProviderNode";
+import AntigravityProviderNode from "../antigravity/AntigravityProviderNode";
 import { applyServerCodexApprovalPolicy, applyServerCodexPermissions } from "./codex-sandbox-policy";
 import { NativeThreadIdSchema, ThreadReferenceSchema, TurnReferenceSchema } from "workbench-shared/workbench/identity";
 import { WorkbenchThreadCreationProfileSchema } from "workbench-shared/workbench/thread/thread-profile";
@@ -63,7 +64,7 @@ export async function baselineActiveCodexTranscripts(
 
 export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects, DaemonProviderNotification>()({
   access: "agent",
-  children: [CodexProvider, CodexToolsNode, OpenCodeProvider, ClaudeProviderNode],
+  children: [CodexProvider, CodexToolsNode, OpenCodeProvider, ClaudeProviderNode, AntigravityProviderNode],
   create: (context, build) => {
     const parent = build.get("codexAppServer");
     const restartingAppServer = build.isReplacing("harness:codex");

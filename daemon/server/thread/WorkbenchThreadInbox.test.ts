@@ -1,7 +1,7 @@
 /*
  * Exports: none. Protect the inbox buckets: the user turn's compaction choice (unconfirmed sends and answers bounce unheld while
  * compaction is due, confirmed and skipping ones are held and routed with only the skip kept, first messages route unheld), agent
- * turns' holds (stop, usage limit, hold-for choice) and compaction queueing, and workbench turns compacting only by their own choice.
+ * turns' holds (stop, usage limit, hold-for choice, unattended on an attended-only provider) and compaction queueing, and workbench turns compacting only by their own choice.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -22,6 +22,7 @@ function fixture() {
     /** What the lane's own decision finds, apart from the arrival check. */
     laneDue: false, stopped: false, usageLimited: false, compacting: false,
     hidden: "started" as "started" | "superseded",
+    harness: "codex" as "codex" | "antigravity", live: false,
   };
   const effects: string[] = [];
   const held: WorkbenchAdmissionHold[] = [];
@@ -50,10 +51,13 @@ function fixture() {
   const owners: WorkbenchThreadInboxOwners = {
     identities: { resolve: async () => ({
       projectId: ProjectIdSchema.parse("project"), projectRoot: "C:/project", threadId,
-      bindings: [{ harness: "codex", nativeLocation: "C:/project", nativeThreadId: NativeThreadIdSchema.parse("native"), pending: false, turnIndex: 0 }],
+      bindings: [{ harness: state.harness, nativeLocation: "C:/project", nativeThreadId: NativeThreadIdSchema.parse("native"), pending: false, turnIndex: 0 }],
     }) },
     providers: {
-      get: () => { throw new Error("Unexpected provider read."); }, submitWithinAdmission: unused,
+      get: () => ({ threads: {
+        latestTurn: async () => ({ id: "turn" }), isTurnLive: async () => state.live,
+      } }) as never,
+      submitWithinAdmission: unused,
       renderAgentMessage: async (_key, _thread, sent) => sent,
       messageAgentWithinAdmission: async () => { effects.push("provider"); return { kind: "started", turnId: "turn" }; },
       hiddenTurnWithinAdmission: async () => { effects.push("hidden"); return state.hidden; },
@@ -174,6 +178,20 @@ test("an agent turn joins a running compaction's queue, unless the questionnaire
   f.state.awaitsAnswer = true;
   assert.deepEqual(await f.inbox.agentTurn(threadId, agentMessage, { holdFor: "user" }), { kind: "held" });
   assert.deepEqual(f.effects, ["joined", "hold"]);
+});
+
+test("an unattended agent turn on an attended-only provider steers a live turn, and otherwise waits for the user", async () => {
+  const send = async ({ due = false, ...state }: { live?: boolean; due?: boolean; compacting?: boolean; harness?: "codex" | "antigravity" }) => {
+    const f = fixture();
+    Object.assign(f.state, { harness: "antigravity", laneDue: due, ...state });
+    const result = await f.inbox.agentTurn(threadId, agentMessage, { holdFor: "questionnaire", unattended: true });
+    return { kind: result.kind, effects: f.effects };
+  };
+  assert.deepEqual(await send({ live: true }), { kind: "started", effects: ["provider"] });
+  assert.deepEqual(await send({}), { kind: "held", effects: ["hold"] }, "an idle thread never starts a turn by itself");
+  assert.deepEqual(await send({ due: true, live: true }), { kind: "held", effects: ["hold"] }, "a due thread is not compacted for it");
+  assert.deepEqual(await send({ compacting: true }), { kind: "held", effects: ["hold"] }, "never queued to start after a compaction");
+  assert.deepEqual(await send({ harness: "codex" }), { kind: "started", effects: ["provider"] });
 });
 
 test("a workbench turn compacts only by its own choice, and reports supersession", async () => {
