@@ -348,6 +348,8 @@ export interface WorkbenchTranscriptSettlement {
   changedThreadIds: string[];
   /** Turns this commit moved from running to ended, however their observation arrived (alone, in a provider scope or a window). */
   settledTurns?: WorkbenchTranscriptTurnSettlement[];
+  /** Threads whose delivered input recorded answered background questionnaires, which left their thread's list. */
+  answeredQuestionnaireThreadIds?: string[];
   changes?: {
     snapshot: WorkbenchTranscriptSnapshot;
     /** The thread's moments this commit added, replaced or removed; absent when none changed. */

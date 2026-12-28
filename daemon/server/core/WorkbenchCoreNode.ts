@@ -583,6 +583,7 @@ function createWorkbenchCoreFeature(
     providers, projects: projectCatalog, identities: threadIdentity,
     profiles: threadStateFeature, state: threadStateController,
     skills: facts.skills, components: facts.components, goals: facts.goals, todos: facts.todos, addressedFeedback: facts.addressedFeedback, vis,
+    backgroundQuestionnaires: facts.backgroundQuestionnaires,
     taskSlices, subagents, readSkills: threadId => facts.readThreadSkills(threadId),
     log: logProcess,
   });
@@ -603,6 +604,10 @@ function createWorkbenchCoreFeature(
   // Message waits keep admitted mail until its recipient's model sees it.
   const unsubscribeAgentMessageDelivery = transcript.subscribeAgentMessageDelivery?.(({ threadId, message }) => {
     if (lease.isCurrent()) messages.delivered(threadId, message);
+  }) ?? (() => undefined);
+  // The commit delivering an answer recorded its questionnaire and dropped it from the thread's list; observers learn it here.
+  const unsubscribeAnsweredQuestionnaires = transcript.subscribeAnsweredQuestionnaires?.(async threadId => {
+    if (lease.isCurrent()) await facts.backgroundQuestionnaires.publish(threadId);
   }) ?? (() => undefined);
   const unsubscribeAutoCompactSettled = transcript.subscribeSettled(threadIds => {
     if (!lease.isCurrent()) return;
@@ -811,6 +816,7 @@ function createWorkbenchCoreFeature(
       unsubscribeTurnStarted();
       unsubscribeHeldSteers();
       unsubscribeAgentMessageDelivery();
+      unsubscribeAnsweredQuestionnaires();
       busyThreads.dispose();
       mcpProjectServers.dispose();
       stopFollowingSubscribedThreads();

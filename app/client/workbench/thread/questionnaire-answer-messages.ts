@@ -1,18 +1,14 @@
 /*
  * Exports:
- * - QuestionnaireAnswerMessage: the message delivering one questionnaire answer, with the attachments it carries for it.
- * - collectAnswerMessages: each questionnaire answer's delivering message by request key.
+ * - QuestionnaireAnswerMessage: what the message delivering one questionnaire answer carries for it: its attachments.
+ * - collectAnswerMessages: each questionnaire answer's delivering message by request key, where it carries attachments.
  */
 import { isAttachmentPart } from "workbench-shared/workbench/thread/attachment-references";
-import {
-  isWorkbenchMcpQuestionnaireRequestKey, readQuestionnaireAttachmentsClientId,
-} from "workbench-shared/workbench/thread/thread-questionnaire-identity";
-import type { ThreadItem, UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
+import { readQuestionnaireAttachmentsClientId } from "workbench-shared/workbench/thread/thread-questionnaire-identity";
+import type { UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { WorkbenchProjectedTranscriptItem } from "workbench-shared/workbench/transcript/workbench-transcript-projection";
 
 export interface QuestionnaireAnswerMessage {
-  /** Its delivery state is the answer's: a background answer's steer may wait or fail after the answer was recorded. */
-  item: Extract<ThreadItem, { type: "userMessage" }>;
   /** In the order the answer's `#N` mentions number them. */
   attachments: readonly UserInput[];
 }
@@ -29,8 +25,7 @@ export function collectAnswerMessages(
     if (item.type !== "userMessage" || !item.clientId) continue;
     const requestKey = readQuestionnaireAttachmentsClientId(item.clientId) ?? item.clientId;
     const attachments = item.content.filter(isAttachmentPart);
-    // Only Workbench questionnaires' answers name their request key; other messages count only for the attachments they carry.
-    if (attachments.length || isWorkbenchMcpQuestionnaireRequestKey(requestKey)) found.set(requestKey, { item, attachments });
+    if (attachments.length) found.set(requestKey, { attachments });
   }
   return found;
 }

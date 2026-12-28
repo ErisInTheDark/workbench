@@ -159,24 +159,27 @@ test("hidden Workbench transport creates no render block without hiding ordinary
   assert.deepEqual(buildRenderableBlocks([mention]).flatMap(getRenderableBlockItems).map(({ id }) => id), [mention.id]);
 });
 
-test("answer steers are the agent's copy: background, reaction and blocking ones draw nothing, only words typed beside them", () => {
-  const answerSteer = (id: string, content: UserInput[]) => withWorkbenchInputState(
-    { clientId: null, content, id, type: "userMessage" as const }, { kind: "steer", status: "pending" },
+test("delivered answer steers are the agent's copy, drawing only words typed beside them; background ones show until delivered", () => {
+  const answerSteer = (id: string, content: UserInput[], status: "pending" | "failed" | "sent") => withWorkbenchInputState(
+    { clientId: null, content, id, type: "userMessage" as const }, { kind: "steer", status },
   );
-  const background = answerSteer("background", createWorkbenchQuestionnaireResponseInput(
+  const background = createWorkbenchQuestionnaireResponseInput(
     { answers: { seal: { answers: ["yes"] } } },
     { questionnaire: 3, questions: [{ id: "seal", question: "Seal it?" }], context: null },
-  ));
-  const reaction = answerSteer("reaction", createWorkbenchQuestionnaireResponseInput(
+  );
+  const reaction = createWorkbenchQuestionnaireResponseInput(
     { answers: { call: { answers: ["up"] } } },
     { questionnaire: 1, questions: [{ id: "call", question: "Right call?", reaction: true }], context: null },
-  ));
-  const blocking = answerSteer("blocking", createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["/auto"] } } }));
-  const typed = answerSteer("typed", [...background.content, { type: "text", text: "also this", text_elements: [] }]);
-  assert.deepEqual(
-    buildRenderableBlocks([background, reaction, blocking, typed]).flatMap(getRenderableBlockItems).map(({ id }) => id),
-    ["typed"],
   );
+  const blocking = createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["/auto"] } } });
+  const typed = [...background, { type: "text" as const, text: "also this", text_elements: [] }];
+  const drawn = (status: "pending" | "failed" | "sent") => buildRenderableBlocks([
+    answerSteer("background", background, status), answerSteer("reaction", reaction, status),
+    answerSteer("blocking", blocking, status), answerSteer("typed", typed, status),
+  ]).flatMap(getRenderableBlockItems).map(({ id }) => id);
+  assert.deepEqual(drawn("sent"), ["typed"]);
+  assert.deepEqual(drawn("pending"), ["background", "reaction", "typed"], "a blocking answer never waits as a steer");
+  assert.deepEqual(drawn("failed"), ["background", "reaction", "typed"], "an undelivered one offers resend and dismiss");
 });
 
 test("native file attempts share file sequences without merging identities or crossing narrative", () => {

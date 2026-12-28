@@ -179,6 +179,7 @@ const databaseReleases = Object.freeze({
   backgroundQuestionnaireItems: release(169, "c624a87daf5f1bbdd4963b00381a1bf40814d854f7cf1e83da4d6831f565b459"),
   claudeDefaultEffortRepair: release(170, "fd85751fcdf4f67ea07e1cd8f4b44438c95bc65daa72e9d9bcc4fc264b7e28b4"),
   nestedProjects: release(171, "f8d625dcf517f170c10438876e6fe934f16c9255b0cbb1e0536dc5362d746afe"),
+  backgroundAnswerDelivery: release(172, "351acda67331457623443b573ddbf82e5eaef3d2be440119c68910d4d1f20b3a"),
 });
 
 export default databaseReleases;

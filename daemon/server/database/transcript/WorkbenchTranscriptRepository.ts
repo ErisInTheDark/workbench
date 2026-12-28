@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default WorkbenchTranscriptRepository: own atomic item admission and body settlement, held steers (virtual while a questionnaire waits; admission holds adopted by the owner that routes them; usage-limit queue holds survive their turn's end and cold start) and whether a running agent still awaits one, agent messages held for the user, context compaction, abandoned-hold retirement, usage facts, stale-usage discovery and turn native-session listing, provider evidence reconciliation, turn-anchored capture gaps, bounded reads, batched latest-turn and usage reads, and the thread moments each settlement records, with their reads and backfill.
+ * - default WorkbenchTranscriptRepository: own atomic item admission and body settlement, held steers (virtual while a questionnaire waits; admission and answer holds adopted by the owner that routes them; usage-limit queue holds survive their turn's end and cold start) and whether a running agent still awaits one, background answers recorded as their questionnaires right after the input that delivered them, agent messages held for the user, context compaction, abandoned-hold retirement, usage facts, stale-usage discovery and turn native-session listing, provider evidence reconciliation, turn-anchored capture gaps, bounded reads, batched latest-turn and usage reads, and the thread moments each settlement records, with their reads and backfill.
  */
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -23,7 +23,8 @@ import { WORKBENCH_STATS_USAGE_DATA_VERSION } from "workbench-shared/workbench/s
 import { transcriptIdentityTables } from "workbench-shared/workbench/database/schema/transcript-identity-schema";
 import { codexTranscriptTables } from "workbench-shared/workbench/database/schema/codex-transcript-schema";
 
-import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import type { ThreadItem, UserInput } from "workbench-shared/workbench/thread/workbench-thread-items";
+import WorkbenchThreadBackgroundQuestionnaireStore from "../questionnaires/WorkbenchThreadBackgroundQuestionnaireStore.ts";
 import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
 import {
   isSupportedWorkbenchTranscriptItem,
@@ -37,7 +38,7 @@ import {
 import type { WorkbenchFileChangeItem } from "workbench-shared/workbench/thread/workbench-file-change";
 import { readWorkbenchToolOutput } from "workbench-shared/workbench/thread/thread-tool-output";
 import { readWorkbenchAgentMessageText } from "workbench-shared/workbench/thread/thread-agent-message";
-import { isWorkbenchQuietAnswerText } from "workbench-shared/workbench/thread/thread-recovery-message";
+import { isWorkbenchQuietAnswerText, readWorkbenchBackgroundAnswerIds } from "workbench-shared/workbench/thread/thread-recovery-message";
 import type { WorkbenchThreadItemTimelineEntry } from "workbench-shared/workbench/thread/thread-item-timeline";
 import {
   projectWorkbenchTranscriptItems,
@@ -141,9 +142,22 @@ interface SettlementChanges {
   /** Turns whose held steers changed; live views receive those turns' held-steer rows. */
   heldSteerTurnIds: Set<string>;
   settledTurns: WorkbenchTranscriptTurnSettlement[];
+  /** Background answers delivered by a recovery or import, recorded once the settlement's positions are final. */
+  deliveredAnswers: DeliveredAnswers[];
+  answeredQuestionnaireThreadIds: Set<string>;
 }
 
 type TranscriptSettlementMode = "live" | "canonicalImport" | "providerRecovery";
+
+interface DeliveredAnswers {
+  threadId: string;
+  turnId: string;
+  /** The item that carried them to the agent. */
+  itemId: string;
+  questionnaireIds: number[];
+  observedAt: number;
+  mode: TranscriptSettlementMode;
+}
 
 function earliestTimestamp(left: number | null, right: number | null) {
   if (left === null) return right;
@@ -168,6 +182,7 @@ export default class WorkbenchTranscriptRepository {
   readonly #contextUsage: WorkbenchThreadContextUsageRepository;
   readonly #approvalOutcomes: WorkbenchApprovalOutcomeRepository;
   readonly #moments: WorkbenchThreadMomentRepository;
+  readonly #backgroundQuestionnaires: WorkbenchThreadBackgroundQuestionnaireStore;
   #settlementChanges: SettlementChanges | null = null;
 
   constructor(database: Database.Database, identity = new WorkbenchThreadIdentityRepository(database)) {
@@ -176,6 +191,7 @@ export default class WorkbenchTranscriptRepository {
     this.#itemIdentity = new WorkbenchTranscriptIdentityRepository(database);
     this.#contextUsage = new WorkbenchThreadContextUsageRepository(database);
     this.#approvalOutcomes = new WorkbenchApprovalOutcomeRepository(database);
+    this.#backgroundQuestionnaires = new WorkbenchThreadBackgroundQuestionnaireStore(database);
     this.#moments = new WorkbenchThreadMomentRepository(database, (threadId, itemIds) => {
       const projected = [];
       for (let offset = 0; offset < itemIds.length; offset += SQLITE_ITEM_ID_BATCH_SIZE) {
@@ -491,7 +507,7 @@ export default class WorkbenchTranscriptRepository {
     const affected: SettlementChanges = {
       itemIds: new Set(), completedItemIds: new Set(), turnIds: new Set(), removedItems: new Map(), removedMomentIds: new Map(),
       itemActivityAt: new Map(),
-      heldSteerTurnIds: new Set(), settledTurns: [],
+      heldSteerTurnIds: new Set(), settledTurns: [], deliveredAnswers: [], answeredQuestionnaireThreadIds: new Set(),
     };
     try {
       this.#settlementChanges = affected;
@@ -521,6 +537,7 @@ export default class WorkbenchTranscriptRepository {
             );
           }
         }
+        for (const delivered of affected.deliveredAnswers) this.#recordDeliveredAnswers(delivered);
         const items: TranscriptItemRow[] = [];
         const itemIds = [...affected.itemIds];
         for (let offset = 0; offset < itemIds.length; offset += SQLITE_ITEM_ID_BATCH_SIZE) {
@@ -568,6 +585,8 @@ export default class WorkbenchTranscriptRepository {
         return {
           changedThreadIds: [...changedThreadIds],
           settledTurns: affected.settledTurns,
+          ...affected.answeredQuestionnaireThreadIds.size
+            ? { answeredQuestionnaireThreadIds: [...affected.answeredQuestionnaireThreadIds] } : {},
           changes,
         };
       })();
@@ -1788,6 +1807,12 @@ export default class WorkbenchTranscriptRepository {
         allowToolOutputTransition: item.type === "functionCallOutput",
       });
       if (observation.lifecycle !== "streaming") this.#settlementChanges?.completedItemIds.add(settledItemId);
+      if (item.type === "userMessage" && observation.lifecycle === "completed") {
+        this.#deliverAnswers({
+          threadId: observation.threadId, turnId: observation.turnId, itemId: existing.public_id,
+          observedAt: observation.observedAt, mode,
+        }, item.content);
+      }
       return observation.threadId;
     }
     if (observation.kind === "questionnaire") {
@@ -1812,7 +1837,7 @@ export default class WorkbenchTranscriptRepository {
       }
       const held = this.#findHeldSteer(observation.entry, observation.publicItemId);
       // Delivery creates the transcript item, so it lands where the agent received it, not where it was sent.
-      this.#writeItem({
+      const deliveredItemId = this.#writeItem({
         createTransform: (itemId) => transformSteerEntry(observation.entry, itemId),
         itemPosition: observation.itemPosition,
         observedAt: observation.observedAt,
@@ -1829,6 +1854,13 @@ export default class WorkbenchTranscriptRepository {
         // Live views drop the held entry by its public id once the delivered item replaces it.
         const removed = this.#settlementChanges?.removedItems;
         if (removed) removed.set(held.thread_id, new Set([...removed.get(held.thread_id) ?? [], held.public_id]));
+      }
+      const delivered = this.#one(selectRows(itemTables.threadItems, { where: { id: deliveredItemId } }));
+      if (delivered) {
+        this.#deliverAnswers({
+          threadId: observation.entry.threadId, turnId: observation.entry.turnId, itemId: delivered.public_id,
+          observedAt: observation.observedAt, mode,
+        }, observation.entry.input);
       }
       return observation.entry.threadId;
     }
@@ -2060,9 +2092,39 @@ export default class WorkbenchTranscriptRepository {
   }
 
   /**
+   * The background answers an input delivered to the agent become their questionnaires right after it: at once while live, so
+   * nothing the agent does next lands between, and once a recovery or import settled its positions otherwise.
+   */
+  #deliverAnswers(delivered: Omit<DeliveredAnswers, "questionnaireIds">, input: readonly UserInput[]) {
+    const questionnaireIds = readWorkbenchBackgroundAnswerIds(input);
+    if (!questionnaireIds.length) return;
+    if (delivered.mode === "live") this.#recordDeliveredAnswers({ ...delivered, questionnaireIds });
+    else this.#settlementChanges?.deliveredAnswers.push({ ...delivered, questionnaireIds });
+  }
+
+  /** Only answered questionnaires are taken: one the user has not answered cannot have been delivered, and a delivered one is gone. */
+  #recordDeliveredAnswers({ threadId, turnId, itemId, questionnaireIds, observedAt, mode }: DeliveredAnswers) {
+    const answered = this.#backgroundQuestionnaires.takeAnswered(threadId, questionnaireIds);
+    for (const { request, requestKey, askedAfterItemId, answer } of answered) {
+      if (!answer) continue;
+      this.#settleObservation({
+        kind: "questionnaire", observedAt,
+        entry: {
+          threadId: WorkbenchThreadIdSchema.parse(threadId), turnId: WorkbenchTurnIdSchema.parse(turnId),
+          itemId: null, request, requestKey, insertAfterItemId: itemId, insertAfterItemIndex: null,
+          resolvedAt: answer.answeredAt, response: answer.response,
+          ...answer.delegate ? { delegate: answer.delegate } : {},
+          ...askedAfterItemId ? { askedAfterItemId } : {},
+        },
+      }, mode);
+    }
+    if (answered.length) this.#settlementChanges?.answeredQuestionnaireThreadIds.add(threadId);
+  }
+
+  /**
    * A provider can record delivery under its own message identity rather than the held steer's, so the
    * held steer is found by its own identity first and its stable entry key second. A message's admission hold
-   * is the same message too: the first hold recorded under its client id takes it over.
+   * is the same message too, as is an answer's hold: the first hold recorded under its client id takes it over.
    */
   #findHeldSteer(entry: WorkbenchSteerHistoryEntry, publicItemId: string | undefined) {
     for (const id of new Set([publicItemId, entry.itemId].filter((id): id is string => Boolean(id)))) {
@@ -2075,9 +2137,9 @@ export default class WorkbenchTranscriptRepository {
     if (keyed || !entry.clientUserMessageId) return keyed;
     return this.#database.prepare(`
       SELECT * FROM thread_held_steers
-      WHERE thread_id = @threadId AND client_id = @clientId AND state = 'pending' AND entry_key LIKE @admission
+      WHERE thread_id = @threadId AND client_id = @clientId AND state = 'pending' AND (entry_key LIKE @admission OR entry_key LIKE @answer)
       ORDER BY id LIMIT 1
-    `).get({ threadId: entry.threadId, clientId: entry.clientUserMessageId, admission: ADMISSION_HOLD_PATTERN }) as
+    `).get({ threadId: entry.threadId, clientId: entry.clientUserMessageId, admission: ADMISSION_HOLD_PATTERN, answer: ANSWER_HOLD_PATTERN }) as
       TableRow<typeof heldSteerTables.threadHeldSteers> | undefined ?? null;
   }
 
@@ -2114,8 +2176,9 @@ export default class WorkbenchTranscriptRepository {
     };
     let steerId = existing?.id;
     if (existing) {
-      // The owner that routes an admitted message takes its hold under its own key and turn.
-      const adopted = heldSteerOwner({ entryKey: existing.entry_key }) === "admission" && existing.entry_key !== entry.entryKey;
+      // The owner that routes an admitted message or answer takes its hold under its own key and turn, so admission no longer settles it.
+      const owner = heldSteerOwner({ entryKey: existing.entry_key });
+      const adopted = (owner === "admission" || owner === "answer") && existing.entry_key !== entry.entryKey;
       this.#run(updateRows(heldSteerTables.threadHeldSteers, {
         ...values, ...(adopted ? { entry_key: entry.entryKey, turn_id: entry.turnId } : {}),
       }, { id: existing.id }));

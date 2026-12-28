@@ -43,7 +43,8 @@ import type WorkbenchCoreThreadLookup from "./WorkbenchCoreThreadLookup";
 export type WorkbenchCoreTranscript = Pick<DaemonTranscriptRegistration,
   | "read" | "readMaterializedTurnIds" | "readAbandonedHoldThreadIds" | "readContextUsage" | "readRecoveryGaps" | "isThreadObserved"
   | "record" | "recordThreadStop" | "subscribeItemActivity" | "subscribeTurnStarted" | "subscribeTurnSettled"
-  | "subscribeContextUsage" | "subscribeHeldSteers" | "subscribeAgentMessageDelivery" | "subscribeSettled" | "acceptApprovalOutcome">;
+  | "subscribeContextUsage" | "subscribeHeldSteers" | "subscribeAgentMessageDelivery" | "subscribeAnsweredQuestionnaires" | "subscribeSettled"
+  | "acceptApprovalOutcome">;
 
 /** What a compaction handoff is built from, owned outside turn runtime and read at call time. */
 export type WorkbenchHandoffParts = Pick<WorkbenchThreadHandoffPorts, "instruction" | "narrative" | "threadState" | "readResult" | "offer">;

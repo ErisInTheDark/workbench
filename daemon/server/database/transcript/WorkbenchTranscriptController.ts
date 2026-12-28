@@ -5,7 +5,8 @@
  * - WorkbenchTranscriptContextUsage: one committed model step's context size.
  * - WorkbenchTranscriptAgentMessageDelivery: one agent message that reached its recipient's model.
  * - default WorkbenchTranscriptController: own readiness, recording, recovery, reads, body-deferred prefetch and body reads, subscriptions, item-activity, settled-thread, turn-start,
- *   turn-end, context-usage, held-steer, agent-message delivery and thread-moment publication, the moments backfill, and disposal.
+ *   turn-end, context-usage, held-steer, agent-message delivery, answered-questionnaire delivery and thread-moment publication, the
+ *   moments backfill, and disposal.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
@@ -274,6 +275,7 @@ export default class WorkbenchTranscriptController {
   readonly #heldSteerListeners = new Set<(event: WorkbenchTranscriptTurnEvent) => Promise<void> | void>();
   readonly #agentMessageDeliveryListeners = new Set<(event: WorkbenchTranscriptAgentMessageDelivery) => Promise<void> | void>();
   readonly #settledListeners = new Set<(threadIds: readonly string[]) => void>();
+  readonly #answeredQuestionnaireListeners = new Set<(threadId: string) => Promise<void> | void>();
   #disposed = false;
   #momentsBackfill: Promise<void> | null = null;
 
@@ -430,6 +432,7 @@ export default class WorkbenchTranscriptController {
     });
     this.#publishSettlement(settlement, observations, context.source, context.source === "provider");
     this.#publishSettled(settlement.changedThreadIds);
+    this.#publishAnsweredQuestionnaires(settlement);
     // Compatibility imports replay history; their turns, steers and deliveries are not live news.
     if (context.source !== "compatibility") {
       this.#publishTurnEvents(observations);
@@ -561,6 +564,19 @@ export default class WorkbenchTranscriptController {
   subscribeAgentMessageDelivery(listener: (event: WorkbenchTranscriptAgentMessageDelivery) => Promise<void> | void) {
     this.#agentMessageDeliveryListeners.add(listener);
     return () => { this.#agentMessageDeliveryListeners.delete(listener); };
+  }
+
+  /** Observe threads whose committed input delivered answered background questionnaires, which left their list; from every source. */
+  subscribeAnsweredQuestionnaires(listener: (threadId: string) => Promise<void> | void) {
+    this.#answeredQuestionnaireListeners.add(listener);
+    return () => { this.#answeredQuestionnaireListeners.delete(listener); };
+  }
+
+  #publishAnsweredQuestionnaires(settlement: WorkbenchTranscriptSettlement) {
+    if (this.#disposed) return;
+    for (const threadId of settlement.answeredQuestionnaireThreadIds ?? []) {
+      notifyListeners(this.#answeredQuestionnaireListeners, threadId, reportListenerFailure("answered questionnaires"));
+    }
   }
 
   /** Observe which threads each commit actually changed, from every source including recovery. */

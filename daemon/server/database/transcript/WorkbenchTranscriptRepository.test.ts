@@ -1,5 +1,5 @@
 /*
- * No production exports. Tests protect stable transcript identity, live materialization, source replacement, enrichment survival, bounded hydration, atomic settlement, questionnaire question kinds, and stale turn-usage discovery.
+ * No production exports. Tests protect stable transcript identity, live materialization, source replacement, enrichment survival, bounded hydration, atomic settlement, questionnaire question kinds, background answers recorded where they were delivered, and stale turn-usage discovery.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -30,6 +30,9 @@ import { HELD_STEER_ENTRY_PREFIXES, heldSteerEntryKey } from "workbench-shared/w
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import WorkbenchTurnProfileRepository from "../thread-state/WorkbenchTurnProfileRepository";
+import WorkbenchThreadBackgroundQuestionnaireStore from "../questionnaires/WorkbenchThreadBackgroundQuestionnaireStore";
+import { buildWorkbenchQuestionnaireRequest } from "workbench-shared/workbench/thread/thread-questionnaire-request";
+import { createWorkbenchQuestionnaireResponseInput } from "workbench-shared/workbench/thread/thread-recovery-message";
 import { WORKBENCH_STATS_USAGE_DATA_VERSION } from "workbench-shared/workbench/stats/workbench-stats-usage";
 
 type StoredSteerEntry = Extract<WorkbenchTranscriptAtomicObservation, { kind: "steer" }>["entry"];
@@ -3749,7 +3752,99 @@ test("the owner that routes a message adopts its admission hold, so one hold sho
       "a Workbench owner adopts it by item id under its own key and delivery identity");
 
     repository.settle([{ kind: "steer", entry: held("other-steer", "m2"), observedAt: 160 }]);
-    assert.equal(rows().length, 2, "only admission holds are adopted by client id");
+    assert.equal(rows().length, 2, "only admission and answer holds are adopted by client id");
+  } finally {
+    database.close();
+  }
+});
+
+test("the owner that delivers a background answer adopts its answer hold under its own key, as it would an admission hold", () => {
+  const { database, repository } = createRepository();
+  try {
+    const thread = fixtureIdentityValues.WorkbenchThreadId.thread;
+    const live = fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("live");
+    const held = (entryKey: string, clientUserMessageId: string): StoredSteerEntry => ({
+      attemptedAt: 110, canonicalItemId: null, clientUserMessageId, entryKey, error: null,
+      input: [{ type: "text", text: "answer", text_elements: [] }], requestId: null, resolvedAt: null,
+      status: "pending", threadId: thread, turnId: live,
+    });
+    const rows = () => database.prepare("SELECT public_id, entry_key, client_id FROM thread_held_steers ORDER BY id").all() as {
+      public_id: string; entry_key: string; client_id: string | null;
+    }[];
+    repository.settle([threadObservation(), liveTurn("live", 0)]);
+
+    repository.settle([{ kind: "steer", entry: held(heldSteerEntryKey("answer", "mcp:a:1"), "mcp:a"), observedAt: 110 }]);
+    const [steered] = rows();
+    repository.settle([{ kind: "steer", entry: held("turn-steer-client:mcp:a", "mcp:a"), observedAt: 120 }]);
+    assert.deepEqual(rows(), [{ ...steered, entry_key: "turn-steer-client:mcp:a" }], "a provider's steer takes it by client id");
+
+    repository.settle([{ kind: "steer", entry: held(heldSteerEntryKey("answer", "mcp:b:1"), "mcp:b"), observedAt: 130 }]);
+    const virtual = rows()[1]!;
+    repository.settle([{
+      kind: "steer", entry: held(heldSteerEntryKey("questionnaire", "mcp:b"), "mcp:b"),
+      publicItemId: fixtureIdentitySchemas.WorkbenchItemIdSchema.parse(virtual.public_id), observedAt: 140,
+    }]);
+    assert.deepEqual(rows()[1], { ...virtual, entry_key: heldSteerEntryKey("questionnaire", "mcp:b") },
+      "a virtual steer takes it by item id, so its admission no longer counts it as unrouted");
+  } finally {
+    database.close();
+  }
+});
+
+test("the input that delivers a background answer records its questionnaire right after itself, never where the answer was sent", () => {
+  const { database, repository } = createRepository();
+  try {
+    const thread = fixtureIdentityValues.WorkbenchThreadId.thread;
+    const live = fixtureIdentitySchemas.WorkbenchTurnIdSchema.parse("live");
+    repository.settle([threadObservation(), liveTurn("live", 0)]);
+    const store = new WorkbenchThreadBackgroundQuestionnaireStore(database);
+    const ask = (requestKey: string) => store.execute({
+      kind: "ask", threadId: thread, requestKey, askedAfterItemId: "lead-in", at: 100,
+      questions: buildWorkbenchQuestionnaireRequest({ id: requestKey, waiting: false, questions: [
+        { id: "db", header: "", question: "Which?", options: [{ label: "pg", description: "Postgres" }] },
+      ] }).questions,
+    }).added!;
+    const response = { answers: { db: { answers: ["pg"] } } };
+    const answerInput = (id: number) => createWorkbenchQuestionnaireResponseInput(response, {
+      questionnaire: id, questions: [{ id: "db", question: "Which?" }], context: null,
+    });
+    const order = () => {
+      const projected = projectWorkbenchTranscriptItems(repository.read({ threadId: "thread", turnLimit: 1 })!.rows);
+      if (!projected.success) throw new Error("Transcript projection failed.");
+      return projected.data.map(({ item }) => item.type === "questionnaire"
+        ? `questionnaire:${item.requestKey}:${item.askedAfterItemId}:${item.response?.answers.db?.answers.join(",")}`
+        : item.type);
+    };
+    const command = (id: string, observedAt: number): WorkbenchTranscriptAtomicObservation => ({
+      kind: "item", threadId: thread, turnId: live, lifecycle: "completed", observedAt,
+      item: {
+        type: "commandExecution", id, command: "inspect", cwd: "C:/project", pluginId: null, scriptPath: null, processId: null,
+        source: "agent", status: "completed", commandActions: [], aggregatedOutput: "done", exitCode: 0, durationMs: 1,
+      },
+    });
+
+    const steered = ask("mcp:steer");
+    store.execute({ kind: "answer", threadId: thread, requestKey: "mcp:steer", response, delegate: null, at: 110 });
+    const steer: StoredSteerEntry = {
+      attemptedAt: 110, canonicalItemId: null, clientUserMessageId: "mcp:steer", entryKey: "turn-steer-client:mcp:steer", error: null,
+      input: answerInput(steered.id), requestId: null, resolvedAt: null, status: "pending", threadId: thread, turnId: live,
+    };
+    repository.settle([{ kind: "steer", entry: steer, observedAt: 110 }, command("shell", 120)]);
+    assert.deepEqual(order(), ["commandExecution"], "an answer still on its way records nothing");
+    repository.settle([{ kind: "steer", entry: { ...steer, status: "sent", canonicalItemId: "delivered", resolvedAt: 130 }, observedAt: 130 }]);
+    assert.deepEqual(order(), ["commandExecution", "userMessage", "questionnaire:mcp:steer:lead-in:pg"]);
+    assert.equal(store.execute({ kind: "list", threadId: thread }).questionnaires.length, 0, "a delivered answer's questionnaire leaves");
+
+    const continued = ask("mcp:continued");
+    store.execute({ kind: "answer", threadId: thread, requestKey: "mcp:continued", response, delegate: null, at: 140 });
+    const open = ask("mcp:open");
+    repository.settle([{
+      kind: "item", threadId: thread, turnId: live, lifecycle: "completed", observedAt: 150,
+      item: { type: "userMessage", id: "continuation", clientId: null, content: [...answerInput(continued.id), ...answerInput(open.id)] },
+    }, command("after", 160)]);
+    assert.deepEqual(order().slice(3), ["userMessage", "questionnaire:mcp:continued:lead-in:pg", "commandExecution"],
+      "turn input carrying held answers records them before anything the agent does next; an unanswered ask records nothing");
+    assert.deepEqual(store.execute({ kind: "list", threadId: thread }).questionnaires.map(({ requestKey }) => requestKey), ["mcp:open"]);
   } finally {
     database.close();
   }

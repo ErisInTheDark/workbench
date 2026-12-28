@@ -72,6 +72,8 @@ interface ThreadHeadFields {
   todos?: readonly WorkbenchThreadTodo[];
   /** Questionnaires the agent asked without waiting, minus those whose answer already shows in the thread; drafts have none. */
   backgroundQuestionnaires?: readonly WorkbenchBackgroundQuestionnaire[];
+  /** Background questionnaires the user answered whose answer has not reached the agent yet; it waits in the held overlay. */
+  deliveringAnswers?: readonly WorkbenchBackgroundQuestionnaire[];
   /** Feedback the thread was launched to address, until the user deletes or clears it. */
   addressedFeedback?: readonly WorkbenchThreadAddressedFeedback[];
   /** Tasks the thread sliced up to the user, pending first; drafts have none. */

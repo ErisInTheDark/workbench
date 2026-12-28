@@ -77,7 +77,7 @@ export default class WorkbenchInteractionsFeature {
     agentContext: Pick<WorkbenchAgentContextController, "collect">;
     facts: Pick<WorkbenchThreadFactsFeature, "readThreadSkills" | "recordUserSkillActivations" | "backgroundQuestionnaires" | "todos">;
     /** The inbox is built after this feature; read at call time. */
-    inbox(): Pick<WorkbenchThreadInbox, "userTurn" | "liveSteer" | "answerContinuation" | "deliverAnswer">;
+    inbox(): Pick<WorkbenchThreadInbox, "userTurn" | "answerContinuation" | "deliverAnswer">;
     harnesses: WorkbenchHarnessController;
     providers: WorkbenchProviderDispatcher;
     turnLiveness: Pick<WorkbenchThreadTurnLiveness, "read">;
@@ -218,7 +218,6 @@ export default class WorkbenchInteractionsFeature {
       backgroundQuestionnaires: ports.facts.backgroundQuestionnaires,
       inbox: {
         userTurn: (threadId, message, options) => ports.inbox().userTurn(threadId, message, options),
-        liveSteer: (threadId, message, options) => ports.inbox().liveSteer(threadId, message, options),
         answerContinuation: (threadId, message, options) => ports.inbox().answerContinuation(threadId, message, options),
         deliverAnswer: (threadId, message, options) => ports.inbox().deliverAnswer(threadId, message, options),
       },

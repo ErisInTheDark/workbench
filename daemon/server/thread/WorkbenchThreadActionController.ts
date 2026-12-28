@@ -3,14 +3,16 @@
  * - WorkbenchThreadActionOwners: shared identity, profile/state, project, virtual-steer and transcript owners.
  * - default WorkbenchThreadActionController: own WB actions, wire messages and steer resends handed to the inbox as user turns, the
  *   usage-limit and reaction holds the inbox records (usage-limit holds open the next admitted input once the selected provider no
- *   longer waits out its stated reset), full thread stop failing the thread's compaction and halting its subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, agent messages held for the user (including while a user stop leaves a sidebar thread or forwarded subagent unresumed) and opening the next admitted input, Browse screenshots that steer only their command's live turn, queued messages kept for a questionnaire's answer, and steer redelivery.
+ *   longer waits out its stated reset), full thread stop failing the thread's compaction and halting its subagents, user shell stops and queue skips, user wait cuts, user vis ends as transcript items, taking back a child this thread promoted, orphan repair, skills, goals, todos, addressed feedback, task slice runs, user compaction that opens before holding its questionnaire, agent messages held for the user (including while a user stop leaves a sidebar thread or forwarded subagent unresumed) and opening the next admitted input, Browse screenshots that steer only their command's live turn, queued messages kept for a questionnaire's answer, and steer redelivery or dismissal (a dismissed background answer reopening its questionnaire).
  */
 import { randomUUID } from "node:crypto";
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { ThreadPayload, WorkbenchHarness, WorkbenchPendingUserInputRequest, WorkbenchSkillSummary } from "workbench-shared/types";
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { createWorkbenchTextInput, WorkbenchUserInputSchema, type WorkbenchUserInput } from "workbench-shared/workbench/provider/provider-input";
-import { isWorkbenchBareResumeInput, isWorkbenchQuietAnswerInput } from "workbench-shared/workbench/thread/thread-recovery-message";
+import {
+  isWorkbenchBareResumeInput, isWorkbenchQuietAnswerInput, readWorkbenchBackgroundAnswerIds,
+} from "workbench-shared/workbench/thread/thread-recovery-message";
 import { WorkbenchThreadCreationNotDispatchedError } from "workbench-shared/workbench/provider/provider-thread";
 import type { WorkbenchScreenshotOutcome } from "workbench-shared/workbench/provider/provider-browse";
 import {
@@ -100,6 +102,8 @@ export interface WorkbenchThreadActionOwners {
   addressedFeedback: Pick<WorkbenchThreadAddressedFeedbackController, "detach">;
   taskSlices: Pick<WorkbenchTaskSliceController, "start" | "stopRun" | "resolve">;
   vis: Pick<import("../vis/WorkbenchVisController").default, "setControl" | "endById">;
+  /** A dismissed undelivered answer gives its questionnaire back to the user. */
+  backgroundQuestionnaires: Pick<import("./WorkbenchThreadBackgroundQuestionnaireController").default, "read" | "reopen">;
   /** Same-folder subagent relationships, for the user taking a promoted child back; a stop halts the stopped thread's subagents. */
   subagents: Pick<import("../subagents/WorkbenchSubagentFeature").default, "takeBack" | "haltChildren" | "promoteForUser">;
   /** Skills the thread's messages can activate; claimed activations are checked against them. */
@@ -501,8 +505,16 @@ export default class WorkbenchThreadActionController {
     }], { source: "workbench" });
   }
 
+  /** An undelivered background answer the user dismisses never reached the agent, so its questionnaire asks again. */
   private async dismissSteer(input: WorkbenchThreadSteerTarget) {
-    await this.recordDismissed(await this.undeliveredSteer(input));
+    const steer = await this.undeliveredSteer(input);
+    await this.recordDismissed(steer);
+    const carried = readWorkbenchBackgroundAnswerIds(WorkbenchUserInputSchema.array().parse(steer.entry.input));
+    if (carried.length) {
+      const answered = (await this.owners.backgroundQuestionnaires.read(steer.identity.threadId))
+        .filter(questionnaire => questionnaire.answer && carried.includes(questionnaire.id));
+      for (const { requestKey } of answered) await this.owners.backgroundQuestionnaires.reopen(steer.identity.threadId, requestKey);
+    }
     return { ok: true as const };
   }
 

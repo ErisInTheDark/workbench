@@ -4,9 +4,10 @@
  * - wrapWorkbenchProviderRestartNotice/isWorkbenchProviderRestartNotice: Workbench's notice to a turn its provider resumed itself.
  * - createWorkbenchThreadRecoveryId/createWorkbenchThreadRecoveryInput/createWorkbenchUnfinishedTurnInput/createWorkbenchQuestionnaireResponseInput: construct provider-safe hidden Workbench steers.
  * - WorkbenchBackgroundQuestionnaireAnswerContext: what a background questionnaire's answer tells the agent beside the response,
- *   reaction meanings included, or that the user set it aside unanswered.
- * - isWorkbenchQuietAnswerText/isWorkbenchQuietAnswerInput: answers of only reaction picks, or set aside (legacy reaction asks
- *   included), which queue like agent messages and never end waits.
+ *   reaction meanings included.
+ * - isWorkbenchQuietAnswerText/isWorkbenchQuietAnswerInput: answers of only reaction picks (legacy reaction asks included), which
+ *   queue like agent messages and never end waits.
+ * - readWorkbenchBackgroundAnswerIds: the background questionnaires whose answers an input carries.
  * - stripWorkbenchQuestionnaireResponseInput: remove valid wrapped questionnaire answers, including one opening a joined message, while preserving visible input.
  * - isWorkbenchThreadRecoveryInput/isWorkbenchBareResumeInput/isWorkbenchUnfinishedTurnInput/isWorkbenchQuestionnaireResponsePart/isWorkbenchQuestionnaireResponseInput/isWorkbenchHiddenSystemSteerInput/isWorkbenchThreadRecoveryUserMessage: recognize reserved hidden Workbench content.
  * - isWorkbenchThreadRecoveryEligible: derive the manual resume boundary from authoritative lifecycle and pending-input state.
@@ -17,9 +18,7 @@ import { getCurrentInProgressTurn } from "./thread-runtime-state.ts";
 import type { ThreadPayload, WorkbenchUserInputQuestion, WorkbenchUserInputResponse } from "../../types.ts";
 import { defineTagWrapper } from "./tag-wrapper.ts";
 import { z } from "workbench-shared/schema";
-import {
-  WorkbenchQuestionnaireSetAsideSchema, WorkbenchUserInputResponseSchema, type WorkbenchQuestionnaireSetAside,
-} from "./thread-state.ts";
+import { WorkbenchUserInputResponseSchema } from "./thread-state.ts";
 import { WorkbenchReactions } from "./thread-reactions.ts";
 import { stripWorkbenchActivatedSkillsInput } from "./thread-activated-skills.ts";
 import type { WorkbenchThreadLifecycle } from "./thread-state.ts";
@@ -100,8 +99,6 @@ export interface WorkbenchBackgroundQuestionnaireAnswerContext {
   questions: readonly Pick<WorkbenchUserInputQuestion, "id" | "question" | "reaction">[];
   /** Null when the thread had no narrative when it was asked. */
   context: string | null;
-  /** The user set it aside unanswered instead. */
-  setAside?: WorkbenchQuestionnaireSetAside;
 }
 
 /** Each picked reaction carries what it asks of the agent, so the steer reads on its own. */
@@ -120,7 +117,6 @@ export function createWorkbenchQuestionnaireResponseInput(
       ...response,
       ...Object.keys(reactions).length ? { reactions } : {},
       ...background.context ? { context: background.context } : {},
-      ...background.setAside ? { setAside: background.setAside } : {},
     }
     : response;
   return [{
@@ -134,7 +130,6 @@ const BackgroundAnswerBodySchema = z.object({
   questionnaire: z.number(),
   answers: WorkbenchUserInputResponseSchema.shape.answers,
   reactions: z.record(z.string(), z.unknown()).optional(),
-  setAside: WorkbenchQuestionnaireSetAsideSchema.optional(),
 });
 
 /** Reaction asks before they became questions, which only ever carried picks; held ones may still wait for delivery. */
@@ -148,17 +143,28 @@ function parseBody(body: string): unknown {
   }
 }
 
-/**
- * Only reaction picks, or set aside: steering with it never ends the agent's waits. A blocking questionnaire's answer names no
- * questionnaire, so it is never quiet.
- */
+/** A background answer's body; a blocking questionnaire's answer names no questionnaire. */
+function readBackgroundAnswerBody(text: string) {
+  const answer = WORKBENCH_QUESTIONNAIRE_RESPONSE_TAG_WRAPPER.read(text);
+  const parsed = answer ? BackgroundAnswerBodySchema.safeParse(parseBody(answer.body)) : null;
+  return parsed?.success ? parsed.data : null;
+}
+
+/** Only reaction picks: steering with it never ends the agent's waits. A blocking questionnaire's answer is never quiet. */
 function isQuietAnswer(text: string) {
   const legacy = WORKBENCH_REACTION_RESPONSE_TAG_WRAPPER.read(text);
   if (legacy) return LegacyReactionAnswerBodySchema.safeParse(parseBody(legacy.body)).success;
-  const answer = WORKBENCH_QUESTIONNAIRE_RESPONSE_TAG_WRAPPER.read(text);
-  const parsed = answer ? BackgroundAnswerBodySchema.safeParse(parseBody(answer.body)) : null;
-  if (!parsed?.success) return false;
-  return Boolean(parsed.data.setAside) || WorkbenchReactions.isQuiet(Object.keys(parsed.data.reactions ?? {}), { answers: parsed.data.answers });
+  const body = readBackgroundAnswerBody(text);
+  return body !== null && WorkbenchReactions.isQuiet(Object.keys(body.reactions ?? {}), { answers: body.answers });
+}
+
+/** The background questionnaires whose answers open the input's text parts, in order. */
+export function readWorkbenchBackgroundAnswerIds(input: readonly UserInput[]) {
+  return input.flatMap(part => {
+    const split = part.type === "text" ? splitWorkbenchQuestionnaireResponse(part.text) : null;
+    const body = split && part.type === "text" ? readBackgroundAnswerBody(part.text.slice(0, split.answerEnd)) : null;
+    return body ? [body.questionnaire] : [];
+  });
 }
 
 /** True when the text opens with a quiet answer: steering with it never ends the agent's waits. */

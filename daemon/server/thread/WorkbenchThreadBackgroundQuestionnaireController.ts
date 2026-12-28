@@ -3,11 +3,13 @@
  * - WorkbenchThreadBackgroundQuestionnairesOptions: persistence, thread, narrative and runtime publication ports.
  * - default WorkbenchThreadBackgroundQuestionnaireController: own questionnaires agents ask without waiting: asking (threads the
  *   user follows: sidebar threads and forwarded subagents, each right after the agent message it links back to), adopting a
- *   forwarded child's interrupted blocking question, waiting on, cancelling, removing once answered, clearing when their thread
- *   settles, and telling a fresh session after compaction which are still open. None holds status or mode back.
+ *   forwarded child's interrupted blocking question, waiting on, cancelling, keeping an answer until it is delivered (reopening
+ *   one never delivered), removing once set aside or waited and answered, republishing after delivery took one, clearing when
+ *   their thread settles, and telling a fresh session after compaction which are still open. None holds status or mode back.
  */
-import { WORKBENCH_THREAD_RECALL_KINDS, type WorkbenchThreadRecallKind } from "workbench-shared/types";
+import { WORKBENCH_THREAD_RECALL_KINDS, type WorkbenchThreadRecallKind, type WorkbenchUserInputResponse } from "workbench-shared/types";
 import type { WorkbenchThreadId } from "workbench-shared/workbench/identity";
+import type { ThreadDelegate } from "workbench-shared/workbench/thread/thread-delegation";
 import {
   isManagedSubagent, type WorkbenchBackgroundQuestionnaire, type WorkbenchThreadLifecycle, type WorkbenchThreadSidebarEntry,
 } from "workbench-shared/workbench/thread/thread-state";
@@ -38,6 +40,8 @@ export interface WorkbenchThreadBackgroundQuestionnairesOptions {
 function plural(count: number, word: string) {
   return count === 1 ? word : `${word}s`;
 }
+
+const ANSWERED = "Already answered; the answer arrives as a message.";
 
 /** What the agent itself said; an ask links back to one of these. */
 const AGENT_KINDS: ReadonlySet<WorkbenchThreadRecallKind> = new Set(["commentary", "final-answer", "plan"]);
@@ -136,22 +140,42 @@ export default class WorkbenchThreadBackgroundQuestionnaireController {
     const thread = await this.#requireThread(threadId);
     const questionnaire = (await this.options.store({ kind: "list", threadId: thread })).questionnaires.find(entry => entry.id === id);
     if (!questionnaire) throw new Error(`No open background questionnaire ${id} on this thread.`);
+    if (questionnaire.answer) throw new Error(ANSWERED);
     if (!questionnaire.waiting) await this.#change(thread, { kind: "setWaiting", threadId: thread, id, waiting: true });
     return questionnaire;
   }
 
-  /** Missing ids come first, so nothing follows the cancelled questionnaires' titles. */
+  /** Missing ids come first, so nothing follows the cancelled questionnaires' titles; answered ones are on their way, not cancelled. */
   async renderCancel(threadId: string, ids: readonly number[]) {
     const thread = await this.#requireThread(threadId);
-    const { removed } = await this.#change(thread, { kind: "remove", threadId: thread, ids });
-    const missing = ids.filter(id => !removed.some(questionnaire => questionnaire.id === id));
+    const answered = (await this.options.store({ kind: "list", threadId: thread })).questionnaires
+      .filter(questionnaire => questionnaire.answer && ids.includes(questionnaire.id)).map(({ id }) => id);
+    const { removed } = await this.#change(thread, { kind: "remove", threadId: thread, ids: ids.filter(id => !answered.includes(id)) });
+    const missing = ids.filter(id => !answered.includes(id) && !removed.some(questionnaire => questionnaire.id === id));
     return [
       missing.length ? `No open background ${plural(missing.length, "questionnaire")} ${missing.join(", ")} on this thread.` : "",
+      answered.length ? `Background ${plural(answered.length, "questionnaire")} ${answered.join(", ")}: ${ANSWERED}` : "",
       removed.length ? `Cancelled background ${plural(removed.length, "questionnaire")} ${removed.map(({ id }) => id).join(", ")}.` : "",
     ].filter(Boolean).join("\n") + "\n";
   }
 
-  /** Its answer was delivered; null when it was not a background questionnaire. */
+  /** The user answered it; it waits, answered, until the input carrying the answer reaches the agent. */
+  async answer(threadId: WorkbenchThreadId, requestKey: string, response: WorkbenchUserInputResponse, delegate: ThreadDelegate | null) {
+    await this.#change(threadId, { kind: "answer", threadId, requestKey, response, delegate, at: this.options.now?.() ?? Date.now() });
+  }
+
+  /** Its answer never reached the agent, so it asks again. */
+  async reopen(threadId: WorkbenchThreadId, requestKey: string) {
+    await this.#change(threadId, { kind: "reopen", threadId, requestKey });
+  }
+
+  /** Observers show the thread's list again, after a change made outside this controller. */
+  async publish(threadId: string) {
+    const thread = await this.options.thread(threadId);
+    if (thread) this.options.changed(thread.threadId, (await this.options.store({ kind: "list", threadId: thread.threadId })).questionnaires);
+  }
+
+  /** The user set it aside, or the agent waited on it and its answer settled it; null when it was not a background questionnaire. */
   async remove(threadId: WorkbenchThreadId, requestKey: string): Promise<WorkbenchBackgroundQuestionnaire | null> {
     const { removed, questionnaires } = await this.options.store({ kind: "removeKey", threadId, requestKey });
     if (removed.length) this.options.changed(threadId, questionnaires);

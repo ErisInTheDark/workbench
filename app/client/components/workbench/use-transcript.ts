@@ -2,7 +2,7 @@
  * Exports:
  * - TranscriptBodiesContext: the nearest rendered transcript's deferred item body owner; absent where bodies arrive eagerly.
  * - TranscriptScope/TranscriptScopeContext: the thread a rendered transcript shows, with its agent name, parent, related threads,
- *   subagents, the subagent identities its loaded results recorded and the messages delivering its loaded answers.
+ *   subagents, the subagent identities its loaded results recorded and the attachments of the messages delivering its loaded answers.
  * - TranscriptTurnScope/TranscriptTurnContext: the turn a transcript renderer is inside.
  * - useTranscript: the nearest rendered transcript's scope. Members: `turn` its current turn;
  *   `turns/approvals` read a leased store's transcript slices; `turnsFact` one primitive derived from its turns; `moments` its whole moment list; `presentedText` subscribes to one exact streaming text field;
@@ -34,7 +34,7 @@ export const TranscriptBodiesContext = createContext<ThreadTranscriptBodies | nu
 export interface TranscriptScope extends WorkbenchSubagentResolutionScope {
   /** The shown thread's agent name; null while it has none. Agent-scoped prompts name it. */
   agentName: string | null;
-  /** Each loaded questionnaire answer's delivering message by request key; it is another item than its card. */
+  /** What each loaded questionnaire answer's delivering message attached, by request key; it is another item than its card. */
   answerMessages: ReadonlyMap<string, QuestionnaireAnswerMessage>;
   /** The shown thread's parent when it is a subagent; its messages read like the user's. */
   parentThreadId: string | null;

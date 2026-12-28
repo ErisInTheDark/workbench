@@ -305,8 +305,9 @@ function replayedFacts(state: ReplayStatusState, at: number, final: ReplayThread
       backgroundShells: [],
       skills: (runtime.skills ?? []).filter(skill => skill.activatedAt <= at),
       todos: state.touchedTodos ? [...state.todos.values()] : (runtime.todos ?? []).filter(todo => todo.createdAt <= at),
+      // Not yet answered at the replayed moment, it still asks.
       backgroundQuestionnaires: (runtime.backgroundQuestionnaires ?? []).filter(question => question.createdAt <= at)
-        .map(question => ({ ...question, waiting: false })),
+        .map(({ answer, ...question }) => ({ ...question, waiting: false, ...answer && answer.answeredAt <= at ? { answer } : {} })),
       taskSlices: [],
       networkHistory: (runtime.networkHistory ?? []).filter(entry => entry.approvedAt <= at).map(live),
       grants: (runtime.grants ?? []).filter(grant => grant.grantedAt <= at).map(live),

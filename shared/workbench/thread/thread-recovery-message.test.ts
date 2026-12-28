@@ -1,6 +1,6 @@
 /*
- * No production exports. Tests protect recovery identity, classification, collisions, bare resumes, per-part display hiding and which
- * background answers steers carry (old reaction asks included) are quiet.
+ * No production exports. Tests protect recovery identity, classification, collisions, bare resumes, per-part display hiding, which
+ * background answers steers carry (old reaction asks included) are quiet, and which background questionnaires an input answers.
  */
 
 import assert from "node:assert/strict";
@@ -25,6 +25,7 @@ import {
   isWorkbenchThreadRecoveryInput,
   isWorkbenchThreadRecoveryUserMessage,
   isWorkbenchUnfinishedTurnInput,
+  readWorkbenchBackgroundAnswerIds,
 } from "./thread-recovery-message.ts";
 import * as fixtureIdentitySchemas from "workbench-shared/workbench/identity";
 import { createCompactionContinueInput, createCompactionRequestInput } from "./thread-compaction-handoff.ts";
@@ -190,13 +191,18 @@ test("background answers are quiet only when reaction picks are all they carry, 
   for (const input of [picksOnly, background]) assert.equal(isWorkbenchHiddenSystemSteerInput(input), true);
 });
 
-test("a set-aside background questionnaire is quiet, so it never wakes the agent", () => {
-  for (const setAside of ["dismissed", "todo"] as const) {
-    const input = createWorkbenchQuestionnaireResponseInput({ answers: {} }, {
-      questionnaire: 5, questions: [{ id: "route", question: "Ship it?" }], context: "recall item-2", setAside,
-    });
-    assert.equal(isWorkbenchQuietAnswerInput(input), true);
-  }
+test("an input names every background questionnaire whose answer it carries, never a blocking one's", () => {
+  const answer = (questionnaire: number) => createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["yes"] } } }, {
+    questionnaire, questions: [{ id: "route", question: "Ship it?" }], context: null,
+  });
+  const [joined] = answer(7);
+  const carried = [
+    ...answer(5),
+    ...createWorkbenchQuestionnaireResponseInput({ answers: { route: { answers: ["yes"] } } }),
+    { text: "typed words", text_elements: [], type: "text" as const },
+    { ...joined!, text: `${(joined as { text: string }).text}\n\nand a note` },
+  ];
+  assert.deepEqual(readWorkbenchBackgroundAnswerIds(carried), [5, 7]);
 });
 
 test("reaction asks from before reactions became questions stay quiet and hidden", () => {

@@ -1,4 +1,4 @@
-/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, stops halting the stopped thread's subagents with their cause, compaction opening before its questionnaire hold, queued messages kept for an answer, undelivered steer resend/dismiss, user shell stops, agent messages queued behind compaction, held agent messages opening the next admitted input, user-stopped sidebar threads awaiting resume, agent-message redelivery, reactions steering a running turn or held without starting one, and Browse screenshots steering only their command's live turn. */
+/* Exports: none. Protect WB action ownership, accepted-message settlement, orphaned stop settlement, parent-agent stop questionnaire dismissal, stops halting the stopped thread's subagents with their cause, compaction opening before its questionnaire hold, queued messages kept for an answer, undelivered steer resend/dismiss (a dismissed background answer reopening its questionnaire), user shell stops, agent messages queued behind compaction, held agent messages opening the next admitted input, user-stopped sidebar threads awaiting resume, agent-message redelivery, reactions steering a running turn or held without starting one, and Browse screenshots steering only their command's live turn. */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import { test } from "node:test";
@@ -143,6 +143,7 @@ function fixture(providerWarning?: string) {
     addressedFeedback: { detach: unused },
     taskSlices: { start: unused, stopRun: unused, resolve: unused },
     vis: { setControl: unused, endById: unused },
+    backgroundQuestionnaires: { read: async () => [], reopen: unused },
     subagents: { takeBack: unused, promoteForUser: unused, haltChildren: async (threadId, cause) => { halts.push(`${threadId}:${cause}:${stopOrder.join(",")}`); } },
     readSkills: async () => [review],
     state: {
@@ -693,6 +694,25 @@ test("dismissing an undelivered steer records the user's final word, and held st
   withSteer(f, "pending");
   await assert.rejects(f.controller.handle("thread/steer/dismiss", { threadId: "wb-thread", itemId: "steer-item" }), /undelivered/);
   assert.equal(f.recorded.length, 1);
+});
+
+test("dismissing an undelivered background answer gives back only the answered questionnaires it carried", async () => {
+  const f = fixture();
+  const response = { answers: { route: { answers: ["yes"] } } };
+  const carrying = (questionnaire: number) => createWorkbenchQuestionnaireResponseInput(response, {
+    questionnaire, questions: [{ id: "route", question: "Ship it?" }], context: null,
+  });
+  f.owners.transcripts.heldSteers = async () => [{ ...heldSteer("failed"), input: [...carrying(2), ...carrying(3)] }] as never;
+  const asked = (id: number, answered: boolean) => ({
+    id, requestKey: `mcp:${id}`, request: {} as never, askedAfterItemId: null, createdAt: 1, waiting: false,
+    ...answered ? { answer: { response, answeredAt: 2 } } : {},
+  });
+  f.owners.backgroundQuestionnaires.read = async () => [asked(1, true), asked(2, true), asked(3, false)];
+  const reopened: string[] = [];
+  f.owners.backgroundQuestionnaires.reopen = async (_thread, requestKey) => { reopened.push(requestKey); };
+  await f.controller.handle("thread/steer/dismiss", { threadId: "wb-thread", itemId: "steer-item" });
+  assert.equal((f.recorded[0] as { entry: { status: string } }).entry.status, "dismissed");
+  assert.deepEqual(reopened, ["mcp:2"]);
 });
 
 test("resending submits the held input as a fresh message before retiring the undelivered copy", async () => {

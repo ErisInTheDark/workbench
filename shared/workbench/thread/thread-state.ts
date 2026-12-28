@@ -7,7 +7,8 @@
  * - WorkbenchSidebarGitArcSchema/WorkbenchSidebarGitArc: the lean Git work sidebar rows and pinned summaries carry.
  * - WorkbenchGitArcProposalState/WorkbenchGitArcProposalSummary: one observed lifecycle proposal and its Git-derived message and totals.
  * - WorkbenchDurableQuestionnaire/WorkbenchQuestionnaireHistoryEntryState: saved pending and answered questions.
- * - WorkbenchBackgroundQuestionnaireSchema/WorkbenchBackgroundQuestionnaire: a questionnaire asked without waiting, kept as a thread fact.
+ * - WorkbenchBackgroundQuestionnaireSchema/WorkbenchBackgroundQuestionnaire: a questionnaire asked without waiting, kept as a thread fact
+ *   until its answer reaches the agent.
  * - WorkbenchQuestionnaireSetAsideSchema/WorkbenchQuestionnaireSetAside: how the user set a background questionnaire aside (dismissed or todo).
  * - CommandActionSchema: one parsed action of an approval's command.
  * - WorkbenchPendingApprovalSchema: a live, non-durable approval prompt.
@@ -595,6 +596,12 @@ export const WorkbenchBackgroundQuestionnaireSchema = z.object({
   createdAt: z.number().int().nonnegative(),
   /** The agent waits on it now, so it is also the thread's pending questionnaire under the same request key. */
   waiting: z.boolean(),
+  /** The user answered it; it stays until the input carrying the answer reaches the agent. */
+  answer: z.object({
+    response: WorkbenchUserInputResponseSchema,
+    delegate: ThreadDelegateSchema.optional(),
+    answeredAt: z.number().int().nonnegative(),
+  }).strict().optional(),
 }).strict();
 export type WorkbenchBackgroundQuestionnaire = z.infer<typeof WorkbenchBackgroundQuestionnaireSchema>;
 

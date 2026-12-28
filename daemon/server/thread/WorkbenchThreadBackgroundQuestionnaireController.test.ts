@@ -1,6 +1,6 @@
 /*
- * No production exports. Tests protect who may ask in the background, which message an ask follows, replayed asks, cancelling, waiting
- * and the re-tell after compaction.
+ * No production exports. Tests protect who may ask in the background, which message an ask follows, replayed asks, cancelling, waiting,
+ * answers awaiting delivery and the re-tell after compaction.
  */
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -95,6 +95,22 @@ test("waiting marks the questionnaire it names; cancelling reports unknown ids b
   await assert.rejects(controller.beginWait(threadId, 7), /No open background questionnaire 7/u);
   assert.equal(await controller.renderCancel(threadId, [7, 1]), "No open background questionnaire 7 on this thread.\nCancelled background questionnaire 1.\n");
   assert.deepEqual((await controller.read(threadId)).map(({ id }) => id), [2]);
+});
+
+test("an answered questionnaire asks the agent nothing more: it cannot be waited on, cancelled or retold until reopened", async context => {
+  const { controller, threadId, published } = await fixture(context);
+  await controller.ask({ threadId, requestKey: "mcp:a", questions });
+  await controller.ask({ threadId, requestKey: "mcp:b", questions });
+  await controller.answer(threadId, "mcp:a", { answers: { q: { answers: ["Postgres"] } } }, null);
+  assert.deepEqual(published.at(-1)?.map(({ answer }) => answer?.answeredAt ?? null), [9, null], "observers learn it is answered");
+  await assert.rejects(controller.beginWait(threadId, 1), /answer arrives as a message/u);
+  assert.equal(await controller.renderCancel(threadId, [1, 2]),
+    "Background questionnaire 1: Already answered; the answer arrives as a message.\nCancelled background questionnaire 2.\n");
+  await controller.observeCompaction(threadId);
+  assert.deepEqual(await controller.contextSource.collect({ harness: "claude", threadId }, "start", new AbortController().signal), []);
+  await controller.reopen(threadId, "mcp:a");
+  const [told] = await controller.contextSource.collect({ harness: "claude", threadId }, "start", new AbortController().signal);
+  assert.match(told!.text, /- 1: Which database\?/u, "reopened, it asks again");
 });
 
 test("after compaction the fresh session is told once which questionnaires are still open", async context => {

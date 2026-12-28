@@ -2,7 +2,8 @@
  * Exports:
  * - default ThreadUserMessageItem: one user message as right-aligned bubbles (references, steer state, copy, the last bubble's beside
  *   its time, undelivered-steer actions), led by the cards of agent messages it carries, or the agent message, screenshot steer or
- *   held questionnaire answer it is; the answers a steer delivers draw as their questionnaire items instead. Words a personal agent sent
+ *   held questionnaire answer it is (a background answer's steer drawing its answers until the agent receives them); the answers a
+ *   delivered steer carried draw as their questionnaire items instead. Words a personal agent sent
  *   for the user name that agent. Its `#N` mentions, held answers' included, preview the attachments they number.
  * - ThreadUserMessageSequence: consecutive steers merged into one bubble stamped with the last one's time; held answers and personal
  *   agents' messages stay apart.
@@ -47,9 +48,13 @@ import { ThreadMessageAttachmentsContext } from "../ThreadAttachmentMention";
 import { getUserMessageDeliveryState } from "../thread-render-blocks";
 import { layoutUserMessageBubbles } from "../user-message-bubbles";
 import type { ThreadComponentContext } from "../thread-markdown-render";
-import { UndeliveredSteerActions } from "./ThreadItemActionControls";
+import { ThreadSendNowAction, UndeliveredSteerActions } from "./ThreadItemActionControls";
 import { getWorkbenchInputState } from "workbench-shared/workbench/thread/thread-input-item";
 import { readQuestionnaireAnswerHoldInput } from "workbench-shared/workbench/thread/thread-held-steer-owners";
+import { isWorkbenchQuietAnswerInput, readWorkbenchBackgroundAnswerIds } from "workbench-shared/workbench/thread/thread-recovery-message";
+import type { WorkbenchBackgroundQuestionnaire } from "workbench-shared/workbench/thread/thread-state";
+import type { WorkbenchUserInputRequest, WorkbenchUserInputResponse } from "workbench-shared/types";
+import { useThreadWaitingQuestionnaires } from "../ThreadWaitingQuestionnairesContext";
 import {
   buildQuestionnaireTranscriptPairs, getQuestionnaireTitle,
 } from "workbench-shared/workbench/thread/thread-questionnaire-transcript";
@@ -116,22 +121,43 @@ function ThreadUserInputLine ({ input, componentContext }: {
   }
 }
 
-/** An admitted questionnaire answer is held as one steer carrying its questions; nothing else is. */
-function readHeldAnswer(item: UserMessageItem) {
-  return getWorkbenchInputState(item)?.kind === "steer" ? readQuestionnaireAnswerHoldInput(item.content) : null;
+type HeldAnswer = { request: WorkbenchUserInputRequest; response: WorkbenchUserInputResponse; supplementalInput: readonly UserInput[] };
+
+/**
+ * An admitted questionnaire answer is held as one steer carrying its questions until routed; a background one's routed steer carries
+ * it until the agent receives it, read from its questionnaire, which keeps the answer until then. Several in one steer draw in turn,
+ * the input sent beside them with the last.
+ */
+function readHeldAnswers(
+  item: UserMessageItem, delivering: ReadonlyMap<number, WorkbenchBackgroundQuestionnaire>,
+): Array<HeldAnswer & { requestKey: string | null }> {
+  if (getWorkbenchInputState(item)?.kind !== "steer") return [];
+  const admitted = readQuestionnaireAnswerHoldInput(item.content);
+  if (admitted) return [{ ...admitted, requestKey: item.clientId }];
+  const steerState = getUserMessageDeliveryState(item);
+  if (steerState !== "pending" && steerState !== "unsent") return [];
+  const answered = readWorkbenchBackgroundAnswerIds(item.content).flatMap(id => {
+    const questionnaire = delivering.get(id);
+    return questionnaire?.answer ? [{ questionnaire, answer: questionnaire.answer }] : [];
+  });
+  const beside = unwrapWorkbenchSteerDisplayInput(readDelegatedInput(item.content)?.parts ?? item.content);
+  return answered.map(({ questionnaire, answer }, index) => ({
+    request: questionnaire.request, response: answer.response, requestKey: questionnaire.requestKey,
+    supplementalInput: index === answered.length - 1 ? beside : [],
+  }));
 }
 
 /** The answer waits where the user will see it delivered; editing an undelivered one puts it back in the composer's form. */
-function ThreadHeldAnswerItem ({ answer, item, startedAt }: {
-  answer: NonNullable<ReturnType<typeof readHeldAnswer>>;
+function ThreadHeldAnswerItem ({ answer, item, requestKey, startedAt }: {
+  answer: HeldAnswer;
   item: UserMessageItem;
+  requestKey: string | null;
   startedAt: number | null;
 }) {
   const transcript = useTranscript();
   const client = useWorkbenchClientController();
   const state = useWorkbenchClientStateController();
   const steerState = getUserMessageDeliveryState(item);
-  const requestKey = item.clientId;
   const restoreDraft = async () => {
     const owner = client.mounted?.threadDraftIdentityFor(transcript.threadId);
     if (!owner || !requestKey) return;
@@ -145,7 +171,9 @@ function ThreadHeldAnswerItem ({ answer, item, startedAt }: {
         <span className="font-medium text-text">{getQuestionnaireTitle(answer.request)}</span>
       </div>
       <ThreadQuestionnaireAnswerPairs
-        actions={steerState === "unsent" ? <UndeliveredSteerActions beforeDismiss={restoreDraft} items={[item]} subject="answer" /> : undefined}
+        actions={steerState === "unsent" ? <UndeliveredSteerActions beforeDismiss={restoreDraft} items={[item]} subject="answer" />
+          // Reaction picks alone never end waits; while the agent has not read them, they can be sent now.
+          : steerState === "pending" && isWorkbenchQuietAnswerInput(item.content) ? <ThreadSendNowAction /> : undefined}
         answeredAt={startedAt === null ? null : startedAt * 1_000}
         attachments={answer.supplementalInput}
         deliveryState={steerState}
@@ -166,8 +194,12 @@ export default function ThreadUserMessageItem ({
   startedAt: number | null;
 }) {
   const transcript = useTranscript();
-  const heldAnswer = readHeldAnswer(item);
-  if (heldAnswer) return <ThreadHeldAnswerItem answer={heldAnswer} item={item} startedAt={startedAt} />;
+  const heldAnswers = readHeldAnswers(item, useThreadWaitingQuestionnaires().deliveringAnswers);
+  if (heldAnswers.length) {
+    return <>{heldAnswers.map(({ requestKey, ...answer }, index) => (
+      <ThreadHeldAnswerItem answer={answer} item={item} key={requestKey ?? index} requestKey={requestKey} startedAt={startedAt} />
+    ))}</>;
+  }
   const agentMessage = readWorkbenchAgentMessageInput(item.content);
   if (agentMessage) {
     const steerState = getUserMessageDeliveryState(item);
@@ -321,8 +353,9 @@ function mergedSourceText(items: readonly UserMessageItem[]) {
 
 /** Held answers keep their own card; the steers between them merge as usual. */
 export function ThreadUserMessageSequence ({ items, startedAt }: { items: readonly UserMessageItem[]; startedAt: number | null }) {
+  const { deliveringAnswers } = useThreadWaitingQuestionnaires();
   // A personal agent's message keeps its own bubble so its attribution names only its words.
-  const standsAlone = (item: UserMessageItem) => readHeldAnswer(item) !== null || readDelegatedInput(item.content) !== null;
+  const standsAlone = (item: UserMessageItem) => readHeldAnswers(item, deliveringAnswers).length > 0 || readDelegatedInput(item.content) !== null;
   const runs: UserMessageItem[][] = [];
   for (const item of items) {
     const last = runs.at(-1);

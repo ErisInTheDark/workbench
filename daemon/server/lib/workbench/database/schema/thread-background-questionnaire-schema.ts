@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - threadBackgroundQuestionnaireSchemaHistory: questionnaires an agent asked without waiting, numbered within their thread, with
- *   their questions (reaction questions marked) and options, and each thread's highest id ever given.
+ *   their questions (reaction questions marked), options, the answer awaiting delivery, and each thread's highest id ever given.
  */
 import {
   booleanInteger, defineTable, evolveTable, foreignKey, integer, primaryKey, text,
@@ -38,6 +38,14 @@ const questionnairesWithReactions = evolveTable(questionnairesWithAnswers, { dro
 /** Reactions became a kind of question, so the questionnaire no longer says it is one. */
 const questionnairesWithReactionQuestions = evolveTable(questionnairesWithReactions, { drop: ["reaction"] });
 
+/**
+ * Answered, the questionnaire waits until the input carrying its answer reaches the agent; `delegate_*` name the personal agent
+ * thread that answered for the user.
+ */
+const answeredQuestionnaires = evolveTable(questionnairesWithReactionQuestions, {
+  add: { answered_at: integer().nonNegative(), delegate_thread_id: text(), delegate_title: text() },
+});
+
 const questions = defineTable("workbench_thread_background_questionnaire_questions", {
   thread_id: text().notNull(),
   questionnaire_id: integer().notNull().nonNegative(),
@@ -72,6 +80,22 @@ const options = defineTable("workbench_thread_background_questionnaire_options",
   ],
 }));
 
+/** An answered questionnaire's picked or typed answers, in order per question. */
+const answers = defineTable("workbench_thread_background_questionnaire_answers", {
+  thread_id: text().notNull(),
+  questionnaire_id: integer().notNull().nonNegative(),
+  question_id: text().notNull(),
+  answer_index: integer().notNull().nonNegative(),
+  answer: text().notNull(),
+}, table => ({
+  constraints: [
+    primaryKey([table.thread_id, table.questionnaire_id, table.question_id, table.answer_index]),
+    foreignKey([table.thread_id, table.questionnaire_id], {
+      table: "workbench_thread_background_questionnaires", columns: ["thread_id", "id"], onDelete: "CASCADE",
+    }),
+  ],
+}));
+
 /** The highest id a thread has ever given a background questionnaire, so answered or cleared ids are never given again. */
 const serials = defineTable("workbench_thread_background_questionnaire_serials", {
   thread_id: text().primaryKey().references("workbench_threads", "id", { onDelete: "CASCADE" }),
@@ -82,7 +106,7 @@ const version = releases.threadBackgroundQuestionnaires.version;
 
 export const threadBackgroundQuestionnaireSchemaHistory = defineSubsystemHistory([
   defineTableHistory({
-    current: questionnairesWithReactionQuestions,
+    current: answeredQuestionnaires,
     versions: [
       tableVersion({ schemaVersion: version, table: questionnaires, migration: createTable(questionnaires) }),
       tableVersion({
@@ -97,6 +121,12 @@ export const threadBackgroundQuestionnaireSchemaHistory = defineSubsystemHistory
       tableVersion({
         schemaVersion: releases.threadQuestionnaireReactionDrop.version, table: questionnairesWithReactionQuestions,
         migration: rebuildTable({ from: questionnairesWithReactions, to: questionnairesWithReactionQuestions }),
+      }),
+      tableVersion({
+        schemaVersion: releases.backgroundAnswerDelivery.version, table: answeredQuestionnaires,
+        migration: addColumns({
+          from: questionnairesWithReactionQuestions, to: answeredQuestionnaires, columns: ["answered_at", "delegate_thread_id", "delegate_title"],
+        }),
       }),
     ],
   }),
@@ -115,6 +145,10 @@ export const threadBackgroundQuestionnaireSchemaHistory = defineSubsystemHistory
     ],
   }),
   defineTableHistory({ current: options, versions: [tableVersion({ schemaVersion: version, table: options, migration: createTable(options) })] }),
+  defineTableHistory({
+    current: answers,
+    versions: [tableVersion({ schemaVersion: releases.backgroundAnswerDelivery.version, table: answers, migration: createTable(answers) })],
+  }),
   defineTableHistory({
     current: serials,
     versions: [tableVersion({ schemaVersion: releases.threadQuestionnaireSerials.version, table: serials, migration: createTable(serials) })],

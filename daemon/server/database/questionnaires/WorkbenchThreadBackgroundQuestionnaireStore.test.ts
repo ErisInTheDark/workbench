@@ -1,6 +1,7 @@
 /*
  * No production exports. Tests protect background questionnaire round trips (reaction questions included), per-thread serials, no cap
- * on open asks, scoped removal, re-tell marks and old reaction asks surviving the move of their flag onto their question.
+ * on open asks, scoped removal, re-tell marks, answers waiting for delivery and old reaction asks surviving the move of their flag
+ * onto their question.
  */
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -106,6 +107,33 @@ test("reaction questions read back as reaction questions beside ordinary ones, a
   assert.deepEqual(open.map(({ requestKey }) => requestKey), keys);
   assert.deepEqual(open[0]!.request, buildWorkbenchQuestionnaireRequest({ id: "mcp:0", questions: mixed, waiting: false }));
   assert.deepEqual(open[0]!.request.questions.map(question => question.reaction ?? false), [true, false, false]);
+});
+
+test("an answer waits in its questionnaire, out of counts and retells, until delivery takes it or a reopen clears it", async context => {
+  const { store, threadId } = await fixture(context);
+  store.execute({ kind: "ask", threadId, requestKey: "mcp:a", questions, askedAfterItemId: "lead", at: 1 });
+  store.execute({ kind: "ask", threadId, requestKey: "mcp:b", questions, askedAfterItemId: null, at: 2 });
+  store.execute({ kind: "markRetell", threadId });
+  const response = { answers: { db: { answers: ["Postgres", "SQLite"] } } };
+  const delegate = { threadId: "personal", title: "Personal" };
+
+  const answered = store.execute({ kind: "answer", threadId, requestKey: "mcp:a", response, delegate, at: 9 });
+  assert.deepEqual(answered.questionnaires[0]!.answer, { response, delegate, answeredAt: 9 });
+  assert.deepEqual(answered.retell, [2], "an answered ask asks the agent nothing");
+  assert.deepEqual(store.openCounts(), { [threadId]: 1 });
+
+  assert.deepEqual(store.takeAnswered(threadId, [2]), [], "an open ask's answer cannot have been delivered");
+  const reopened = store.execute({ kind: "reopen", threadId, requestKey: "mcp:a" }).questionnaires[0]!;
+  assert.equal(reopened.answer, undefined);
+  assert.deepEqual(store.openCounts(), { [threadId]: 2 });
+
+  store.execute({ kind: "answer", threadId, requestKey: "mcp:a", response: { answers: { db: { answers: ["SQLite"] } } }, delegate: null, at: 10 });
+  const [taken] = store.takeAnswered(threadId, [1, 2]);
+  assert.deepEqual({ requestKey: taken!.requestKey, askedAfterItemId: taken!.askedAfterItemId, answer: taken!.answer }, {
+    requestKey: "mcp:a", askedAfterItemId: "lead", answer: { response: { answers: { db: { answers: ["SQLite"] } } }, answeredAt: 10 },
+  });
+  assert.deepEqual(store.execute({ kind: "list", threadId }).questionnaires.map(({ requestKey }) => requestKey), ["mcp:b"]);
+  assert.deepEqual(store.takeAnswered(threadId, [1]), [], "a delivered answer is taken once");
 });
 
 test("reaction asks stored before reactions became questions keep their question a reaction", async context => {

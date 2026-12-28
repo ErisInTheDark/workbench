@@ -115,7 +115,9 @@ function headOf(entry: ThreadEntry, runtime: ThreadRuntime | undefined, cwd: str
     todos: runtime?.todos ?? [],
     // Unknown until the runtime arrives, so a kept draft is never mistaken for one whose questionnaire was cancelled.
     ...(runtime ? {
-      backgroundQuestionnaires: (runtime.backgroundQuestionnaires ?? []).filter(({ requestKey }) => !answering?.has(requestKey)),
+      backgroundQuestionnaires: (runtime.backgroundQuestionnaires ?? [])
+        .filter(({ requestKey, answer }) => !answer && !answering?.has(requestKey)),
+      deliveringAnswers: (runtime.backgroundQuestionnaires ?? []).filter(({ answer }) => answer),
     } : {}),
     addressedFeedback: runtime?.addressedFeedback ?? [],
     taskSlices: runtime?.taskSlices ?? [],

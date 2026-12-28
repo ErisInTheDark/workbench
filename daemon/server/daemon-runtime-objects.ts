@@ -134,6 +134,8 @@ export interface DaemonTranscriptRegistration {
   subscribeAgentMessageDelivery?(
     listener: (event: import("./database/transcript/WorkbenchTranscriptController").WorkbenchTranscriptAgentMessageDelivery) => Promise<void> | void,
   ): () => void;
+  /** Optional: transcript generations from before background answers were recorded at delivery lack it. */
+  subscribeAnsweredQuestionnaires?(listener: (threadId: string) => Promise<void> | void): () => void;
   subscribeHeldSteers(
     listener: (event: import("./database/transcript/WorkbenchTranscriptController").WorkbenchTranscriptTurnEvent) => Promise<void> | void,
   ): () => void;
