@@ -361,18 +361,23 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
     root.setAttribute(STACK_ROOT_ATTRIBUTE, "");
     // Measured on layout changes only, so scrolling reads no computed styles.
     let pitch = 0;
+    // The content after the list as last laid out; tracking re-lays out once it measures otherwise.
+    let trailing = 0;
     /** Only layout changes move slots: they sit at fixed places in the stacks and scroll timelines. */
     const layOut = () => {
       const headers = measuredHeaders(root);
       const first = headers[0]?.header;
-      if (!first) {
+      trailing = stackEdges(scroller, root, stacks.padding()).trailing;
+      // A list out of sight (in a closed disclosure) or without a box (measured before a resumed page lays out) has
+      // nowhere to stack from: its headers would all stack at the bottom, and the fade would reach over the scroller.
+      if (!first || !root.checkVisibility() || !root.getBoundingClientRect().height) {
+        stacks.scope([]);
         setLayouts(previous => previous.size ? NO_LAYOUTS : previous);
         return;
       }
       pitch = headerPitch(first);
       const margin = headerMargin(first);
       const { bottom: padBottom, top: padTop } = stacks.padding();
-      const { trailing } = stackEdges(scroller, root, stacks.padding());
       const listCount = headers.filter(entry => !entry.folderId).length;
       const origin = stacks.top.getBoundingClientRect().left;
       const folderTimelines = new Map<HTMLElement, string>();
@@ -408,6 +413,8 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
       const copies = [stacks.top, stacks.bottom].flatMap(stack => [...stack.querySelectorAll<HTMLElement>(`[${COPY_ID_ATTRIBUTE}]`)]);
       const headers = measuredHeaders(root);
       const edges = stackEdges(scroller, root, stacks.padding());
+      // A layout measured mid-change (a page resuming) is wrong until the next resize; any scroll that sees it heals it.
+      if (edges.trailing !== trailing) layOut();
       const stuck = headers.length ? stuckSectionHeaders(headers.map(entry => {
         const folder = entry.folder?.getBoundingClientRect();
         const placement: SectionHeaderPlacement = {
@@ -439,13 +446,24 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
       stackedBottom = bottom;
     };
     const trackScroll = () => track(true);
+    const refresh = () => {
+      layOut();
+      track();
+    };
+    // A page coming back into view may have been measured before it laid out again, so it measures once it has.
+    let returnFrame = 0;
+    const remeasureOnReturn = () => {
+      cancelAnimationFrame(returnFrame);
+      if (document.visibilityState === "visible") returnFrame = requestAnimationFrame(refresh);
+    };
     tracking.current = track;
     layOut();
     scroller.addEventListener("scroll", trackScroll, { passive: true });
-    const observer = new ResizeObserver(() => {
-      layOut();
-      track();
-    });
+    // A disclosure around the list hides it without resizing it, once it has eased shut.
+    const disclosures = new MutationObserver(refresh);
+    disclosures.observe(scroller, { attributeFilter: ["open", DISCLOSURE_EASING_ATTRIBUTE], subtree: true });
+    document.addEventListener("visibilitychange", remeasureOnReturn);
+    const observer = new ResizeObserver(refresh);
     observer.observe(root);
     observer.observe(scroller);
     return () => {
@@ -454,6 +472,9 @@ export function StuckSectionHeaders ({ children, list }: { children: ReactNode; 
       stacks.reach("top", null);
       stacks.reach("bottom", null);
       scroller.removeEventListener("scroll", trackScroll);
+      disclosures.disconnect();
+      document.removeEventListener("visibilitychange", remeasureOnReturn);
+      cancelAnimationFrame(returnFrame);
       observer.disconnect();
     };
   }, [list, stacks]);
