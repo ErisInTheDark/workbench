@@ -13,6 +13,7 @@ import type { TranscriptTextUpdate } from "../../shared/workbench/transcript/thr
 import { projectWorkbenchTranscript } from "../../shared/workbench/transcript/workbench-transcript-projection";
 import { isThreadStatusActive } from "../../shared/workbench/thread/thread-runtime-state";
 import IsolatedWorkbench from "./IsolatedWorkbench";
+import type { ScenarioProvider } from "./provider-boundary-journey";
 
 const PROVIDER_STATUS_POLL_MS = 250;
 
@@ -69,7 +70,7 @@ export default class ProviderThreadJourney {
 
   constructor(
     private readonly runtime: IsolatedWorkbench,
-    readonly provider: "codex" | "opencode" | "claude",
+    readonly provider: ScenarioProvider,
     readonly projectId: string,
     readonly threadId: string,
     private readonly signal: AbortSignal,

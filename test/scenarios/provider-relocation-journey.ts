@@ -14,9 +14,7 @@ import IsolatedWorkbench from "./IsolatedWorkbench";
 import type FakeThreadModelServer from "./FakeThreadModelServer";
 import { withCleanup } from "../../shared/process/with-cleanup.mjs";
 import ProviderThreadJourney from "./ProviderThreadJourney";
-import { fakeCompletedTurn as completedTurn } from "./provider-boundary-journey";
-
-type Provider = "codex" | "opencode" | "claude";
+import { fakeCompletedTurn as completedTurn, type ScenarioProvider as Provider } from "./provider-boundary-journey";
 
 function readDatabase<T>(file: string, read: (database: Database.Database) => T) {
   const database = new Database(file, { readonly: true, fileMustExist: true });
@@ -67,6 +65,7 @@ export async function runProviderRelocation(input: {
   const firstTurn = (await runtime.daemon.threads.page({ threadId, cursor: null })).thread.turns.at(-1)?.id;
   assert.ok(firstTurn, "The launch must admit its first turn");
   await before.waitTurn(firstTurn);
+  const firstSession = nativeSession(threadId);
   await withCleanup(async () => {
     step("moving the checkout to a same-remote clone");
     await git(["clone", "-q", oldRoot, newRoot], projects);
@@ -128,6 +127,9 @@ export async function runProviderRelocation(input: {
         database.prepare("SELECT * FROM session_v2 WHERE id = ?").get(latest.native_thread_id));
       assert.ok(row && JSON.stringify(row).replaceAll("\\\\", "/").toLowerCase()
         .includes(newRoot.replaceAll("\\", "/").toLowerCase()), "OpenCode must have moved its session to the clone");
+    } else if (provider === "antigravity") {
+      // agy resumes a session in a new cwd; a fresh session would have lost the first turn.
+      assert.equal(latest.native_thread_id, firstSession, "Antigravity must resume its own session at the clone");
     } else {
       const log = path.join(runtime.root, "claude", "projects", newRoot.replace(/[^A-Za-z0-9]/gu, "-"), `${latest.native_thread_id}.jsonl`);
       assert.ok((await fs.readFile(log, "utf8")).includes(secondProof), "Claude must resume the session from the clone");
@@ -136,7 +138,7 @@ export async function runProviderRelocation(input: {
   }, async () => {
     await before.unsubscribe();
     await runtime.daemon.threads.stop({ threadId, intent: "stop" });
-    // A merged thread keeps one native binding, so deleting its session stays unambiguous.
-    await runtime.daemon.threads.deleteProvider({ threadId });
+    // A merged thread keeps one native binding, so deleting its session stays unambiguous. agy offers no session delete.
+    if (provider !== "antigravity") await runtime.daemon.threads.deleteProvider({ threadId });
   }, `${provider} relocation and its cleanup failed.`);
 }

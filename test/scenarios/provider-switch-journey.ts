@@ -13,9 +13,7 @@ import type IsolatedWorkbench from "./IsolatedWorkbench";
 import type FakeThreadModelServer from "./FakeThreadModelServer";
 import { withCleanup } from "../../shared/process/with-cleanup.mjs";
 import ProviderThreadJourney from "./ProviderThreadJourney";
-import { fakeCompactionTurn, fakeCompletedTurn } from "./provider-boundary-journey";
-
-type Provider = "codex" | "opencode" | "claude";
+import { fakeCompactionTurn, fakeCompletedTurn, type ScenarioProvider as Provider } from "./provider-boundary-journey";
 
 interface Side {
   provider: Provider;

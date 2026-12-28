@@ -1,5 +1,6 @@
 /*
  * Exports:
+ * - IsolatedAntigravity: where an offline clone's real agy sends inference and every other request.
  * - IsolatedWorkbenchOptions: select external identities, private shell runtime source, live output and readiness deadlines.
  * - IsolatedWorkbenchProcessEvent: typed child output or structured daemon diagnostics.
  * - IsolatedWorkbenchPeerDaemon: another isolated installation's daemon, as one app reaches it over loopback.
@@ -18,7 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import WorkbenchTestProcessResources from "../../daemon/server/runtime/WorkbenchTestProcessResources";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
@@ -29,6 +30,9 @@ export const CLAUDE_NATIVE_INSTRUCTION_SENTINEL = "NATIVE_CLAUDE_INSTRUCTION_FOR
 export const WORKBENCH_INSTRUCTION_SENTINEL = "WORKBENCH_MANAGED_INSTRUCTION_REQUIRED";
 import Database from "better-sqlite3";
 import { createSpawnOptions } from "../../daemon/server/process-helpers";
+import {
+  providerRuntimeVersionRoot, readInstalledProviderRuntime, type ProviderRuntimeArchiveAsset,
+} from "../../daemon/server/providers/provider-runtimes";
 import { readArcTreeCopyView } from "../arc-tree-copies";
 import { withoutArcTreePreload } from "../../package/arc-tree-manifest.mjs";
 import IsolatedWorkbenchProcess from "./IsolatedWorkbenchProcess";
@@ -84,11 +88,18 @@ export type IsolatedWorkbenchProcessEvent =
     diagnostic: DaemonDiagnosticMessage["diagnostic"];
   };
 
+/** The real agy, signed in with a fake API key: inference goes to `modelEndpoint`, every other request to the denying `proxyUrl`. */
+export interface IsolatedAntigravity {
+  modelEndpoint: string;
+  proxyUrl: string;
+}
+
 export interface IsolatedWorkbenchOptions {
   powerShellRuntimeDirectory?: string;
   codexIdentity?: boolean;
   codexModelEndpoint?: string;
   claudeModelEndpoint?: string;
+  antigravity?: IsolatedAntigravity;
   openCodeIdentity?: {
     configDirectory?: string;
     configContent?: string;
@@ -167,6 +178,41 @@ const isolatedWorkbenchSignalCleanup = new IsolatedWorkbenchSignalCleanup(
   code => process.exit(code),
 );
 
+/**
+ * agy's own documented switches: an API key with a custom base URL for inference, its proxy for everything else, no auto update.
+ * Go then dials only the proxy, never resolving the hosts it was asked for.
+ */
+function antigravityEnvironment({ modelEndpoint, proxyUrl }: IsolatedAntigravity): NodeJS.ProcessEnv {
+  return {
+    GEMINI_API_KEY: "workbench-scenario-fake-key", GOOGLE_GEMINI_BASE_URL: modelEndpoint,
+    HTTP_PROXY: proxyUrl, HTTPS_PROXY: proxyUrl, ALL_PROXY: proxyUrl, NO_PROXY: "127.0.0.1,localhost",
+    GODEBUG: "netdns=go", AGY_CLI_DISABLE_AUTO_UPDATE: "true", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+    // The egress guard keeps this clone inside the offline sandbox, where wb shell's own sandbox cannot nest.
+    WORKBENCH_CONTAINED: "1",
+  };
+}
+
+/** An offline clone cannot download agy, so it gets a copy of the pinned build Settings installed, checked against the pin. */
+async function stageAntigravityRuntime(dataRoot: string, signal: AbortSignal) {
+  const pin = JSON.parse(await fs.readFile(new URL("../../daemon/server/providers/antigravity/antigravity-runtime-pin.json", import.meta.url), "utf8")) as {
+    version: string; assets: Record<string, ProviderRuntimeArchiveAsset>;
+  };
+  const source = providerRuntimeVersionRoot(resolveWorkbenchDataRoot(), "antigravity", pin.version);
+  const installed = readInstalledProviderRuntime(source);
+  if (!installed) {
+    throw new Error(`Antigravity ${pin.version} is not installed at ${source}. Install it from Settings › Agents › Providers; `
+      + "this offline scenario copies that install.");
+  }
+  const asset = pin.assets[`${process.platform}-${process.arch}`];
+  // A bare executable is the download itself; a tarball's digest covers only the archive.
+  if (asset?.format === "executable") {
+    const digest = createHash("sha256").update(await fs.readFile(path.join(source, installed.executable))).digest("hex");
+    assert.equal(digest, asset.sha256.toLowerCase(), "The installed Antigravity runtime must be the pinned build");
+  }
+  signal.throwIfAborted();
+  await fs.cp(source, providerRuntimeVersionRoot(dataRoot, "antigravity", pin.version), { recursive: true });
+}
+
 function validateWorkspace(fixtures: string, root: string) {
   const resolvedFixtures = path.resolve(fixtures);
   const resolvedRoot = path.resolve(root);
@@ -226,6 +272,7 @@ export default class IsolatedWorkbench {
     private readonly codexIdentity: boolean,
     private readonly codexModelEndpoint: string | null,
     private readonly claudeModelEndpoint: string | null,
+    private readonly antigravity: IsolatedAntigravity | null,
     private readonly openCodeIdentity: OpenCodeFixtureIdentity | null,
     private readonly stateHome: string | null,
     private readonly processEvent?: IsolatedWorkbenchOptions["processEvent"],
@@ -306,6 +353,7 @@ export default class IsolatedWorkbench {
         codexIdentity,
         options.codexModelEndpoint ?? null,
         options.claudeModelEndpoint ?? null,
+        options.antigravity ?? null,
         options.openCodeIdentity,
         options.stateHome ?? null,
         options.processEvent,
@@ -330,6 +378,7 @@ export default class IsolatedWorkbench {
     codexIdentity: boolean,
     codexModelEndpoint: string | null,
     claudeModelEndpoint: string | null,
+    antigravity: IsolatedAntigravity | null,
     openCodeIdentity: IsolatedWorkbenchOptions["openCodeIdentity"],
     stateHome: string | null,
     processEvent?: IsolatedWorkbenchOptions["processEvent"],
@@ -407,6 +456,7 @@ export default class IsolatedWorkbench {
         filter: () => { signal.throwIfAborted(); return true; },
       });
     }
+    if (antigravity) await stageAntigravityRuntime(dataRoot, signal);
     let privateOpenCodeIdentity: OpenCodeFixtureIdentity | null = null;
     if (openCodeIdentity) {
       const dataDirectory = path.join(root, "data", "opencode");
@@ -438,6 +488,7 @@ export default class IsolatedWorkbench {
       codexIdentity,
       codexModelEndpoint,
       claudeModelEndpoint,
+      antigravity,
       privateOpenCodeIdentity,
       stateHome,
       processEvent,
@@ -608,6 +659,7 @@ stream_max_retries = 0
       CODEX_HOME: path.join(this.root, "codex"), WORKBENCH_LIBRARY_ROOT: path.join(this.root, "library"),
       CLAUDE_CONFIG_DIR: path.join(this.root, "claude"),
       ...(this.claudeModelEndpoint ? { WORKBENCH_CLAUDE_FAKE_ENDPOINT: this.claudeModelEndpoint } : {}),
+      ...(this.antigravity ? antigravityEnvironment(this.antigravity) : {}),
       HOME: path.join(this.root, "user"), USERPROFILE: path.join(this.root, "user"),
       // Provider runtime installs keep the real npm cache and registry config, so repeat runs don't redownload.
       npm_config_cache: process.env.npm_config_cache ?? (process.platform === "win32"

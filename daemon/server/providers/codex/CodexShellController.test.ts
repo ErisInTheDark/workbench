@@ -1,5 +1,6 @@
 /*
- * No exports. Tests protect caller isolation, Windows sandbox level forwarding, permission-safe admitted execution and pwsh exit codes.
+ * No exports. Tests protect caller isolation, Windows sandbox level forwarding, permission-safe admitted execution, contained
+ * daemons skipping the inner sandbox, and pwsh exit codes.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -61,6 +62,26 @@ test("admitted non-Codex calls use their own WB identity and only admitted permi
     ...input, command: ["powershell.exe", "-Command", "Get-Date"],
   }, new AbortController().signal));
   assert.deepEqual(windowsPowerShell.command, ["powershell.exe", "-Command", "Get-Date"]);
+});
+
+test("a contained daemon runs sandboxed commands unsandboxed inside its outer sandbox, never building one", async () => {
+  const refused = { level: async (): Promise<never> => { throw new Error("a contained daemon never builds a sandbox"); } };
+  const repairs: string[] = [];
+  const sandboxAcl = { checkInBackground: (cwd: string) => { repairs.push(cwd); } };
+  const signal = new AbortController().signal;
+  const windows = new WorkbenchShellController({ executor: unusedExecutor, windowsSandbox: refused, sandboxAcl, contained: true, platform: "win32" });
+  const run = await windows.prepareAdmitted(admitted(), signal);
+  assert.ok(run.kind === "approved");
+  assert.equal(run.request.caller.threadId, "other");
+  const posix = new WorkbenchShellController({
+    executor: unusedExecutor, windowsSandbox: windowsSandbox("restricted-token"), sandboxAcl, contained: true, platform: "linux",
+  });
+  assert.deepEqual(sandboxed(await posix.prepareAdmitted(admitted(), signal)).permissions, { type: "disabled" });
+  assert.deepEqual(repairs, []);
+  const uncontained = new WorkbenchShellController({
+    executor: unusedExecutor, windowsSandbox: windowsSandbox("restricted-token"), sandboxAcl, platform: "linux",
+  });
+  assert.equal(sandboxed(await uncontained.prepareAdmitted(admitted(), signal)).permissions.type, "managed");
 });
 
 async function exitCodeOf(command: readonly string[]) {

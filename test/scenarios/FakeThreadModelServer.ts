@@ -25,6 +25,10 @@ export type FakeThreadAction = {
   requiredPromptText?: readonly string[];
   /** The tool ends its turn: answer its result with an empty final, which never comes when Workbench interrupts the turn first. */
   endsTurn?: boolean;
+  /** Workbench may interrupt the turn during this tool, so the next request need not carry its result. */
+  interruptible?: boolean;
+  /** Prompt tokens the response reports, for providers that size their context from it (Gemini wire). */
+  contextTokens?: number;
 };
 
 /** Responses, chat completions, Anthropic Messages, and Gemini streamGenerateContent respectively. */
@@ -116,6 +120,13 @@ function fillSummaryTemplate(body: ModelRequest, action: FakeThreadAction): Fake
   if (action.text === undefined || action.tool) return action;
   const headings = summaryHeadings(body);
   return headings.length ? { ...action, text: headings.map(heading => `${heading}\n- ${action.text}`).join("\n\n") } : action;
+}
+
+/** Antigravity's `/compact` keeps only what its model wraps in `<summary>` tags, as its compaction prompt asks. */
+function wrapSummaryTags(body: ModelRequest, action: FakeThreadAction): FakeThreadAction {
+  if (action.text === undefined || action.tool || action.text.includes("<summary>")) return action;
+  const asked = JSON.stringify(body.contents?.at(-1) ?? null).includes("<summary></summary> tags");
+  return asked ? { ...action, text: `<summary>${action.text}</summary>` } : action;
 }
 
 export default class FakeThreadModelServer {
@@ -340,7 +351,8 @@ export default class FakeThreadModelServer {
     const action = lane.actions[0];
     if (!action) {
       const system = JSON.stringify(body.messages?.[0] ?? body.system ?? body.systemInstruction ?? "").slice(0, 160);
-      throw new Error(`Unexpected fake model request on ${provider} (tools: ${body.tools?.length ?? 0}, system: ${system}).`);
+      const latest = JSON.stringify(conversation.at(-1) ?? null).slice(0, 400);
+      throw new Error(`Unexpected fake model request on ${provider} (latest: ${latest}, tools: ${body.tools?.length ?? 0}, system: ${system}).`);
     }
     const missingRequired = missingFrom(body.messages?.at(-1) ?? body.input?.at(-1), action.requiredPromptText ?? []);
     if (missingRequired) throw new Error(`Scripted fake model step missing required prompt text: ${missingRequired}`);
@@ -378,9 +390,14 @@ export default class FakeThreadModelServer {
     const main = action.tool && matches[0] ? matches[0] : undefined;
     const mainId = main ? callIdFor(main) : null;
     if (main && mainId && action.tool && "arguments" in action.tool) {
-      calls.push({ id: mainId, name: toolName(main), arguments: action.tool.arguments });
+      // Antigravity adds a required `toolSummary` to every MCP tool and rejects calls without it, as a real model would fill it.
+      const summary = provider === "gemini" && JSON.stringify(main).includes("\"toolSummary\"") && !("toolSummary" in action.tool.arguments)
+        ? { toolSummary: `Scenario ${action.tool.nameSuffix}` } : {};
+      calls.push({ id: mainId, name: toolName(main), arguments: { ...action.tool.arguments, ...summary } });
     }
-    lane.pendingResult = mainId ? { callId: mainId, provider, endAfter: action.endsTurn === true, optional: action.endsTurn === true }
+    lane.pendingResult = mainId ? {
+      callId: mainId, provider, endAfter: action.endsTurn === true, optional: action.endsTurn === true || action.interruptible === true,
+    }
       : commentary ? { callId: calls[0].id, provider, endAfter: true, optional: false } : null;
     response.writeHead(200, {
       "Cache-Control": "no-store",
@@ -412,7 +429,9 @@ export default class FakeThreadModelServer {
     }
     // Claude Code shares the Anthropic route with its own models; only OpenCode's fake model is a title target.
     if (provider === "claude") return body.model === "fake-model" && JSON.stringify(body.system ?? "").toLowerCase().includes("title");
-    return provider === "gemini" && JSON.stringify(body.systemInstruction ?? "").toLowerCase().includes("title");
+    // Antigravity's own system prompt mentions titles too; a title request carries one message, never a conversation.
+    return provider === "gemini" && body.contents?.length === 1
+      && JSON.stringify(body.systemInstruction ?? "").toLowerCase().includes("title");
   }
 
   private async codexResponse(response: ServerResponse, action: FakeThreadAction, tool: Tool | undefined, callId: string | null) {
@@ -478,7 +497,7 @@ export default class FakeThreadModelServer {
   private chatResponse(provider: ProviderWire, response: ServerResponse, body: ModelRequest, action: FakeThreadAction, calls: ToolCall[]) {
     if (provider === "opencode") this.openCodeResponse(response, fillSummaryTemplate(body, action), calls);
     else if (provider === "claude") this.claudeResponse(response, body.model ?? "claude-sonnet-4-6", action, calls);
-    else if (provider === "gemini") this.geminiResponse(response, action, calls);
+    else if (provider === "gemini") this.geminiResponse(response, wrapSummaryTags(body, action), calls);
     else throw new Error("Codex responses carry their own tool wire.");
   }
 
@@ -546,9 +565,10 @@ export default class FakeThreadModelServer {
   }
 
   private geminiResponse(response: ServerResponse, action: FakeThreadAction, calls: ToolCall[]) {
+    const prompt = action.contextTokens ?? 1;
     const chunk = (parts: object[], finishReason?: string) => response.write(event({
       candidates: [{ content: { role: "model", parts }, ...(finishReason ? { finishReason } : {}) }],
-      ...(finishReason ? { usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 } } : {}),
+      ...(finishReason ? { usageMetadata: { promptTokenCount: prompt, candidatesTokenCount: 1, totalTokenCount: prompt + 1 } } : {}),
     }));
     if (action.reasoning !== undefined) chunk([{ text: action.reasoning, thought: true }]);
     if (action.hold) return;

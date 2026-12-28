@@ -1,9 +1,10 @@
 /*
  * Exports:
  * - WORKBENCH_SHELL_TOOL_DESCRIPTION: the shell tool's behavior contract.
- * - CodexShellControllerOptions: inject the Windows sandbox level, sandbox ACL repair, executor and managed pwsh.
- * - default CodexShellController: prepare Workbench-admitted commands in the Codex sandbox, pwsh scripts keeping native exit
- *   codes; the exec node runs them.
+ * - CodexShellControllerOptions: inject the Windows sandbox level, sandbox ACL repair, executor, managed pwsh and whether the
+ *   daemon is contained.
+ * - default CodexShellController: prepare Workbench-admitted commands in the Codex sandbox, or unsandboxed inside a contained
+ *   daemon's outer sandbox, pwsh scripts keeping native exit codes; the exec node runs them.
  */
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -24,6 +25,8 @@ export interface CodexShellControllerOptions {
   /** Background repair of Windows sandbox write ACEs that never reached existing files. */
   sandboxAcl?: Pick<CodexSandboxAclController, "checkInBackground">;
   windowsSandbox: Pick<CodexWindowsSandbox, "level">;
+  /** The daemon already runs inside an outer sandbox, which contains its commands; a second one cannot nest inside it. */
+  contained?: boolean;
   platform?: NodeJS.Platform;
   powerShellExecutable?(): Promise<string>;
 }
@@ -56,7 +59,10 @@ export default class CodexShellController {
     return { code: result.exitCode, stdout: result.stdout };
   };
 
-  async prepareAdmitted(request: WorkbenchAdmittedExecution, signal: AbortSignal): Promise<WorkbenchShellRun> {
+  async prepareAdmitted(admitted: WorkbenchAdmittedExecution, signal: AbortSignal): Promise<WorkbenchShellRun> {
+    // Inside a contained daemon every command runs as an approved one would: the outer sandbox is its sandbox.
+    const request: WorkbenchAdmittedExecution = this.options.contained
+      ? { ...admitted, permissions: { mode: "approved-unrestricted" } } : admitted;
     const label = request.command.join(" ");
     const expensive = request.expensive === true;
     const scripted = withPwshExitStatus(request.command);

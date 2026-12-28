@@ -12,9 +12,11 @@
  * - fakeOpenCodeTool: script a Workbench tool through OpenCode's execute tool.
  * - fakeOpenCodeDirectTool: script a non-code-mode tool through OpenCode's wbex namespace.
  * - fakeCompletedTurn: the shortest scripted turn each provider accepts as completed.
+ * - ScenarioProvider: every provider the thread scenario drives.
  * - fakeCompactionTurn: a scripted hidden compaction turn that leaves one handoff note.
+ * - fakeNativeCompactionTurn: the summary a provider's own compaction asks its model for.
  * - createProviderBoundaryJourney: build one ordered behavioural journey for every real provider, including agent-driven compaction
- *   between turns and inside a live turn.
+ *   between turns and inside a live turn, or forced native compaction for providers compacting their own sessions.
  */
 import { WORKBENCH_TURN_END_MARKER } from "../../shared/workbench/thread/thread-turn-end-marker";
 import { CLAUDE_COMMENTARY_HINT } from "../../daemon/server/providers/claude/ClaudeCommentaryNudge";
@@ -29,10 +31,13 @@ export const SCENARIO_HOLD_TIMEOUT_MS = 600_000;
 /**
  * A top-level thread names itself on its first thread_state call, and listing its name again is accepted, so every top-level
  * call carries these. Enough for every top-level thread one scenario daemon holds unsettled; subagents never pass them.
- * Agent names are letters only, so candidates count in base-26 letters.
+ * Agent names are letters only, and a name one letter off another held one is refused, so every two candidates differ in
+ * at least two letters: two base-26 digits plus their sum as a check letter.
  */
-export const SCENARIO_NAMES = Array.from({ length: 64 }, (_, index) =>
-  `Agent${String.fromCharCode(97 + Math.floor(index / 26), 97 + (index % 26))}`);
+export const SCENARIO_NAMES = Array.from({ length: 64 }, (_, index) => {
+  const [high, low] = [Math.floor(index / 26), index % 26];
+  return `Agent${String.fromCharCode(97 + high, 97 + low, 97 + ((high + low) % 26))}`;
+});
 /** A top-level thread_state read. */
 export const SCENARIO_READ = { names: SCENARIO_NAMES };
 /** The default workflow completes only alongside Review, which needs its checklist resolved. */
@@ -101,12 +106,20 @@ export function fakeOpenCodeDirectTool(name: string, args: Record<string, unknow
   return { ...(textValue === undefined ? {} : { text: textValue }), tool: { nameSuffix: `wbex_${name}`, arguments: args } };
 }
 
-type Provider = "codex" | "opencode" | "claude";
+export type ScenarioProvider = "codex" | "opencode" | "claude" | "antigravity";
+type Provider = ScenarioProvider;
+
+/** The model's closing step after its last tool: Claude ends on Workbench's marker, OpenCode on an empty answer, others on text. */
+function closingStep(provider: Provider, proof: string): FakeThreadAction {
+  if (provider === "claude") return { text: WORKBENCH_TURN_END_MARKER, bare: true };
+  return { text: provider === "opencode" ? "" : proof };
+}
 
 /** The shortest scripted turn each provider accepts as completed, quoting `proof`, for a thread nothing else titles. */
 export function fakeCompletedTurn(provider: Provider, proof: string): FakeThreadAction[] {
   const completion = { ...SCENARIO_COMPLETION, ...SCENARIO_TITLE };
   if (provider === "codex") return [{ tool: { nameSuffix: "thread_state", arguments: completion } }, { text: proof }];
+  if (provider === "antigravity") return [{ text: proof, tool: { nameSuffix: "thread_state", arguments: completion } }, { text: proof }];
   // OpenCode samples again after the completion tool's result; an empty answer ends its loop, as in the shared final turn.
   if (provider === "opencode") return [fakeOpenCodeDirectTool("thread_state", completion, proof), { text: "" }];
   return [
@@ -126,12 +139,20 @@ export function fakeCompactionTurn(provider: Provider, noteProof: string): FakeT
   return [
     mcp("compaction_start", {}),
     mcp("compaction_note", { text: noteProof }),
-    provider === "claude" ? { text: WORKBENCH_TURN_END_MARKER, bare: true } : { text: provider === "codex" ? noteProof : "" },
+    closingStep(provider, noteProof),
   ];
 }
 
+/** Antigravity's `/compact`: its model writes the summary that replaces the session's history. */
+export function fakeNativeCompactionTurn(summaryProof: string): FakeThreadAction[] {
+  return [{ text: `Scenario summary: ${summaryProof}` }];
+}
+
+/** Far past any window agy reports, so the step that reports it compacts by force. */
+const FORCED_CONTEXT_TOKENS = 2_000_000;
+
 export function createProviderBoundaryJourney(
-  provider: "codex" | "opencode" | "claude",
+  provider: Provider,
   tools: ProviderBoundaryToolNames,
   holdCommand: (proof: string) => string,
   shellProofFile = PROVIDER_SHELL_PROOF_FILE,
@@ -162,8 +183,12 @@ export function createProviderBoundaryJourney(
       : provider === "opencode"
         ? nameSuffix === "thread_state" ? fakeOpenCodeDirectTool(nameSuffix, args, text) : fakeOpenCodeTool(nameSuffix, args, text)
         : { ...(text === undefined ? {} : { text }), tool: { nameSuffix, arguments: args } };
-  const endTurn = (proof: string): FakeThreadAction => provider === "claude" ? { text: WORKBENCH_TURN_END_MARKER, bare: true }
-    : { text: provider === "codex" ? proof : "" };
+  const endTurn = (proof: string) => closingStep(provider, proof);
+  const continueCompacted = (noteProof: string) => [
+    call("thread_state", compactedCompletion),
+    call("thread_state", { mode: "Inspect" }),
+    endTurn(noteProof),
+  ];
   return {
     ask,
     fake: {
@@ -176,7 +201,8 @@ export function createProviderBoundaryJourney(
         call("request_user_input", question("dismiss-preserved"), `${heldProof} ${prefixProof}`),
       ],
       stop: (proof: string): FakeThreadAction[] => [call("shell", { command: holdCommand(proof), timeout_ms: SCENARIO_HOLD_TIMEOUT_MS })],
-      compaction: (noteProof: string): FakeThreadAction[] => fakeCompactionTurn(provider, noteProof),
+      compaction: (noteProof: string): FakeThreadAction[] => provider === "antigravity"
+        ? fakeNativeCompactionTurn(noteProof) : fakeCompactionTurn(provider, noteProof),
       /** On a cold cache: read the thread's own tool items back, then end the turn, which completes the recovery. */
       recovery: (): FakeThreadAction[] => [
         call("mcp_call", { server: "wb", tool: "transcript_read", arguments: { kinds: ["tool"] } }),
@@ -190,9 +216,16 @@ export function createProviderBoundaryJourney(
         call("mcp_call", { server: "wb", tool: "compaction_start", arguments: {} }),
         call("mcp_call", { server: "wb", tool: "compaction_note", arguments: { text: noteProof } }),
         { ...call("mcp_call", { server: "wb", tool: "compaction_finish", arguments: {} }), endsTurn: true },
-        call("thread_state", compactedCompletion),
-        call("thread_state", { mode: "Inspect" }),
-        endTurn(noteProof),
+        ...continueCompacted(noteProof),
+      ],
+      /**
+       * A provider compacting its own session never runs the compaction tools: a step reporting a full context while it holds
+       * a tool makes Workbench stop the turn, run the provider's own compaction, then continue the work on the same session.
+       */
+      forcedCompaction: (holdProof: string, noteProof: string): FakeThreadAction[] => [
+        { ...call("shell", { command: holdCommand(holdProof), timeout_ms: SCENARIO_HOLD_TIMEOUT_MS }), contextTokens: FORCED_CONTEXT_TOKENS, interruptible: true },
+        ...fakeNativeCompactionTurn(noteProof),
+        ...continueCompacted(noteProof),
       ],
       final: (prefixProof: string, finalProof: string, title: string, completionProof: string): FakeThreadAction[] => [
         ...(provider === "codex" ? [] : [call("shell", {
@@ -213,7 +246,7 @@ export function createProviderBoundaryJourney(
         ...(provider === "claude" ? [
           { text: "Done.", bare: true },
           { text: WORKBENCH_TURN_END_MARKER, bare: true, requiredPromptText: [CLAUDE_COMMENTARY_HINT] },
-        ] : [{ text: provider === "codex" ? `${finalProof} ${prefixProof} ${title}` : "" }]),
+        ] : [endTurn(`${finalProof} ${prefixProof} ${title}`)]),
       ],
     },
     active: (prefixProof: string, activeProof: string) => [
@@ -243,6 +276,13 @@ export function createProviderBoundaryJourney(
       `4. When the work continues on the fresh session, call ${tools.taskComplete} with exactly ${JSON.stringify(compactedCompletion)}. This completion is authorised.`,
       `5. Call ${tools.taskComplete} with exactly ${JSON.stringify({ mode: "Inspect" })}.`,
       "6. End your turn with an empty final response. Make no other calls.",
+    ].join("\n"),
+    forcedCompaction: (holdProof: string) => [
+      "Authorised compaction scenario. Follow exactly, in order.",
+      `1. ${hold(holdProof)} Workbench compacts the context while it waits.`,
+      `2. When the work continues after compaction, call ${tools.taskComplete} with exactly ${JSON.stringify(compactedCompletion)}. This completion is authorised.`,
+      `3. Call ${tools.taskComplete} with exactly ${JSON.stringify({ mode: "Inspect" })}.`,
+      "4. End your turn. Make no other calls.",
     ].join("\n"),
     stop: (proof: string) => [
       "Authorised interruption scenario. Follow exactly.",

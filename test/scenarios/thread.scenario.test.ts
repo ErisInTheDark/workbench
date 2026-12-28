@@ -1,6 +1,7 @@
 /*
  * No exports. One explicitly selected provider journey with paid or test-scripted model calls; fake Codex also edits a
- * machine file through a daemon-project arc, and every fake provider continues a thread whose checkout moved.
+ * machine file through a daemon-project arc, and every fake provider continues a thread whose checkout moved. Antigravity
+ * runs the real pinned agy offline against the fake model, refusing to start where this process can reach the internet.
  */
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
@@ -29,13 +30,17 @@ import { parseThreadTestArguments, type ThreadTestMode } from "../thread-test-ar
 import {
   createProviderBoundaryJourney, PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE, PROVIDER_SHELL_PROOF_FILE, SCENARIO_HOLD_TIMEOUT_MS,
   fakeCodexTool, fakeOpenCodeDirectTool, SCENARIO_COMPLETION, SCENARIO_READ, scenarioImplement, type ProviderBoundaryToolNames,
+  type ScenarioProvider,
 } from "./provider-boundary-journey";
+import OfflineEgressGuard from "./OfflineEgressGuard";
 import { OPENCODE_COMMENTARY_TOOL_NAME } from "../../daemon/server/providers/opencode/opencode-workbench-rpc";
 import { CLAUDE_COMMENTARY_TOOL_NAME } from "../../daemon/server/providers/claude/claude-commentary-tool";
 import { OPENCODE_COMMENTARY_HINT } from "../../daemon/server/providers/opencode/workbench-plugin/open-code-commentary-tool";
 
 const modelId = "opencode-go/muse-spark-1.3-contributor";
-type Provider = "codex" | "opencode" | "claude";
+/** agy 1.6.2's default model; its name only routes requests to the fake model. */
+const ANTIGRAVITY_MODEL = "gemini-4-neon";
+type Provider = ScenarioProvider;
 type ProjectedItems = WorkbenchTranscriptProjection["turns"][number]["items"];
 type ProviderScenario = {
   initialPrompt?: string;
@@ -60,7 +65,7 @@ const selectedSelection = selectedArguments?.providers ?? null;
 /** Cold: the second cold reopen revises project instructions, so every prefix is stale and the manual compaction recovers instead. */
 const coldCompaction = selectedArguments?.compaction === "cold";
 const selectedProviders = selectedSelection
-  ? (["codex", "opencode", "claude"] as const).filter(provider => selectedSelection[provider])
+  ? (["codex", "opencode", "claude", "antigravity"] as const).filter(provider => selectedSelection[provider])
   : [];
 
 /** Thread-scoped provider events never reach clients, so the durable transcript state is the only terminal evidence. */
@@ -272,7 +277,7 @@ async function prepareJourneyGate(runtime: IsolatedWorkbench) {
   await fs.writeFile(path.join(runtime.project, ".workbench/provider-gate.mjs"), `
 import { watch, existsSync } from "node:fs";
 const proof = process.argv[2];
-if (!/^(active|stop)-[0-9a-f-]{36}$/u.test(proof ?? "")) throw new Error("Invalid scenario gate proof");
+if (!/^(active|stop|force)-[0-9a-f-]{36}$/u.test(proof ?? "")) throw new Error("Invalid scenario gate proof");
 const release = new URL(\`./release-\${proof}\`, import.meta.url);
 console.log(proof);
 await new Promise((resolve, reject) => {
@@ -472,7 +477,7 @@ async function verifyCodexFirstTurn(
 
 test("selected providers complete the shared thread boundary journey in one clone", {
   skip: !selectedProviders.length
-    ? "run with pnpm test:thread --codex=paid|fake, --opencode=paid|fake, or --claude=fake" : false,
+    ? "run with pnpm test:thread --codex=paid|fake, --opencode=paid|fake, --claude=fake, or --antigravity=fake" : false,
 }, async t => {
   assert.ok(selectedSelection);
   const now = Date.now();
@@ -516,7 +521,16 @@ test("selected providers complete the shared thread boundary journey in one clon
     reasoningEffort: null, serviceTier: null, agentPath: null,
     createdAt: now, updatedAt: now,
   };
+  if (selectedSelection.antigravity) profiles.antigravity = {
+    id: randomUUID(), name: "antigravity fake scenario",
+    description: "The real pinned agy, offline, against the scenario's fake Gemini model.",
+    harness: "antigravity", model: ANTIGRAVITY_MODEL,
+    reasoningEffort: null, serviceTier: null, agentPath: null,
+    createdAt: now, updatedAt: now,
+  };
   const activeProfiles = selectedProviders.map(provider => profiles[provider]!);
+  // Real agy runs here, so the run must have no internet before anything starts it.
+  const egress = selectedSelection.antigravity ? await OfflineEgressGuard.start(t.signal) : null;
   try {
     for (const provider of selectedProviders) {
       if (selectedSelection[provider] === "fake") {
@@ -526,9 +540,10 @@ test("selected providers complete the shared thread boundary journey in one clon
       }
     }
   } catch (error) {
-    await Promise.all(Object.values(fakeModels).map(model => model.close()));
+    await Promise.all([...Object.values(fakeModels).map(model => model.close()), egress?.close()]);
     throw error;
   }
+  const closeServers = () => Promise.all([...Object.values(fakeModels).map(model => model.close()), egress?.close()]);
   let runtime: IsolatedWorkbench;
   try {
     runtime = await IsolatedWorkbench.create(source, t.signal, {
@@ -541,6 +556,8 @@ test("selected providers complete the shared thread boundary journey in one clon
       codexIdentity: selectedSelection.codex === "paid",
       ...(fakeModels.codex ? { codexModelEndpoint: fakeModels.codex.baseUrl } : {}),
       ...(fakeModels.claude ? { claudeModelEndpoint: fakeModels.claude.baseUrl } : {}),
+      ...(fakeModels.antigravity && egress
+        ? { antigravity: { modelEndpoint: fakeModels.antigravity.baseUrl, proxyUrl: egress.proxyUrl } } : {}),
       ...(selectedSelection.opencode ? { openCodeIdentity: openCodePaths ? {
         configDirectory: openCodePaths[1].trim(), database: openCodePaths[0].trim(),
       } : {
@@ -566,7 +583,7 @@ test("selected providers complete the shared thread boundary journey in one clon
       } } : {}),
     });
   } catch (error) {
-    await Promise.all(Object.values(fakeModels).map(model => model.close()));
+    await closeServers();
     throw error;
   }
   const groupAbort = new AbortController();
@@ -597,6 +614,9 @@ test("selected providers complete the shared thread boundary journey in one clon
   let durableProjection: ReturnType<typeof projectWorkbenchTranscript> | null = null;
   const activeProof = `active-${randomUUID()}`;
   const stopProof = `stop-${randomUUID()}`;
+  const forcedProof = `force-${randomUUID()}`;
+  /** The provider compacts its own session: Workbench forces its `/compact` instead of running the compaction tools. */
+  const nativeCompaction = provider === "antigravity";
   const completionProof = `completion-${randomUUID()}`;
   const title = `${provider} ${mode} ${randomUUID()}`;
   const steerProof = passphrase();
@@ -732,6 +752,31 @@ test("selected providers complete the shared thread boundary journey in one clon
         const files = await fs.readdir(root, { recursive: true });
         assert.ok(!files.some(file => String(file).endsWith(`${id}.jsonl`)),
           "The diagnostic must delete only its exact native Claude session");
+      },
+    },
+    antigravity: {
+      tools: {
+        search: "mcp_wb_rg",
+        shell: "mcp_wb_shell",
+        taskGet: `mcp_wb_thread_state with exactly ${JSON.stringify(SCENARIO_READ)}`,
+        taskComplete: "mcp_wb_thread_state",
+        questionnaire: "mcp_wb_request_user_input",
+      },
+      verifySearch: items => {
+        assert.ok(items.some(item => item.type === "mcpToolCall"
+          && item.tool === "rg" && item.status === "completed"), "Antigravity must complete WB search");
+      },
+      verifyTaskIdentity: (items, title) => {
+        const taskGet = items.find(item => item.type === "mcpToolCall" && item.tool === "thread_state"
+          && JSON.stringify(item.arguments).includes(JSON.stringify(SCENARIO_READ.names)));
+        assert.ok(taskGet?.type === "mcpToolCall" && taskGet.status === "completed", "Antigravity must complete a WB thread_state read");
+        assert.ok(JSON.stringify(taskGet.result).includes(title),
+          "Antigravity's MCP thread_state read must resolve the managed WB thread identity");
+      },
+      // Its models come from agy's own probe session; signed in with an API key, agy reports no account usage.
+      verifyCapabilities: async () => {
+        assert.ok((await runtime.daemon.models.list("antigravity")).data.some(entry => entry.id === ANTIGRAVITY_MODEL),
+          "Antigravity's catalogue must come from the real agy probe");
       },
     },
   };
@@ -901,7 +946,9 @@ test("selected providers complete the shared thread boundary journey in one clon
         question.request.questions.some(entry => entry.id === "held-answer"))!;
       const heldProof = passphrase();
       if (fakeModel) fakeModel.enqueue(journey.fake.held(prefixProof, heldProof));
-      if (fakeModel && provider !== "codex") {
+      // Antigravity takes no injected context, so only the answer itself reaches it.
+      if (fakeModel && provider === "antigravity") fakeModel.expectNextConversationText("<wb:questionnaire-response>");
+      else if (fakeModel && provider !== "codex") {
         fakeModel.expectNextConversationText(WORKBENCH_THREAD_WORKING_STATUS_MESSAGE, "<wb:questionnaire-response>");
       }
       // From the continuation through the stopped turn, hidden context, new skills and activated skill bodies must never change the cached prefix.
@@ -954,7 +1001,9 @@ test("selected providers complete the shared thread boundary journey in one clon
       await writeSkill(listedSkillName, "Listed only.");
       if (fakeModel) fakeModel.enqueue(journey.fake.stop(stopProof));
       const stopText = journey.stop(stopProof);
-      fakeModel?.expectNextConversationText(skillProof, "<wb:skills-changed>", listedSkillName);
+      // Antigravity reads no injected skill context; the activated skill reaches it as its `/name` line.
+      if (provider === "antigravity") fakeModel?.expectNextConversationText(`/${skillName}`);
+      else fakeModel?.expectNextConversationText(skillProof, "<wb:skills-changed>", listedSkillName);
       if (attachmentInput.length) fakeModel!.expectNextClaudeImages(stopProof, attachmentData);
       const stopMessageId = randomUUID();
       const admitted = await runtime.daemon.threads.message({
@@ -999,7 +1048,11 @@ test("selected providers complete the shared thread boundary journey in one clon
           assert.notEqual(found?.status, "failed", "Compaction must not fail");
           return found?.status === "completed" && value.turns.every(turn => turn.status !== "inProgress");
         });
-        assert.ok(found?.handoff, "A completed compaction must carry the handoff its fresh session receives");
+        assert.ok(found, "A compaction must have completed");
+        if (nativeCompaction) {
+          assert.equal(found.inPlace?.harness, provider, "The provider's own compaction must be recorded in place");
+          assert.ok(!found.handoff, "An in-place compaction builds no handoff");
+        } else assert.ok(found.handoff, "A completed compaction must carry the handoff its fresh session receives");
         knownCompactions.add(found.id);
         // Completion is recorded first; messages wait in the compaction queue until the thread is on its fresh session.
         await runtime.waitForFact(async () => (await runtime.threadSummary(threadId!, scenarioSignal))?.summary.facts.compacting ?? false,
@@ -1008,7 +1061,8 @@ test("selected providers complete the shared thread boundary journey in one clon
       };
       const manualNote = `manual-handoff-${randomUUID()}`;
       if (fakeModel) {
-        if (coldCompaction) {
+        // A provider compacting its own session needs no warm cache, so the cold route is the same `/compact`.
+        if (coldCompaction && !nativeCompaction) {
           // The changed prefix made the cache cold: the hidden turn opens the fresh session with the Workbench-built handoff.
           fakeModel.expectNextConversationText("<wb:compaction-recovery>");
           fakeModel.enqueue(journey.fake.recovery());
@@ -1017,7 +1071,10 @@ test("selected providers complete the shared thread boundary journey in one clon
       console.log(`[${provider} live] requesting ${coldCompaction ? "cold" : "warm"} compaction`);
       await runtime.daemon.threads.compact({ threadId });
       const manual = await waitCompaction();
-      if (coldCompaction) {
+      if (nativeCompaction) {
+        // The summary replaced agy's history, so the next request carries it.
+        fakeModel?.expectNextConversationText(manualNote);
+      } else if (coldCompaction) {
         assert.ok(isRecoveredCompactionHandoff(manual.handoff!.text), "A cold cache must recover instead of writing a handoff");
         const recoveryTurn = (await durable()).turns.find(turn => turn.items.some(item => item.id === manual.id));
         assert.match(JSON.stringify(recoveryTurn?.items ?? []), /transcript_(?:read|search|show)/u, "Recovery must read the transcript");
@@ -1028,21 +1085,27 @@ test("selected providers complete the shared thread boundary journey in one clon
       // A leftover scripted response would answer the next turn's first request instead of its own script.
       assert.equal(fakeModel?.queuedActions ?? 0, 0, "Compaction must consume exactly its scripted work");
 
-      step("compacting inside a live turn");
+      step(nativeCompaction ? "compacting by force inside a live turn" : "compacting inside a live turn");
       // The compaction turn ends in the transcript before its provider lets go of it.
       await owner.waitProviderIdle();
       const liveNote = `live-handoff-${randomUUID()}`;
-      if (fakeModel) {
+      if (fakeModel && !nativeCompaction) {
         // The fresh session's first input carries the handoff.
         fakeModel.expectNextConversationText(coldCompaction ? "<wb:compaction-recovery>" : manualNote);
         fakeModel.enqueue(journey.fake.liveCompaction(liveNote));
       }
-      const liveCompactionTurn = await submit(journey.liveCompaction(liveNote));
+      if (fakeModel && nativeCompaction) fakeModel.enqueue(journey.fake.forcedCompaction(forcedProof, liveNote));
+      const liveCompactionTurn = await submit(nativeCompaction ? journey.forcedCompaction(forcedProof) : journey.liveCompaction(liveNote));
       const live = await waitCompaction();
-      if (fakeModel) assert.ok(live.handoff?.text.includes(liveNote), "The live compaction's note must reach its handoff");
+      // The stopped turn's held command has nothing left to release it.
+      await journeyGate.release(forcedProof);
+      if (fakeModel && !nativeCompaction) assert.ok(live.handoff?.text.includes(liveNote), "The live compaction's note must reach its handoff");
       // compaction_finish ends the agent's turn; Workbench must carry the work on in a hidden turn on the fresh session.
+      // A forced native compaction runs in its own hidden turn, so the work continues in the turn after that one.
       await waitForFact(durable, value => {
-        const after = value.turns.slice(value.turns.findIndex(turn => turn.id === liveCompactionTurn) + 1);
+        const compactedIn = nativeCompaction
+          ? value.turns.find(turn => turn.items.some(item => item.id === live.id))?.id ?? liveCompactionTurn : liveCompactionTurn;
+        const after = value.turns.slice(value.turns.findIndex(turn => turn.id === compactedIn) + 1);
         return after.some(turn => turn.status === "completed") && after.every(turn => turn.status !== "inProgress");
       });
       assert.equal(fakeModel?.queuedActions ?? 0, 0, "The live compaction and its continuation must consume exactly their scripted work");
@@ -1128,11 +1191,14 @@ test("selected providers complete the shared thread boundary journey in one clon
       assert.ok(reopenedProjection.success && durableProjection.success);
       assert.deepEqual(reopenedProjection.data.turns, durableProjection.data.turns);
 
-      await runtime.daemon.threads.deleteProvider({ threadId });
+      // agy offers no session delete, so its session stays with agy.
+      if (provider !== "antigravity") {
+        await runtime.daemon.threads.deleteProvider({ threadId });
+        const currentNativeThreadId = reopened.turns.at(-1)?.native_thread_id;
+        assert.ok(currentNativeThreadId);
+        await providerRegistry[provider].verifyNativeDeletion?.(currentNativeThreadId);
+      }
       nativeSessionDeleted = true;
-      const currentNativeThreadId = reopened.turns.at(-1)?.native_thread_id;
-      assert.ok(currentNativeThreadId);
-      await providerRegistry[provider].verifyNativeDeletion?.(currentNativeThreadId);
       const retained = await runtime.transcripts.read({ threadId, turnLimit: 20 });
       assert.ok(retained, "Deleting provider state must retain isolated WB transcript history");
       await providerRegistry[provider].verifyLegacyFiles?.();
@@ -1168,6 +1234,7 @@ test("selected providers complete the shared thread boundary journey in one clon
         await runtime.until(() => runtime.events.length > offset, cleanup);
       }
       assert.ok(retained, "Stopped thread must retain its transcript before native deletion");
+      if (provider === "antigravity") return;
       const before = projectWorkbenchTranscript(retained);
       assert.ok(before.success);
       await runtime.request("thread/provider/delete", { threadId }, {}, cleanup);
@@ -1184,7 +1251,9 @@ test("selected providers complete the shared thread boundary journey in one clon
       }
     };
     if (provider === "codex" && codexGate) await fs.writeFile(codexGate.release, "");
-    if (journeyGate) await Promise.all([journeyGate.release(activeProof), journeyGate.release(stopProof), journeyGate.release(completionProof)]);
+    if (journeyGate) {
+      await Promise.all([activeProof, stopProof, forcedProof, completionProof].map(proof => journeyGate!.release(proof)));
+    }
     await removeNativeSession();
   }, "Provider journey and native cleanup failed.");
   };
@@ -1199,7 +1268,9 @@ test("selected providers complete the shared thread boundary journey in one clon
       if (coldCompaction && phase === 1) runtime.reviseInstructions("cold compaction");
     });
     console.log(`[thread live] isolated runtime started for ${selectedProviders.join(", ")}`);
-    await runtime.installProviderRuntimes(selectedProviders.filter((provider): provider is Exclude<Provider, "codex"> => provider !== "codex"));
+    // Codex runs from the checkout; the offline clone already holds a copy of the installed Antigravity runtime.
+    await runtime.installProviderRuntimes(selectedProviders.filter((provider): provider is "opencode" | "claude" =>
+      provider === "opencode" || provider === "claude"));
     await runtime.request("project/discovery-settings/update", { paths: [path.dirname(runtime.project)] });
     const catalog = await runtime.waitForProjects([runtime.project]);
     const found = catalog.find(entry => path.resolve(entry.rootPath) === runtime.project);
@@ -1210,6 +1281,7 @@ test("selected providers complete the shared thread boundary journey in one clon
     }
     if (selectedSelection.opencode) runs.push(runProvider("opencode"));
     if (selectedSelection.claude) runs.push(runProvider("claude"));
+    if (selectedSelection.antigravity) runs.push(runProvider("antigravity"));
     const outcomes = await Promise.allSettled(runs);
     const failures = outcomes.filter(result => result.status === "rejected").map(result => result.reason);
     if (failures.length) throw new AggregateError(failures, "Provider journeys failed.");
@@ -1252,7 +1324,9 @@ test("selected providers complete the shared thread boundary journey in one clon
     await Promise.allSettled(runs);
     throw error;
   } finally {
+    // Every attempt was denied; the list shows what agy tried to reach beyond the fake model.
+    if (egress) console.log(`[antigravity] denied egress attempts: ${JSON.stringify(egress.attempts)}`);
     try { await runtime.close({ preserveDiagnostics: failed }); }
-    finally { await Promise.all(Object.values(fakeModels).map(model => model.close())); }
+    finally { await closeServers(); }
   }
 });

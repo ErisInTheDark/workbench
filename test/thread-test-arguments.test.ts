@@ -1,5 +1,6 @@
 /*
- * No exports. Protect explicit per-provider mode consent and the compaction route before a scenario reaches the trusted daemon.
+ * No exports. Protect explicit per-provider mode consent (Antigravity fake only) and the compaction route before a scenario reaches
+ * the trusted daemon.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -13,8 +14,9 @@ test("thread scenario requires explicit provider modes and runs warm compaction 
   assert.deepEqual(parseThreadTestArguments(["--", "--codex=paid", "--opencode=fake"]), warm({ codex: "paid", opencode: "fake" }));
   assert.deepEqual(parseThreadTestArguments(["--opencode=paid", "--codex=fake"]), warm({ codex: "fake", opencode: "paid" }));
   assert.deepEqual(parseThreadTestArguments(["--compaction=cold", "--claude=fake"]), { providers: { claude: "fake" }, compaction: "cold" });
+  assert.deepEqual(parseThreadTestArguments(["--antigravity=fake", "--codex=fake"]), warm({ antigravity: "fake", codex: "fake" }));
   for (const args of [
-    [], ["--codex"], ["--opencode"], ["--codex", "--paid"],
+    [], ["--codex"], ["--opencode"], ["--codex", "--paid"], ["--antigravity=paid"],
     ["--codex=free"], ["--codex=paid", "--codex=fake"],
     ["--codex=paid", "--opencode=fake", "--codex=fake"],
     ["--codex=paid", "--", "--opencode=fake"], ["--other=fake"],
