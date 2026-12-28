@@ -1,7 +1,6 @@
 /*
  * Exports:
- * - formatApprovalReviewState: describe one approval subject as reviewer input.
- * - WorkbenchApprovalReviewOptions: database, credential and provider reviewer ports.
+ * - WorkbenchApprovalReviewOptions: database, credential, review context and provider reviewer ports.
  * - default WorkbenchApprovalReviewController: own the selected auto-approve reviewer, its sealed secrets, availability and dispatch,
  *   and typed classification through the Jev reviewers' credentials.
  */
@@ -20,6 +19,7 @@ import {
 } from "workbench-shared/database/workbench-database-statements";
 import { approvalReviewSecrets, approvalReviewSelection } from "../lib/workbench/database/schema/approval-review-schema";
 import { deriveProjectStoreKey, openProjectStoreValue, sealProjectStoreValue } from "../store/project-store-crypto";
+import type ApprovalReviewContext from "./ApprovalReviewContext";
 import { reviewWithSystemOne } from "./systemone-approval-reviewer";
 import { requestSystemOne, type SystemOneEndpoint, type SystemOneQuestions, type SystemOneResult, type SystemOneState } from "./systemone-client";
 
@@ -30,6 +30,8 @@ export interface WorkbenchApprovalReviewOptions {
   };
   readDeviceIdentity(): Promise<string>;
   readOpenCodeGoKey(): Promise<string | null>;
+  /** What a reviewer sees about one request. */
+  context: Pick<ApprovalReviewContext, "read">;
   /** The installed Codex provider's reviewer, or null when Codex is not installed. */
   codexReviewer(): {
     availability(): Promise<ApprovalReviewerAvailability>;
@@ -46,43 +48,6 @@ const SECRET_SCOPE = "approval-review";
 
 function sanitize(error: unknown) {
   return (error instanceof Error ? error.message : String(error)).replace(/\p{Cc}/gu, "?").slice(0, 200);
-}
-
-export function formatApprovalReviewState(subject: WorkbenchApprovalSubject) {
-  const lines = (() => {
-    switch (subject.kind) {
-      case "command": return [
-        "Action: run a shell command outside the sandbox.",
-        `Command: ${subject.command}`,
-        `Directory: ${subject.cwd}`,
-        ...(subject.networkTarget ? [`Network target: ${subject.networkTarget}`] : []),
-        `Justification: ${subject.justification ?? "(none given)"}`,
-      ];
-      case "claims": return [
-        "Action: claim machine files for later editing through a Workbench Git arc.",
-        "Claiming writes nothing now. Workbench snapshots each file's current content first, so every later edit is tracked and can be reviewed or restored.",
-        `Paths: ${subject.paths.join(", ")}`,
-        `Justification: ${subject.reason ?? "(none given)"}`,
-      ];
-      case "patch": return [
-        "Action: write files outside the sandbox.",
-        `Paths: ${subject.paths.join(", ")}`,
-        `Justification: ${subject.reason ?? "(none given)"}`,
-      ];
-      case "fileChange": return [
-        "Action: apply a file change outside the sandbox.",
-        ...(subject.grantRoot ? [`Grant root: ${subject.grantRoot}`] : []),
-        `Justification: ${subject.reason ?? "(none given)"}`,
-      ];
-      case "permissions": return [
-        "Action: grant extra sandbox permissions.",
-        `Directory: ${subject.cwd}`,
-        `Permissions: ${subject.permissions ?? "(unspecified)"}`,
-        `Justification: ${subject.reason ?? "(none given)"}`,
-      ];
-    }
-  })();
-  return [`Machine: ${os.platform()}`, ...lines].join("\n").slice(0, 8000);
 }
 
 export default class WorkbenchApprovalReviewController {
@@ -160,20 +125,23 @@ export default class WorkbenchApprovalReviewController {
     return await this.read();
   }
 
-  /** Judge one subject with the selected reviewer. Throws when none is selected or usable. */
-  async review(subject: WorkbenchApprovalSubject, signal: AbortSignal): Promise<ApprovalReviewVerdict> {
+  /**
+   * Judge one thread's request with the selected reviewer, from the context the requesting thread gives it. Throws when no reviewer
+   * is selected or usable. Codex never sees instructions: only Jev's two-pass review can keep them from adding wariness.
+   */
+  async review(input: { threadId: string; subject: WorkbenchApprovalSubject }, signal: AbortSignal): Promise<ApprovalReviewVerdict> {
     const id = await this.readSelected();
     if (!id) throw new Error("No auto-approve reviewer is selected.");
     const definition = APPROVAL_REVIEWERS[id];
-    const state = formatApprovalReviewState(subject);
+    const context = () => this.options.context.read(input.subject.requester ?? input.threadId, input.subject, signal);
     if (definition.transport === "codex") {
       const reviewer = this.options.codexReviewer();
       if (!reviewer) throw new Error("Codex is not installed, so Codex auto-review is unavailable.");
-      return await reviewer.review(state, signal);
+      return await reviewer.review(JSON.stringify((await context()).state), signal);
     }
     const endpoint = await this.systemOneEndpoint(id, await this.readSecrets());
     if (!endpoint) throw new Error(`${definition.label} has no usable credential.`);
-    return await reviewWithSystemOne(endpoint, state, signal, this.options.fetch);
+    return await reviewWithSystemOne(endpoint, await context(), signal, this.options.fetch);
   }
 
   /**

@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - findApprovalModeThread: the thread whose approval mode governs a thread's asks (managed subagents follow their tree's user-facing thread).
- * - default WorkbenchInteractionsFeature: build questionnaires, approval review, live approvals (daemon-thread patches inside
+ * - default WorkbenchInteractionsFeature: build questionnaires, approval review (with its context from history, project root and the
+ *   requesting thread's instructions), live approvals (daemon-thread patches inside
  *   approved machine claims auto-allow; both gate a sidebar thread's asks on connected apps' user availability), the admission holds user messages and answers wait in, questionnaire-held steers and
  *   questionnaire responses (answers handed to the inbox as user turns, reactions as live steers), and read a
  *   thread's shown approval prompt.
@@ -16,7 +17,9 @@ import { DEFAULT_APPROVAL_MODE, resolveApprovalMode } from "workbench-shared/wor
 import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { isManagedSubagent, type ThreadRuntime } from "workbench-shared/workbench/thread/thread-state";
 import { readOpenCodeGoKey } from "../approval-review/opencode-auth-credential";
+import ApprovalReviewContext from "../approval-review/ApprovalReviewContext";
 import WorkbenchApprovalReviewController from "../approval-review/WorkbenchApprovalReviewController";
+import type WorkbenchThreadInstructionBuilder from "../thread/WorkbenchThreadInstructionBuilder";
 import type { DaemonProcessContext } from "../daemon-process-context";
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import { readDeviceIdentity } from "../store/device-identity";
@@ -81,6 +84,7 @@ export default class WorkbenchInteractionsFeature {
     transcriptReader: Pick<WorkbenchTranscriptReader, "heldSteers">;
     publishRuntime(threadId: string, change: Partial<ThreadRuntime>): void;
     gitArc: Pick<WorkbenchGitArcFeature, "checkActiveClaimPaths">;
+    threadInstructions: Pick<WorkbenchThreadInstructionBuilder, "delivered" | "activatedSkills">;
     /** Resolves once the thread's running compaction, if any, has settled. */
     compactionSettled(threadId: string): Promise<void>;
     log: ProcessLogPort;
@@ -109,6 +113,19 @@ export default class WorkbenchInteractionsFeature {
       database: ports.database,
       readDeviceIdentity,
       readOpenCodeGoKey: () => readOpenCodeGoKey(),
+      context: new ApprovalReviewContext({
+        queryHistory: query => ports.database.queryHistory(query),
+        readProjectRoot: async threadId => (await identities.resolve({ threadId: WorkbenchThreadIdSchema.parse(threadId) }))?.projectRoot ?? null,
+        readInstructions: async threadId => {
+          const [delivered, skills] = await Promise.all([
+            ports.threadInstructions.delivered(threadId), ports.threadInstructions.activatedSkills(threadId),
+          ]);
+          return delivered || skills
+            ? { base: delivered?.rebuilt.baseInstructions ?? null, developer: delivered?.rebuilt.developerInstructions ?? null, skills }
+            : null;
+        },
+        log: ports.log,
+      }),
       codexReviewer: () => installedProviderKeys.includes("codex") ? lookup.provider("codex").approvalReview ?? null : null,
     });
     const approvals = this.approvals = new WorkbenchApprovalController({
@@ -144,7 +161,7 @@ export default class WorkbenchInteractionsFeature {
           kind: "thread", projectId: identity.projectId, threadId: entry.threadId,
         }));
       },
-      review: (input, signal) => approvalReview.review(input.subject, signal),
+      review: (input, signal) => approvalReview.review(input, signal),
       // Machine claims are approved write permission only in daemon projects; normal projects keep asking.
       coveredByClaims: async (threadId, paths) => {
         const identity = await identities.resolve({ threadId });

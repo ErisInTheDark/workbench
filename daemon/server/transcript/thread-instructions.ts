@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - ThreadInstructionsFacts: what one thread's current session was given, as the thread instruction builder reports it.
+ * - splitSections: instruction text cut at top-level headings and Workbench's wrapper blocks, outside code fences.
  * - ThreadInstructionTokens/countThreadInstructionTokens: o200k counts of a session's instructions by top-level section, in document
  *   order, and of the wb tool specs its audience preloads, largest first.
  * - SentPromptAnalysis/analyseSentPrompt: what a provider recorded sending, counted and split into Workbench's text and what the provider
@@ -35,7 +36,7 @@ const HEADING = /^#{1,2} \S/u;
 /** Workbench wraps whole emitted blocks (skill catalogue, agent definition, project instructions) in snake_case tags. */
 const WRAPPER_BLOCK = /^<[a-z]+(?:_[a-z]+)+(?:\s[^>]*)?>$/u;
 
-function splitSections(text: string) {
+export function splitSections(text: string) {
   const sections: { heading: string; lines: string[] }[] = [{ heading: "(preamble)", lines: [] }];
   let fence: string | null = null;
   for (const line of text.split("\n")) {

@@ -430,6 +430,7 @@ function createWorkbenchCoreFeature(
     projectCatalog, threadState: threadStateFeature, agentContext, facts, harnesses, providers, turnLiveness, transcriptReader,
     publishRuntime: (threadId, change) => turns.publish(threadId, change),
     gitArc,
+    threadInstructions,
     compactionSettled: threadId => compaction.settled(threadId),
     inbox: readInbox,
     log: logProcess,

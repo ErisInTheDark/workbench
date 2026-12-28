@@ -16,6 +16,6 @@ export function createTestCodexInstructionAdapter(bridgeUrl: string, workbenchRo
     readInstructionTools: async () => listWorkbenchInstructionTools(listWorkbenchAgentCommands()),
     readLocalCapabilities: async () => ({ browseRawCommandsEnabled: false }),
     workbenchOrigin: "http://127.0.0.1:4500",
-    pins: { pin: async () => undefined, readSkills: async () => null, readPrefix: async () => null },
+    pins: { pin: async () => undefined, read: async () => ({ base: null, skills: new Map() }), readSkills: async () => null, readPrefix: async () => null },
   }));
 }

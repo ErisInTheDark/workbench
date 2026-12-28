@@ -1,6 +1,6 @@
 /*
- * No production exports. Tests protect reviewer settings and dispatch: sealed keys stay device-bound,
- * a review only runs with a selected, usable reviewer, and classification only reaches Jev reviewers.
+ * No production exports. Tests protect reviewer settings and dispatch: sealed keys stay device-bound, a review only runs with a
+ * selected, usable reviewer on the requesting thread's context (Codex without instructions), and classification only reaches Jev reviewers.
  */
 import assert from "node:assert/strict";
 import { plainProcessLog } from "workbench-shared/process/process-log";
@@ -9,6 +9,7 @@ import Database from "better-sqlite3";
 import { compileWorkbenchDatabaseStatement, type WorkbenchDatabaseRow } from "workbench-shared/database/workbench-database-statements";
 import { renderCreateTable } from "workbench-shared/database/schema/schema-definition";
 import { approvalReviewSecrets, approvalReviewSelection } from "../lib/workbench/database/schema/approval-review-schema";
+import { RISK_AXES } from "./systemone-approval-reviewer";
 import WorkbenchApprovalReviewController, { type WorkbenchApprovalReviewOptions } from "./WorkbenchApprovalReviewController";
 
 const subject = {
@@ -35,14 +36,24 @@ function setup(overrides: Partial<WorkbenchApprovalReviewOptions> = {}) {
       return { changes };
     })(),
   };
+  const contextReads: string[] = [];
+  const context: WorkbenchApprovalReviewOptions["context"] = {
+    read: async (threadId, request) => {
+      contextReads.push(threadId);
+      const command = request.kind === "command" ? request.command : null;
+      return { state: { setting: "test", machine: "win32", action: { command }, code: [], narrative: [] }, instructions: "project rules" };
+    },
+  };
   const create = (options: Partial<WorkbenchApprovalReviewOptions> = {}) => new WorkbenchApprovalReviewController({
-    database: port, readDeviceIdentity: async () => "device-a", readOpenCodeGoKey: async () => null,
+    database: port, readDeviceIdentity: async () => "device-a", readOpenCodeGoKey: async () => null, context,
     codexReviewer: () => null, user: () => "chiri", log: entry => { warnings.push(plainProcessLog(entry)); },
     fetch: (async () => { throw new Error("offline in tests"); }) as unknown as typeof fetch,
     ...overrides, ...options,
   });
-  return { create, warnings, close: () => database.close() };
+  return { create, contextReads, warnings, close: () => database.close() };
 }
+
+const request = { threadId: "thread-parent", subject: { ...subject, requester: "thread-child" } };
 
 test("a saved key survives owner replacement, is never stored in plain text, and another device reads it as unset", async () => {
   const { create, close } = setup();
@@ -61,27 +72,32 @@ test("a saved key survives owner replacement, is never stored in plain text, and
   } finally { close(); }
 });
 
-test("reviews go to the selected reviewer and refuse without a selection or usable credential", async () => {
-  const { create, close } = setup();
+test("reviews go to the selected reviewer with the requesting thread's context, and refuse without a selection or usable credential", async () => {
+  const { create, contextReads, close } = setup();
   try {
-    await assert.rejects(create().review(subject, new AbortController().signal), /No auto-approve reviewer/u);
+    await assert.rejects(create().review(request, new AbortController().signal), /No auto-approve reviewer/u);
 
     await create().update({ selected: "opencode-go-jev" });
-    await assert.rejects(create().review(subject, new AbortController().signal), /no usable credential/u);
+    await assert.rejects(create().review(request, new AbortController().signal), /no usable credential/u);
     const sent: string[] = [];
-    const go = create({ readOpenCodeGoKey: async () => "go-key", fetch: jevFetch(sent, { safe_unattended: { type: "noul", noul: 0.2 } }) });
-    assert.equal((await go.review(subject, new AbortController().signal)).decision, "manual");
-    assert.deepEqual(sent, ["https://opencode.ai/inference/go/systemone/v1/systemone Bearer go-key jev-1.16"]);
+    const risky = Object.fromEntries(RISK_AXES.map(axis => [axis.id, { type: "noul", noul: 0.9 }]));
+    const go = create({ readOpenCodeGoKey: async () => "go-key", fetch: jevFetch(sent, risky) });
+    assert.equal((await go.review(request, new AbortController().signal)).decision, "manual");
+    assert.deepEqual(contextReads, ["thread-child"]);
+    // The first pass asked, so the second pass with instructions ran too.
+    assert.deepEqual(sent, Array(2).fill("https://opencode.ai/inference/go/systemone/v1/systemone Bearer go-key jev-1.16"));
 
     await create().update({ selected: "codex-auto-review" });
-    await assert.rejects(create().review(subject, new AbortController().signal), /Codex is not installed/u);
+    await assert.rejects(create().review(request, new AbortController().signal), /Codex is not installed/u);
     const states: string[] = [];
     const codex = create({ codexReviewer: () => ({
       availability: async () => ({ ready: true, detail: null }),
       review: async state => { states.push(state); return { decision: "allow", assessment: "low risk", rationale: null }; },
     }) });
-    assert.equal((await codex.review(subject, new AbortController().signal)).decision, "allow");
+    assert.equal((await codex.review({ threadId: "thread-parent", subject }, new AbortController().signal)).decision, "allow");
+    assert.equal(contextReads.at(-1), "thread-parent");
     assert.match(states[0], /winget install foo/u);
+    assert.doesNotMatch(states[0], /project rules/u);
   } finally { close(); }
 });
 

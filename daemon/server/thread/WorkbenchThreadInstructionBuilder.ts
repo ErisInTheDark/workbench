@@ -4,7 +4,7 @@
  * - WorkbenchThreadInstructionBuilderPorts: project and nested submodule roots, an existing thread's launch request, the thread's workflows, tool catalogue,
  *   capabilities, local origin and the thread's pins.
  * - default WorkbenchThreadInstructionBuilder: own building a managed thread's instructions (with its frozen skill list) and activated
- *   skill bodies, pinning what each build delivers (later, for builds made before the thread had an id), switching a thread's workflow
+ *   skill bodies (also read back unpinned for a thread's current context), pinning what each build delivers (later, for builds made before the thread had an id), switching a thread's workflow
  *   mid-session (its text and gates), rendering agent message tool markup (and templated messages' selectors) for a recipient, rendering one Library instruction file
  *   for a thread (by request or id, optionally with runtime slot values), rebuilding a stored prefix's hash, and showing what a thread was last given.
  */
@@ -50,7 +50,7 @@ export interface WorkbenchThreadInstructionBuilderPorts {
   readInstructionTools(): Promise<readonly WorkbenchInstructionTool[]>;
   readLocalCapabilities(): Promise<WorkbenchLocalCapabilitySettings>;
   workbenchOrigin: string;
-  pins: Pick<WorkbenchThreadInstructionPins, "pin" | "readSkills" | "readPrefix">;
+  pins: Pick<WorkbenchThreadInstructionPins, "pin" | "read" | "readSkills" | "readPrefix">;
 }
 
 export default class WorkbenchThreadInstructionBuilder {
@@ -79,6 +79,16 @@ export default class WorkbenchThreadInstructionBuilder {
   /** Pin a build made before its thread had an id, under the id the provider assigned. */
   async pin(threadId: string, delivered: WorkbenchInstructionPin) {
     await this.ports.pins.pin(threadId, delivered);
+  }
+
+  /** Filtered bodies of the skills this thread's current context activated, from current files and never pinned; null when none. */
+  async activatedSkills(threadId: string) {
+    const paths = [...(await this.ports.pins.read(threadId)).skills.keys()];
+    if (!paths.length) return null;
+    const built = await workbenchPromptFiles.buildWorkbenchManagedThreadActivatedSkills(
+      { ...await this.#context(await this.ports.readThreadRequest(threadId)), activatedSkillPaths: paths }, () => this.ports.readLocalCapabilities(),
+    );
+    return built.catalog;
   }
 
   /** Filtered bodies of the given skills, pinned as the thread's skill layers; null when none still resolve. */

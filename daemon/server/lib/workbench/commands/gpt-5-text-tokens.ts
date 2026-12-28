@@ -2,7 +2,7 @@
  * Exports:
  * - Gpt5TokenMeasure: a token count, and whether splitting long runs made it an estimate.
  * - default Gpt5TextTokens: recognize GPT-5 model identifiers and count plain text with their o200k_base encoding, splitting the long unbroken
- *   runs the tokenizer handles quadratically. Keywords: GPT-5, tokens, o200k_base, tiktoken.
+ *   runs the tokenizer handles quadratically, and clip text to a token budget. Keywords: GPT-5, tokens, o200k_base, tiktoken.
  */
 import { Tiktoken } from "js-tiktoken/lite";
 import o200kBase from "js-tiktoken/ranks/o200k_base";
@@ -61,6 +61,17 @@ const Gpt5TextTokens = Object.freeze({
   },
 
   measure,
+
+  /** The longest prefix of `text` within `budget` tokens, cut by characters and rechecked; the whole text when it fits. */
+  clip(text: string, budget: number) {
+    let tokens = measure(text).tokens;
+    let clipped = text;
+    while (tokens > budget && clipped.length) {
+      clipped = clipped.slice(0, Math.floor(clipped.length * Math.max(budget, 0) / tokens * 0.95));
+      tokens = measure(clipped).tokens;
+    }
+    return clipped;
+  },
 
   supports(model: string) {
     return model === "gpt-5" || model.startsWith("gpt-5.") || model.startsWith("gpt-5-");

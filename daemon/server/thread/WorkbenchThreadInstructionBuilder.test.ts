@@ -70,6 +70,7 @@ function builder(context: TestContext, root: string) {
     workbenchOrigin: "http://127.0.0.1:4500",
     pins: {
       pin: async (threadId, pin) => { pins.push({ threadId, pin }); await storedPins.pin(threadId, pin); },
+      read: threadId => storedPins.read(threadId),
       readSkills: threadId => storedPins.readSkills(threadId),
       readPrefix: threadId => storedPins.readPrefix(threadId),
     },
