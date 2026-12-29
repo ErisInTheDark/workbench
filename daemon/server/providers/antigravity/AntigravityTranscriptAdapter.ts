@@ -3,7 +3,7 @@
  * - isAntigravityWorkbenchCall: whether an agy tool call is a wb MCP call, which Workbench records itself.
  * - AntigravityTranscriptTurnState: plain in-flight transcript state of one live turn, handed across bridge reloads.
  * - default AntigravityTranscriptAdapter: admit Antigravity threads, turns, ACP session updates (streamed messages and thoughts,
- *   native tool calls with their file edit evidence and claim refusals, step checklist updates), agy's own compactions, steers, questionnaires, wb calls and context usage into
+ *   native tool calls with their file edit evidence and claim refusals, step checklist updates), agy's own compactions (lasting agy's pause before the step showing them), steers, questionnaires, wb calls and context usage into
  *   canonical history, and expose which turns this daemon still owns.
  */
 import { randomUUID } from "node:crypto";
@@ -31,6 +31,7 @@ import {
   ProviderToolMetadataSchema, type ProviderToolMetadata, type ProviderToolResult, type WorkbenchToolTranscriptReference,
 } from "../provider-execution";
 import type { AcpContentBlock, AcpSessionUpdate, AcpToolCallFields } from "./acp-protocol";
+import type { AntigravityStepPause } from "./antigravity-step-timing";
 
 /** Eager wb tools run as `mcp_wb_<tool>`; lazy ones through `call_mcp_tool`, titled `MCP Tool <tool>` (t3code AntigravityAcpSupport.ts#L247). */
 const EAGER_WB_TITLE = /^Run(?:ning)? mcp_wb_[A-Za-z0-9_]+\??$/u;
@@ -360,10 +361,10 @@ export default class AntigravityTranscriptAdapter {
   }
 
   /** agy summarised its own history mid-turn; the session it keeps is the same one, so the marker is in place. */
-  async recordSelfCompaction(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId) {
+  async recordSelfCompaction(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, pause: AntigravityStepPause) {
     await this.closeBlock(turnId);
     await this.owners.transcript.record([{
-      kind: "contextCompaction", threadId, turnId, phase: "completed", observedAt: Date.now(),
+      kind: "contextCompaction", threadId, turnId, phase: "completed", observedAt: pause.to, durationMs: Math.max(0, pause.to - pause.from),
       reference: `self:${randomUUID()}`, inPlace: { harness: "antigravity" },
     }], { source: "provider" });
   }

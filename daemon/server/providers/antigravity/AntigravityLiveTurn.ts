@@ -4,7 +4,7 @@
  * - AntigravityLiveTurnCollaborators: bridge-generation collaborators one live turn needs.
  * - default AntigravityLiveTurn: drive one Workbench turn over an `agy acp` session from its first prompt to its single
  *   settlement: steers as further prompts (pending until agy's next step reads them), session updates into the transcript and context usage (a collapse marking agy's own
- *   compaction), permission requests through
+ *   compaction, timed by agy's pause before that step), permission requests through
  *   Workbench approvals (wb calls allowed outright, file edits answered by the thread's claims), and Stop as cancel then process restart.
  */
 import { logProcess } from "workbench-shared/process/process-log";
@@ -23,6 +23,7 @@ import {
 import { AcpRequestError } from "./acp-wire";
 import { ANTIGRAVITY_SIGNED_OUT } from "./antigravity-process";
 import { antigravityClaimDenial, antigravityFileTargets } from "./antigravity-file-claims";
+import { antigravityStepTiming, antigravityStepTimingStart } from "./antigravity-step-timing";
 import { antigravitySteerBoundary, antigravitySteerQueued, type AntigravitySteerState } from "./antigravity-steers";
 import { antigravitySelfCompacted } from "./antigravity-usage";
 import type { WorkbenchPatchClaimCheck } from "../provider-execution";
@@ -121,6 +122,8 @@ export default class AntigravityLiveTurn {
   private contextWindow: number | null;
   private contextUsed: number | null;
   private steers: AntigravitySteerState<WorkbenchSteerHistoryEntry>;
+  /** From construction, so a restored turn counts its first pause from the reload. */
+  private stepTiming = antigravityStepTimingStart(Date.now());
   private resolveSettled!: () => void;
   private readonly settledPromise = new Promise<void>(resolve => { this.resolveSettled = resolve; });
 
@@ -206,11 +209,13 @@ export default class AntigravityLiveTurn {
     const boundary = antigravitySteerBoundary(this.steers, update);
     this.steers = boundary.state;
     await this.landSteers(boundary.delivered, { status: "sent", error: null });
+    const timing = antigravityStepTiming(this.stepTiming, update, Date.now());
+    this.stepTiming = timing.state;
     if (update.sessionUpdate === "usage_update") {
       this.contextWindow = update.size > 0 ? update.size : this.contextWindow;
       const compacted = !this.options.compaction && antigravitySelfCompacted(this.contextUsed, update.used);
       this.contextUsed = update.used;
-      if (compacted) await this.options.transcript.recordSelfCompaction(this.threadId, this.turnId);
+      if (compacted && timing.window) await this.options.transcript.recordSelfCompaction(this.threadId, this.turnId, timing.window);
       const breakdown = {
         cacheWriteInputTokens: 0, cachedInputTokens: 0, inputTokens: update.used, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: update.used,
       };
