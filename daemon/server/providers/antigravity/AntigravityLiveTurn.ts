@@ -3,7 +3,8 @@
  * - AntigravityLiveTurnSnapshot: plain turn state a reloading bridge hands to its replacement.
  * - AntigravityLiveTurnCollaborators: bridge-generation collaborators one live turn needs.
  * - default AntigravityLiveTurn: drive one Workbench turn over an `agy acp` session from its first prompt to its single
- *   settlement: steers as further prompts, session updates into the transcript and context usage, permission requests through
+ *   settlement: steers as further prompts, session updates into the transcript and context usage (a collapse marking agy's own
+ *   compaction), permission requests through
  *   Workbench approvals (wb calls allowed outright, file edits answered by the thread's claims), and Stop as cancel then process restart.
  */
 import { logProcess } from "workbench-shared/process/process-log";
@@ -22,6 +23,7 @@ import {
 import { AcpRequestError } from "./acp-wire";
 import { ANTIGRAVITY_SIGNED_OUT } from "./antigravity-process";
 import { antigravityClaimDenial, antigravityFileTargets } from "./antigravity-file-claims";
+import { antigravitySelfCompacted } from "./antigravity-usage";
 import type { WorkbenchPatchClaimCheck } from "../provider-execution";
 import type AntigravityTranscriptAdapter from "./AntigravityTranscriptAdapter";
 import { isAntigravityWorkbenchCall } from "./AntigravityTranscriptAdapter";
@@ -40,6 +42,8 @@ interface Identity {
   projectId: ProjectId;
   threadId: WorkbenchThreadId;
   turnId: WorkbenchTurnId;
+  /** Workbench's own `/compact` turn, whose compaction its handoff controller records. */
+  compaction?: true;
 }
 
 export interface AntigravityLiveTurnSnapshot extends Identity {
@@ -48,11 +52,13 @@ export interface AntigravityLiveTurnSnapshot extends Identity {
   /** Shown approvals, so a decision made after the reload still answers agy. */
   permissions: [string, { id: number | string; request: AcpPermissionRequest }][];
   contextWindow: number | null;
+  /** The context agy last reported, against which a collapse reads as its own compaction. */
+  contextUsed?: number | null;
 }
 
 export interface AntigravityLiveTurnCollaborators {
   client: AcpClient;
-  transcript: Pick<AntigravityTranscriptAdapter, "apply" | "recordContextUsage" | "recordSteer" | "settleTurn" | "recordNativeDenial">;
+  transcript: Pick<AntigravityTranscriptAdapter, "apply" | "recordContextUsage" | "recordSelfCompaction" | "recordSteer" | "settleTurn" | "recordNativeDenial">;
   approvals: () => Pick<WorkbenchApprovalController, "open" | "close">;
   /** The thread's claims, which are agy's write permission as every provider's. */
   checkFileClaims: WorkbenchPatchClaimCheck;
@@ -110,6 +116,7 @@ export default class AntigravityLiveTurn {
   private settled = false;
   private failure: string | null = null;
   private contextWindow: number | null;
+  private contextUsed: number | null;
   private resolveSettled!: () => void;
   private readonly settledPromise = new Promise<void>(resolve => { this.resolveSettled = resolve; });
 
@@ -119,6 +126,7 @@ export default class AntigravityLiveTurn {
     this.turnId = options.turnId;
     this.cwd = options.cwd;
     this.contextWindow = restored?.contextWindow ?? options.usage?.modelContextWindow ?? null;
+    this.contextUsed = restored ? restored.contextUsed ?? null : options.usage?.last.totalTokens ?? null;
     if (restored) {
       this.started = true;
       for (const id of restored.prompts) this.prompts.add(id);
@@ -135,6 +143,7 @@ export default class AntigravityLiveTurn {
       scope: this.scope, sessionId: this.options.sessionId, cwd: this.cwd, projectId: this.options.projectId,
       threadId: this.threadId, turnId: this.turnId, prompts: [...this.prompts], stopReasons: [...this.stopReasons],
       permissions: [...this.permissions].map(([key, pending]) => [key, { ...pending }]), contextWindow: this.contextWindow,
+      contextUsed: this.contextUsed, ...this.options.compaction ? { compaction: true as const } : {},
     };
   }
 
@@ -181,6 +190,9 @@ export default class AntigravityLiveTurn {
   async update(update: AcpSessionUpdate) {
     if (update.sessionUpdate === "usage_update") {
       this.contextWindow = update.size > 0 ? update.size : this.contextWindow;
+      const compacted = !this.options.compaction && antigravitySelfCompacted(this.contextUsed, update.used);
+      this.contextUsed = update.used;
+      if (compacted) await this.options.transcript.recordSelfCompaction(this.threadId, this.turnId);
       const breakdown = {
         cacheWriteInputTokens: 0, cachedInputTokens: 0, inputTokens: update.used, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: update.used,
       };

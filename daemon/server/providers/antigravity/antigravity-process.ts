@@ -1,8 +1,8 @@
 /*
  * Exports:
- * - antigravityAcpArgs: `agy acp` as Google's ACP docs and t3code launch it, logging under the data root.
- * - antigravityEnvironment: the user's environment without Google credentials or agy switches, plus the Workbench view home, no
- *   auto update, the caller identity `wb` hooks read and, for the offline scenario only, its fake model.
+ * - antigravityAcpArgs: `agy acp` as Google's ACP docs and t3code launch it, logging under the data root, on a Workbench view home.
+ * - antigravityEnvironment: the user's environment without Google credentials or agy switches, plus no auto update, the caller
+ *   identity `wb` hooks read and, for the offline scenario only, its fake model.
  * - runAntigravityCommand: run one non-ACP `agy` subcommand from the allow-list and collect its output.
  * - ANTIGRAVITY_SIGNED_OUT: the hint a turn fails with when agy has no login.
  * - authenticateAntigravity: authenticate a fresh `agy acp` process before it opens a session, never opening a browser.
@@ -10,7 +10,7 @@
 import { execFile } from "node:child_process";
 import os from "node:os";
 import type AcpClient from "./acp-protocol";
-import { AGY_CLI_SEAMS, type AcpInitializeResponse } from "./acp-protocol";
+import { AGY_ACP_FLAGS, AGY_CLI_SEAMS, type AcpInitializeResponse } from "./acp-protocol";
 import type { AntigravityProcess } from "./AntigravitySessionHost";
 
 export const ANTIGRAVITY_SIGNED_OUT = "Antigravity is signed out. Sign in from Settings › Agents › Providers.";
@@ -39,8 +39,10 @@ export async function authenticateAntigravity(
   }
 }
 
-export function antigravityAcpArgs(logFile: string) {
-  return ["acp", "--log-file", logFile];
+/** `agy acp` reads its home only from `--gemini-dir`, never GEMINI_HOME; without one it runs on the user's own `~/.gemini`. */
+export function antigravityAcpArgs(input: { logFile: string; geminiDir?: string }) {
+  const flag = (name: keyof typeof AGY_ACP_FLAGS, value: string) => [name, value];
+  return ["acp", ...flag("--log-file", input.logFile), ...(input.geminiDir ? flag("--gemini-dir", input.geminiDir) : [])];
 }
 
 /**
@@ -60,7 +62,7 @@ const INHERITED_KEYS_REMOVED: ReadonlySet<string> = new Set([
 const FAKE_MODEL_ENV = "WORKBENCH_ANTIGRAVITY_FAKE_MODEL";
 
 export function antigravityEnvironment(
-  input: { geminiHome: string; threadId?: string | null }, inherited: NodeJS.ProcessEnv = process.env,
+  input: { threadId?: string | null } = {}, inherited: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
   const kept = Object.fromEntries(Object.entries(inherited).filter(([key]) => !INHERITED_KEYS_REMOVED.has(key.toUpperCase())));
   const fakeModel = inherited[FAKE_MODEL_ENV]?.trim();
@@ -69,7 +71,6 @@ export function antigravityEnvironment(
     ...(fakeModel ? {
       GEMINI_API_KEY: "workbench-fake-model", GOOGLE_GEMINI_BASE_URL: fakeModel, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
     } : {}),
-    GEMINI_HOME: input.geminiHome,
     // The runtime is pinned and sha256-checked; agy must not replace it (t3code sets the same).
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     // The `wb` launcher forwards these, so agy's claim hook and shell `wb` commands act for this thread.

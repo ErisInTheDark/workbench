@@ -1,11 +1,18 @@
 /*
  * No production exports. Tests protect reading `agy usage --json`: signed-out and broken runs are told apart, remaining fractions
  * become used percent, an untouched bucket's epoch reset reads as not started, Gemini windows meter only Gemini models, and the
- * account email comes from agy's log.
+ * account email comes from agy's log; a collapsed context reads as agy's own compaction.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { antigravityAccountLimits, readAntigravityUsage } from "./antigravity-usage";
+import { antigravityAccountLimits, antigravitySelfCompacted, readAntigravityUsage } from "./antigravity-usage";
+
+test("only a large context collapsing below half reads as agy's own compaction", () => {
+  assert.equal(antigravitySelfCompacted(400_000, 60_000), true);
+  assert.equal(antigravitySelfCompacted(400_000, 250_000), false, "ordinary shrinking is no compaction");
+  assert.equal(antigravitySelfCompacted(20_000, 4_000), false, "a small session's churn is no compaction");
+  assert.equal(antigravitySelfCompacted(null, 4_000), false, "a first report has nothing to fall from");
+});
 
 const report = JSON.stringify({
   status: "SUCCESS",

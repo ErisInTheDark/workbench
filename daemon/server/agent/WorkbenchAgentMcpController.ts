@@ -515,7 +515,8 @@ export default class WorkbenchAgentMcpController implements WorkbenchMcpToolGene
     for (const [name, definition] of this.visibleCommands(this.listingScope(scope, description)).direct) {
       tools.push(this.toolSpec(name, definition, shape));
     }
-    return { tools };
+    const meta = description.toolMeta;
+    return { tools: meta ? tools.map(tool => ({ ...tool, _meta: { ...tool._meta, ...meta } })) : tools };
   }
 
   async call(scope: WorkbenchMcpScope, call: WorkbenchMcpToolCall): Promise<WorkbenchMcpToolStep> {

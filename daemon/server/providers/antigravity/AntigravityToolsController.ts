@@ -7,6 +7,7 @@ import path from "node:path";
 import { z } from "workbench-shared/schema";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchProviderTools } from "../provider-execution";
+import type { AGY_MCP_TOOL_META } from "./acp-protocol";
 import { antigravityClaimDenial } from "./antigravity-file-claims";
 import type AntigravityThreadOperations from "./AntigravityThreadOperations";
 import type AntigravityTranscriptAdapter from "./AntigravityTranscriptAdapter";
@@ -52,7 +53,11 @@ export default class AntigravityToolsController implements WorkbenchProviderTool
   }
 
   async describe() {
-    return { shellDescription: "Run a shell command in the managed Workbench sandbox, or request Workbench approval for one outside-sandbox command." };
+    return {
+      shellDescription: "Run a shell command in the managed Workbench sandbox, or request Workbench approval for one outside-sandbox command.",
+      // agy hides a config server's tools behind its own on-demand lookup unless each opts out; Workbench already defers its own.
+      toolMeta: { ["antigravity/alwaysLoad" satisfies keyof typeof AGY_MCP_TOOL_META]: true },
+    };
   }
 
   /** agy's file tools need the calling thread's claims; its hook fails open on errors, so every failure here denies. */

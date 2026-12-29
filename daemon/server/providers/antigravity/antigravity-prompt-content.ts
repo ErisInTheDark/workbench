@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - ANTIGRAVITY_COMPACTION_INPUT: the hidden Workbench input that runs agy's `/compact`.
+ * - ANTIGRAVITY_COMPACTION_INPUT/isAntigravityCompactionInput: the hidden Workbench input that runs agy's `/compact`, and its test.
  * - antigravityPromptContent: Workbench input as ACP prompt blocks: text joined with newlines, images as base64 image blocks,
  *   attached files framed as text, explicitly referenced attachment numbers mapped to their images, and the compaction input as `/compact`.
  */
@@ -41,11 +41,13 @@ export const ANTIGRAVITY_COMPACTION_INPUT = createCompactionRequestInput("/compa
 const [compactionRequest] = ANTIGRAVITY_COMPACTION_INPUT;
 const COMPACTION_REQUEST_TEXT = compactionRequest?.type === "text" ? compactionRequest.text : null;
 
-export async function antigravityPromptContent(parts: readonly WorkbenchUserInput[]): Promise<AcpPromptBlock[]> {
+export function isAntigravityCompactionInput(parts: readonly WorkbenchUserInput[]) {
   const [only] = parts;
-  if (parts.length === 1 && only?.type === "text" && only.text === COMPACTION_REQUEST_TEXT) {
-    return [{ type: "text", text: "/compact" }];
-  }
+  return parts.length === 1 && only?.type === "text" && only.text === COMPACTION_REQUEST_TEXT;
+}
+
+export async function antigravityPromptContent(parts: readonly WorkbenchUserInput[]): Promise<AcpPromptBlock[]> {
+  if (isAntigravityCompactionInput(parts)) return [{ type: "text", text: "/compact" }];
   const blocks: AcpPromptBlock[] = [];
   const text = (value: string) => {
     const last = blocks.at(-1);

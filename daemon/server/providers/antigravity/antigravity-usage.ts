@@ -3,6 +3,7 @@
  * - AntigravityUsage: what one `agy usage --json` run says about the account.
  * - readAntigravityUsage: classify one run's output: signed out, quota windows with the account's email, or unreadable.
  * - antigravityAccountLimits: map quota windows into the shared account-limit contract, one source per model group.
+ * - antigravitySelfCompacted: whether agy's reported context collapsed the way its own compaction leaves it.
  */
 import { z } from "workbench-shared/schema";
 import type { WorkbenchAccountLimits, WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
@@ -103,4 +104,12 @@ export function antigravityAccountLimits(usage: Extract<AntigravityUsage, { kind
   }));
   const preferred = usage.groups.find(entry => entry.models === "Gemini");
   return { sources, preferredLimitId: preferred ? `antigravity-${preferred.key}` : null, limitIdByModelProvider: null };
+}
+
+/** Below this, a halving is a small session's ordinary churn, not a summarised history. */
+const SELF_COMPACTION_MIN_TOKENS = 32_000;
+
+/** agy sends no compaction event over ACP; its context falling below half of what it was is the one sign it summarised itself. */
+export function antigravitySelfCompacted(previousUsed: number | null, used: number) {
+  return previousUsed !== null && previousUsed >= SELF_COMPACTION_MIN_TOKENS && used < previousUsed / 2;
 }

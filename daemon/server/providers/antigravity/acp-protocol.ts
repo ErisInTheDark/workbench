@@ -2,6 +2,7 @@
  * Exports:
  * - ACP_SEAMS/AGY_CLI_SEAMS: every ACP method and `agy` subcommand t3code's Antigravity integration uses, each with the t3code
  *   source that uses it and whether Workbench uses it yet; nothing outside these lists may reach `agy`.
+ * - AGY_ACP_FLAGS/AGY_MCP_TOOL_META: the `agy acp` launch flags and MCP tool `_meta` keys reaching agy, each with its source.
  * - AcpClientMethod/AcpAgentMethod/isEnabledClientSeam/isEnabledAgentSeam: enabled seams Workbench sends and receives.
  * - AcpClientInbound: an enabled agent message, as the client reads it off the wire.
  * - acpInitializeRequest: the initialize payload t3code sends, under Workbench's own client identity.
@@ -51,6 +52,20 @@ export const ACP_SEAMS = {
 export const AGY_CLI_SEAMS = {
   usage: { t3code: [`${T3CODE}apps/server/src/provider/antigravityUsageLimits.ts#L252`], enabled: true },
   login: { t3code: [`${T3CODE}apps/server/src/provider/AntigravityAuth.ts#L87`], enabled: false },
+} as const;
+
+const T3CODE_LAUNCH = "https://github.com/pingdotgg/t3code/blob/fe7e41ab14a8a9ec02a2802ee295f7b2bcbb890f/apps/server/src/provider/antigravityAuthSupport.ts";
+
+/** Flags `agy acp` launches with; `--gemini-dir` is the only home `agy acp` reads (t3code passes it beside GEMINI_HOME). */
+export const AGY_ACP_FLAGS = {
+  "--log-file": { t3code: [`${T3CODE_LAUNCH}#L807`] },
+  "--gemini-dir": { t3code: [`${T3CODE_LAUNCH}#L802`] },
+} as const;
+
+/** `_meta` keys Workbench's MCP tools carry for agy, each with the agy documentation that defines it. */
+export const AGY_MCP_TOOL_META = {
+  /** A `tools/list` entry setting it is given to the model directly instead of on demand. */
+  "antigravity/alwaysLoad": { docs: "agy 1.6.2 changelog, \"Added support for MCP servers to mark a tool as always loaded\"" },
 } as const;
 
 type EnabledSeam<T extends Record<string, AcpSeam>> = { [K in keyof T]: T[K]["enabled"] extends true ? K : never }[keyof T] & string;
@@ -151,11 +166,6 @@ export const AcpSessionUpdateSchema = z.discriminatedUnion("sessionUpdate", [
   }).loose(),
   z.object({ sessionUpdate: z.literal("config_option_update"), configOptions: z.array(AcpConfigOptionSchema) }).loose(),
   z.object({ sessionUpdate: z.literal("usage_update"), used: z.number().int().nonnegative(), size: z.number().int().nonnegative() }).loose(),
-  z.object({
-    sessionUpdate: z.literal("compaction_update"), compactionId: z.string(), status: z.string(),
-    summary: z.array(AcpContentBlockSchema).nullish(), error: z.string().nullish(),
-  }).loose(),
-  z.object({ sessionUpdate: z.literal("compaction_summary_chunk"), compactionId: z.string(), content: AcpContentBlockSchema }).loose(),
 ]);
 export type AcpSessionUpdate = z.infer<typeof AcpSessionUpdateSchema>;
 
@@ -171,7 +181,7 @@ export const AcpPermissionRequestSchema = z.object({
 export type AcpPermissionRequest = z.infer<typeof AcpPermissionRequestSchema>;
 
 export type AcpMcpServer = { type: "http"; name: string; url: string; headers: { name: string; value: string }[] };
-export type AcpSessionMeta = { antigravity: { systemPrompt?: { append: string }; eagerMcpServers?: string[] } };
+export type AcpSessionMeta = { antigravity: { systemPrompt?: { append: string } } };
 export type AcpClientInbound = Extract<AcpInbound, { kind: "answered" }> | (Exclude<AcpInbound, { kind: "answered" }> & { method: AcpAgentMethod });
 export type AcpPromptBlock ={ type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 

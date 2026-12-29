@@ -1104,9 +1104,11 @@ test("selected providers complete the shared thread boundary journey in one clon
         if (fakeModel) fakeModel.enqueue(journey.fake.selfCompaction(liveNote));
         const selfCompactionTurn = await submit(journey.selfCompaction());
         const compacted = await waitTurn(selfCompactionTurn);
-        assert.deepEqual(compacted.turns.flatMap(turn => turn.items)
-          .filter(item => item.type === "contextCompaction" && !knownCompactions.has(item.id)), [],
-        "Workbench must not compact a provider that compacts itself");
+        // agy reports no compaction event; its collapsed context usage is the one sign, recorded as its own in-place compaction.
+        const selfCompactions = compacted.turns.flatMap(turn => turn.items)
+          .filter(item => item.type === "contextCompaction" && !knownCompactions.has(item.id));
+        assert.deepEqual(selfCompactions.map(item => item.type === "contextCompaction" ? item.inPlace?.harness : null), [provider],
+          "The provider's own compaction must show once, recorded in place, and Workbench must not compact it");
         assert.equal(compacted.turns.at(-1)?.id, selfCompactionTurn, "Workbench must start no turn of its own around it");
       } else {
         // The fresh session's first input carries the handoff.

@@ -17,7 +17,6 @@ function harness(exitCode = 1) {
       if (!runtime.installed) throw new Error("Antigravity is not installed.");
       return "agy";
     },
-    prepareHome: async () => "/view",
     logRoot: "/logs",
     now: () => now,
     runCommand: async (_executable, command, args) => {

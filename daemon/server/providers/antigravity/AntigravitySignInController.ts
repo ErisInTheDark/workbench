@@ -24,7 +24,6 @@ export default class AntigravitySignInController implements ProviderSignInAdapte
   constructor(private readonly options: {
     sessions: AntigravitySessionHost;
     resolveExecutable: () => string;
-    prepareHome: () => Promise<string>;
     logRoot: string;
     readUsage: () => Promise<AntigravityUsage>;
   }) {}
@@ -38,18 +37,18 @@ export default class AntigravitySignInController implements ProviderSignInAdapte
     }];
   }
 
-  private async launch(kind: string) {
+  private launch(kind: string) {
     const process = this.options.sessions.launch({
       scope: `${kind}:${randomUUID()}`, executable: this.options.resolveExecutable(),
-      args: antigravityAcpArgs(path.join(this.options.logRoot, `${kind}.log`)), cwd: os.homedir(),
-      env: antigravityEnvironment({ geminiHome: await this.options.prepareHome() }),
+      args: antigravityAcpArgs({ logFile: path.join(this.options.logRoot, `${kind}.log`) }), cwd: os.homedir(),
+      env: antigravityEnvironment(),
     });
     return { process, client: new AcpClient(process) };
   }
 
   async begin(integrationId: string, methodId: string, signal: AbortSignal): Promise<ProviderSignInFlow> {
     if (integrationId !== INTEGRATION_ID || methodId !== METHOD.id) throw new Error("Unknown Antigravity sign-in method.");
-    const { process, client } = await this.launch("signin");
+    const { process, client } = this.launch("signin");
     const stop = () => { void process.close(); };
     signal.addEventListener("abort", stop, { once: true });
     try {
@@ -82,7 +81,7 @@ export default class AntigravitySignInController implements ProviderSignInAdapte
 
   async signOut(integrationId: string) {
     if (integrationId !== INTEGRATION_ID) throw new Error("Unknown Antigravity account.");
-    const { process, client } = await this.launch("signout");
+    const { process, client } = this.launch("signout");
     try {
       const signal = AbortSignal.timeout(30_000);
       const initialized = await client.initialize("1", signal);

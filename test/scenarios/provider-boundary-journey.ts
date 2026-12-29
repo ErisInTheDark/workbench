@@ -268,8 +268,9 @@ export function createProviderBoundaryJourney(
         ] : provider === "antigravity" ? [
           // A write the claim check allows; Workbench allows agy's prompt for it without asking.
           call("write_file", { Path: path.join(projectRoot, PROVIDER_NATIVE_ALLOWED_WRITE_FILE), Content: PROVIDER_SEARCH_PROOF }),
-          // A write the thread's claims refuse; Workbench declines agy's prompt for it, which ends agy's turn.
-          { ...call("write_file", { Path: path.join(projectRoot, PROVIDER_NATIVE_WRITE_FILE), Content: PROVIDER_SEARCH_PROOF }), endsTurn: true },
+          // A write the thread's claims refuse; Workbench's claim hook denies it and agy hands the reason back to the model.
+          call("write_file", { Path: path.join(projectRoot, PROVIDER_NATIVE_WRITE_FILE), Content: PROVIDER_SEARCH_PROOF }),
+          endTurn(`${finalProof} ${prefixProof} ${title}`),
         ] : [endTurn(`${finalProof} ${prefixProof} ${title}`)]),
       ],
     },

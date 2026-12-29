@@ -5,6 +5,7 @@
  *   adapter, while preserving the harness's live processes.
  */
 import path from "node:path";
+import { logProcess } from "workbench-shared/process/process-log";
 import ReloadableNode from "../../runtime/ReloadableNode";
 import { resolveProviderRuntime } from "../provider-runtimes";
 import type { DaemonProcessContext } from "../../daemon-process-context";
@@ -33,9 +34,13 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
     // Resolved per launch, so an install from Settings applies to the very next turn.
     const resolveExecutable = () => resolveProviderRuntime(context.dataRootPath, "antigravity", context.providerRuntimePins.antigravity()).executable;
     const logRoot = path.join(context.dataRootPath, "daemon", "providers", "antigravity", "logs");
-    const home = new AntigravityHomeView({ root: path.join(context.dataRootPath, "daemon", "providers", "antigravity", "home"), hookCommand: CLAIM_HOOK_COMMAND });
-    const prepareHome = () => home.prepare();
-    const configuration = new AntigravityConfigurationController({ sessions, resolveExecutable, prepareHome, logRoot });
+    const providerRoot = path.join(context.dataRootPath, "daemon", "providers", "antigravity");
+    const home = new AntigravityHomeView({ sessionsRoot: path.join(providerRoot, "sessions"), hookCommand: CLAIM_HOOK_COMMAND });
+    // Live processes keep their views across reloads; with none alive, every view is rewritten at its thread's next launch anyway.
+    if (!sessions.all().length) void home.clearSessions().catch((error: unknown) => {
+      logProcess({ source: "ANTIGRAVITY", subject: "session views", status: "failed", detail: "leftovers kept", error });
+    });
+    const configuration = new AntigravityConfigurationController({ sessions, resolveExecutable, logRoot });
     const transcript = new AntigravityTranscriptAdapter({
       threads: build.get("threadIdentity"), items: build.get("transcriptIdentity"), transcript: build.get("transcript"),
     });
@@ -45,7 +50,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       logRoot,
       sessions,
       resolveExecutable,
-      prepareHome,
+      prepareThreadHome: (threadId, wbUrl) => home.prepareThread(threadId, wbUrl),
       identities: build.get("threadIdentity"),
       projects: build.get("projectCatalog"),
       questionnaires: build.get("questionnaires"),
@@ -65,7 +70,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       },
     });
     const signIn = new AntigravitySignInController({
-      sessions, resolveExecutable, prepareHome, logRoot, readUsage: () => configuration.readUsage(),
+      sessions, resolveExecutable, logRoot, readUsage: () => configuration.readUsage(),
     });
     const dispose = async () => {
       lifetime.abort(new Error("Antigravity provider bridge disposed."));

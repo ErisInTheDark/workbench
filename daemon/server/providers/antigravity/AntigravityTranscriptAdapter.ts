@@ -3,7 +3,7 @@
  * - isAntigravityWorkbenchCall: whether an agy tool call is a wb MCP call, which Workbench records itself.
  * - AntigravityTranscriptTurnState: plain in-flight transcript state of one live turn, handed across bridge reloads.
  * - default AntigravityTranscriptAdapter: admit Antigravity threads, turns, ACP session updates (streamed messages and thoughts,
- *   native tool calls with their file edit evidence and claim refusals, step checklist updates, compaction summaries), steers, questionnaires, wb calls and context usage into
+ *   native tool calls with their file edit evidence and claim refusals, step checklist updates), agy's own compactions, steers, questionnaires, wb calls and context usage into
  *   canonical history, and expose which turns this daemon still owns.
  */
 import { randomUUID } from "node:crypto";
@@ -74,7 +74,6 @@ export interface AntigravityTranscriptTurnState {
   scope: TurnScope;
   open: OpenBlock | null;
   tools: [string, ToolState][];
-  compaction: [string, string] | null;
   steps: AgentStepsState | null;
 }
 
@@ -142,8 +141,6 @@ export default class AntigravityTranscriptAdapter {
   private readonly turns = new Map<WorkbenchTurnId, TurnScope>();
   private readonly open = new Map<WorkbenchTurnId, OpenBlock>();
   private readonly tools = new Map<WorkbenchTurnId, Map<string, ToolState>>();
-  /** The compaction summary streaming in a turn: its id and text so far. */
-  private readonly compactions = new Map<WorkbenchTurnId, [string, string]>();
   /** Each turn's step checklist as its last update left it; per turn, as t3code keeps it, since agy's own reset point is undocumented. */
   private readonly steps = new Map<WorkbenchTurnId, AgentStepsState>();
   /** Native calls Workbench refused for lacking claims, whose rows say so whatever agy's own result reads. */
@@ -162,7 +159,6 @@ export default class AntigravityTranscriptAdapter {
     return {
       scope: { ...scope }, open: open ? { ...open } : null,
       tools: [...this.tools.get(turnId) ?? []].map(([id, tool]) => [id, { ...tool }]),
-      compaction: this.compactions.get(turnId) ?? null,
       steps: this.steps.get(turnId) ?? null,
     };
   }
@@ -172,7 +168,6 @@ export default class AntigravityTranscriptAdapter {
     this.turns.set(turnId, { ...state.scope });
     if (state.open) this.open.set(turnId, { ...state.open });
     this.tools.set(turnId, new Map(state.tools.map(([id, tool]) => [id, { ...tool }])));
-    if (state.compaction) this.compactions.set(turnId, state.compaction);
     if (state.steps) this.steps.set(turnId, state.steps);
   }
 
@@ -283,19 +278,6 @@ export default class AntigravityTranscriptAdapter {
         });
         return;
       }
-      case "compaction_summary_chunk": {
-        const [id, text] = this.compactions.get(turnId) ?? [update.compactionId, ""];
-        const next = text + contentText(update.content);
-        this.compactions.set(turnId, [id, next]);
-        await this.recordItem(threadId, turnId, `compaction:${id}`, blockItem("text", next), Date.now(), "provider", "streaming");
-        return;
-      }
-      case "compaction_update": {
-        const summary = update.summary?.map(contentText).join("") ?? this.compactions.get(turnId)?.[1] ?? "";
-        this.compactions.set(turnId, [update.compactionId, summary]);
-        if (summary) await this.recordItem(threadId, turnId, `compaction:${update.compactionId}`, blockItem("text", summary));
-        return;
-      }
       default:
     }
   }
@@ -377,6 +359,15 @@ export default class AntigravityTranscriptAdapter {
     }], { source: "provider" });
   }
 
+  /** agy summarised its own history mid-turn; the session it keeps is the same one, so the marker is in place. */
+  async recordSelfCompaction(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId) {
+    await this.closeBlock(turnId);
+    await this.owners.transcript.record([{
+      kind: "contextCompaction", threadId, turnId, phase: "completed", observedAt: Date.now(),
+      reference: `self:${randomUUID()}`, inPlace: { harness: "antigravity" },
+    }], { source: "provider" });
+  }
+
   ownsTurn(turnId: WorkbenchTurnId) {
     return this.turns.has(turnId);
   }
@@ -400,7 +391,6 @@ export default class AntigravityTranscriptAdapter {
     this.turns.delete(turnId);
     this.tools.delete(turnId);
     this.unclaimed.delete(turnId);
-    this.compactions.delete(turnId);
     this.steps.delete(turnId);
   }
 

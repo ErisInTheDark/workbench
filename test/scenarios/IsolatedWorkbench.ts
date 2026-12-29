@@ -1003,6 +1003,10 @@ stream_max_retries = 0
     if (options.preserveDiagnostics || failures.length) {
       try {
         diagnosticsPath = await WorkbenchTestProcessResources.retainScenarioDiagnostics(this.root);
+        // agy writes its own log per thread; the daemon log only sees what reached ACP.
+        await fs.cp(
+          path.join(this.dataRootPath, "daemon/providers/antigravity/logs"), path.join(diagnosticsPath, "antigravity-logs"), { recursive: true },
+        ).catch((error: unknown) => { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; });
         console.error(`Scenario diagnostics retained: ${diagnosticsPath}`);
       } catch (error) {
         diagnosticsFailed = true;

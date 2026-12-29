@@ -4,7 +4,8 @@
  * - AntigravityThreadOperationsOptions: bind harness-owned `agy acp` processes to Workbench identity, state, lifecycle publication,
  *   approvals and managed MCP.
  * - default AntigravityThreadOperations: own Antigravity admission, one `agy acp` process per thread session (opened by
- *   `session/new` or `session/resume`, configured by `session/set_config_option`), the reader that routes each process's messages,
+ *   `session/new` or `session/resume`, configured by `session/set_config_option`, reaching `wb` through its own home view's
+ *   mcp_config.json), the reader that routes each process's messages and names updates it cannot read,
  *   steers, interruption, reload handoff, native `/compact`, and the live turn behind an MCP scope.
  */
 import os from "node:os";
@@ -36,10 +37,10 @@ import type WorkbenchTranscriptReconciliationController from "../../transcript/W
 import withSlowPhaseLog from "../../lib/slow-phase-log";
 import AcpClient, {
   AcpSessionNotificationSchema, AcpSessionUpdateSchema, configValues, readConfigOptions,
-  type AcpConfigOption, type AcpInitializeResponse, type AcpMcpServer, type AcpSessionMeta, type AcpSessionSetup,
+  type AcpConfigOption, type AcpInitializeResponse, type AcpSessionMeta, type AcpSessionSetup,
 } from "./acp-protocol";
 import { antigravityAcpArgs, antigravityEnvironment, authenticateAntigravity } from "./antigravity-process";
-import { ANTIGRAVITY_COMPACTION_INPUT, antigravityPromptContent } from "./antigravity-prompt-content";
+import { ANTIGRAVITY_COMPACTION_INPUT, antigravityPromptContent, isAntigravityCompactionInput } from "./antigravity-prompt-content";
 import AntigravityLiveTurn, { type AntigravityLiveTurnSnapshot } from "./AntigravityLiveTurn";
 import type AntigravitySessionHost from "./AntigravitySessionHost";
 import type { AntigravityProcess } from "./AntigravitySessionHost";
@@ -60,8 +61,8 @@ export interface AntigravityThreadOperationsOptions {
   sessions: AntigravitySessionHost;
   /** Workbench-installed `agy` executable; throws when it isn't installed. */
   resolveExecutable: () => string;
-  /** Refresh the Workbench view of the user's agy home and return it as GEMINI_HOME. */
-  prepareHome: () => Promise<string>;
+  /** The thread's view of the user's agy home, refreshed to name this process's `wb` endpoint. */
+  prepareThreadHome: (threadId: string, wbUrl: string) => Promise<string>;
   identities: WorkbenchThreadIdentityController;
   projects: WorkbenchProjectCatalogController;
   questionnaires: WorkbenchQuestionnaireController;
@@ -83,34 +84,15 @@ export interface AntigravityThreadOperationsOptions {
   }): Promise<string>;
 }
 
-/** agy 1.5.26 loads client MCP servers lazily unless `_meta` names them eager (t3code AntigravityAcpSupport.ts#L93). */
-const EAGER_MCP_SERVERS_RELEASE = [1, 5, 26] as const;
 /** A session advertises its slash commands shortly after it opens (t3code waits the same way before `/compact`). */
 const COMMANDS_WAIT_MS = 5_000;
 const ACP_CLIENT_VERSION = "1";
 
-function version(value: string | null | undefined) {
-  const match = /^(\d+)\.(\d+)\.(\d+)/u.exec(value ?? "");
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] as const : null;
-}
-
-function atLeast(found: readonly number[] | null, wanted: readonly number[]) {
-  if (!found) return false;
-  for (let index = 0; index < wanted.length; index++) {
-    if (found[index] !== wanted[index]) return found[index]! > wanted[index]!;
-  }
-  return true;
-}
-
-/** `_meta.antigravity` as t3code builds it (`antigravitySessionMeta`). */
+/** `_meta.antigravity` as t3code builds it (`antigravitySessionMeta`); `wb` is a config server, so no client server needs eager loading. */
 function sessionMeta(initialized: AcpInitializeResponse, append: string): AcpSessionMeta | undefined {
   const extension = initialized.agentCapabilities?._meta?.antigravity;
   const prompt = extension && typeof extension === "object" ? (extension as { systemPrompt?: { append?: unknown } }).systemPrompt : undefined;
-  const antigravity = {
-    ...(append && prompt?.append === true ? { systemPrompt: { append } } : {}),
-    ...(atLeast(version(initialized.agentInfo?.version), EAGER_MCP_SERVERS_RELEASE) ? { eagerMcpServers: ["wb"] } : {}),
-  };
-  return Object.keys(antigravity).length ? { antigravity } : undefined;
+  return append && prompt?.append === true ? { antigravity: { systemPrompt: { append } } } : undefined;
 }
 
 export default class AntigravityThreadOperations implements WorkbenchProviderThreads {
@@ -121,6 +103,7 @@ export default class AntigravityThreadOperations implements WorkbenchProviderThr
   private readonly readers = new Map<string, { stop: AbortController; done: Promise<void> }>();
   private readonly pending = new Set<Promise<void>>();
   private readonly opening = new Map<WorkbenchThreadId, Promise<AntigravityProcess>>();
+  private readonly unreadUpdates = new Set<string>();
   /** A native compaction waiting for its session's slash commands, by process scope. */
   private readonly commandWaiters = new Map<string, () => void>();
 
@@ -221,7 +204,10 @@ export default class AntigravityThreadOperations implements WorkbenchProviderThr
     const notification = AcpSessionNotificationSchema.safeParse(params);
     if (!notification.success) return;
     const parsed = AcpSessionUpdateSchema.safeParse(notification.data.update);
-    if (!parsed.success) return;
+    if (!parsed.success) {
+      this.reportUnreadUpdate(process, notification.data.update);
+      return;
+    }
     const update = parsed.data;
     if (process.facts && update.sessionUpdate === "available_commands_update") {
       process.facts.commands = update.availableCommands.map(command => command.name);
@@ -230,6 +216,17 @@ export default class AntigravityThreadOperations implements WorkbenchProviderThr
       process.facts.configOptions = update.configOptions;
     }
     if (turn && notification.data.sessionId === turn.sessionId) await turn.update(update);
+  }
+
+  /** Updates Workbench does not read are named once per process, by kind and field names only, so what agy sends stays discoverable. */
+  private reportUnreadUpdate(process: AntigravityProcess, update: { sessionUpdate: string }) {
+    const key = `${process.scope}:${update.sessionUpdate}`;
+    if (this.unreadUpdates.has(key)) return;
+    this.unreadUpdates.add(key);
+    logProcess({
+      source: "ANTIGRAVITY", subject: `session update ${update.sessionUpdate}`, status: "skipped",
+      detail: `fields ${Object.keys(update).sort().join(", ")}`,
+    });
   }
 
   private collaborators(process: AntigravityProcess, threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, scope: string) {
@@ -403,6 +400,7 @@ export default class AntigravityThreadOperations implements WorkbenchProviderThr
     mark("turn-start");
     const live = new AntigravityLiveTurn({
       scope: facts.mcpScope, sessionId: facts.sessionId, cwd: facts.cwd, projectId, threadId: identity.threadId, turnId, usage,
+      ...isAntigravityCompactionInput(input.input) ? { compaction: true as const } : {},
       ...this.collaborators(process, identity.threadId, turnId, facts.mcpScope),
     });
     this.register(live);
@@ -461,23 +459,24 @@ export default class AntigravityThreadOperations implements WorkbenchProviderThr
     model: string | null, subagentName: string | null, workflowIds?: readonly string[],
   ) {
     const cwd = binding.nativeLocation;
-    const env = antigravityEnvironment({ geminiHome: await this.options.prepareHome(), threadId: identity.threadId });
+    const mcpScope = randomUUID();
+    const endpoint = createWorkbenchMcpEndpointUrl(this.options.daemonOrigin, {
+      provider: "antigravity", client: mcpScope,
+      projectLocal: isSamePath(cwd, this.options.workbenchRoot), subagent: Boolean(subagentName),
+    });
+    // `wb` comes from the view's mcp_config.json, the only place agy takes a per-server call timeout.
+    const geminiDir = await this.options.prepareThreadHome(identity.threadId, endpoint.href);
+    const env = antigravityEnvironment({ threadId: identity.threadId });
     // ACP gives agy the session's folder; a long-lived process started there would lock it against moves on Windows.
-    const process = this.options.sessions.launch({
+    const process: AntigravityProcess = this.options.sessions.launch({
       scope: identity.threadId, executable: this.options.resolveExecutable(),
-      args: antigravityAcpArgs(path.join(this.options.logRoot, `${identity.threadId}.log`)), cwd: os.homedir(), env,
+      args: antigravityAcpArgs({ logFile: path.join(this.options.logRoot, `${identity.threadId}.log`), geminiDir }), cwd: os.homedir(), env,
     });
     try {
       const client = new AcpClient(process);
       const signal = this.options.signal;
       const initialized = await client.initialize(ACP_CLIENT_VERSION, signal);
       await authenticateAntigravity(client, process, env, initialized, signal);
-      const mcpScope = randomUUID();
-      const endpoint = createWorkbenchMcpEndpointUrl(this.options.daemonOrigin, {
-        provider: "antigravity", client: mcpScope,
-        projectLocal: isSamePath(cwd, this.options.workbenchRoot), subagent: Boolean(subagentName),
-      });
-      const mcpServers: AcpMcpServer[] = [{ type: "http", name: "wb", url: endpoint.href, headers: [] }];
       const append = await this.options.buildAppend({
         cwd, projectId: identity.projectId, threadId: identity.threadId, model, subagentName, ...workflowIds ? { workflowIds } : {},
       });
@@ -486,8 +485,8 @@ export default class AntigravityThreadOperations implements WorkbenchProviderThr
       process.facts = { threadId: identity.threadId, sessionId: resumable ? binding.nativeThreadId : "", cwd, mcpScope, commands: [], configOptions: [] };
       this.listen(process);
       const setup: AcpSessionSetup = resumable
-        ? await client.resumeSession({ sessionId: binding.nativeThreadId, cwd, mcpServers, ...(meta ? { _meta: meta } : {}) }, signal)
-        : await client.newSession({ cwd, mcpServers, ...(meta ? { _meta: meta } : {}) }, signal);
+        ? await client.resumeSession({ sessionId: binding.nativeThreadId, cwd, mcpServers: [], ...(meta ? { _meta: meta } : {}) }, signal)
+        : await client.newSession({ cwd, mcpServers: [], ...(meta ? { _meta: meta } : {}) }, signal);
       const sessionId = resumable ? binding.nativeThreadId : setup.sessionId;
       if (!sessionId) throw new Error("Antigravity opened a session without an id.");
       process.facts = { ...process.facts, sessionId, configOptions: setup.configOptions ?? process.facts.configOptions };

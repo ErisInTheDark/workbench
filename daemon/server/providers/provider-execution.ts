@@ -121,6 +121,8 @@ export interface WorkbenchProviderTools {
      * adapter renders the call's streamed input as commentary under the call's own reference.
      */
     hostsUserMessage?: boolean;
+    /** `_meta` entries every listed tool carries, for client behaviour the provider documents per tool. */
+    toolMeta?: Readonly<Record<string, unknown>>;
     /** The model sees a successful result's structured content instead of its text, so Workbench sends only the text. */
     modelReadsStructuredContent?: boolean;
     /** Code-mode tools are called only from model-written scripts, so their results reach a program; the provider bounds what the script returns. */

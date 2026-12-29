@@ -269,6 +269,35 @@ test("results of tools nested in provider code mode reach the script whole, whil
   }
 });
 
+test("a provider's tool meta reaches every listed tool beside the meta each tool already carries", async () => {
+  let toolMeta: Record<string, unknown> | undefined;
+  const tools: WorkbenchProviderTools = {
+    caller: async () => ({ harness: "antigravity", threadId: WorkbenchThreadIdSchema.parse("thread"), cwd: "C:/workspace" }),
+    describe: async () => ({ shellDescription: "test", ...(toolMeta ? { toolMeta } : {}) }),
+    patchClaims: async () => "",
+  };
+  const controller = new WorkbenchAgentMcpController({
+    tools: () => tools, daemonOrigin: "http://127.0.0.1:4500",
+    requestRegistry: new WorkbenchAgentMcpRequestRegistry(),
+    executeCommand: async () => Response.json({}),
+  });
+  const server = await startController(controller);
+  const client = await connectClient(server.url);
+  try {
+    const plain = (await client.listTools()).tools;
+    toolMeta = { "client/always": true };
+    const marked = (await client.listTools()).tools;
+    assert.ok(marked.length > 1);
+    assert.deepEqual(marked.map(tool => tool.name), plain.map(tool => tool.name));
+    for (const [index, tool] of marked.entries()) {
+      assert.deepEqual(tool._meta, { ...plain[index]!._meta, "client/always": true }, tool.name);
+    }
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
 for (const hosts of [true, false]) {
   test(`the user-message tool is ${hosts ? "acknowledged without a transcript item or command" : "absent"} when the provider ${hosts ? "hosts" : "does not host"} it`, async () => {
     const recorded: string[] = [];

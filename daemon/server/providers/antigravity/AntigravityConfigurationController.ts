@@ -51,7 +51,6 @@ export default class AntigravityConfigurationController {
   constructor(private readonly options: {
     sessions: AntigravitySessionHost;
     resolveExecutable: () => string;
-    prepareHome: () => Promise<string>;
     logRoot: string;
     runCommand?: typeof runAntigravityCommand;
     now?: () => number;
@@ -83,10 +82,10 @@ export default class AntigravityConfigurationController {
   /** A probe `session/new`, as t3code's health check opens one, read for its model and thinking options. */
   private async probe() {
     const scope = `probe:${randomUUID()}`;
-    const env = antigravityEnvironment({ geminiHome: await this.options.prepareHome() });
+    const env = antigravityEnvironment();
     const process = this.options.sessions.launch({
       scope, executable: this.options.resolveExecutable(),
-      args: antigravityAcpArgs(path.join(this.options.logRoot, "probe.log")), cwd: os.homedir(), env,
+      args: antigravityAcpArgs({ logFile: path.join(this.options.logRoot, "probe.log") }), cwd: os.homedir(), env,
     });
     try {
       const client = new AcpClient(process);
@@ -122,7 +121,7 @@ export default class AntigravityConfigurationController {
       const log = path.join(scratch, "usage.log");
       const run = await (this.options.runCommand ?? runAntigravityCommand)(
         executable, "usage", ["--log-file", log],
-        antigravityEnvironment({ geminiHome: await this.options.prepareHome() }), this.lifetime.signal,
+        antigravityEnvironment(), this.lifetime.signal,
       );
       return readAntigravityUsage(run, await readFile(log, "utf8").catch(() => ""));
     } finally {
