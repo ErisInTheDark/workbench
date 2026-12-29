@@ -18,6 +18,7 @@ allowBuilds:
   sharp: true
 minimumReleaseAgeExclude:
   - "@opencode/*"
+  - "@inthedark/*"
   - "@github/copilot"
   - "@github/copilot-*"
   - "@anthropic-ai/*"
