@@ -569,6 +569,7 @@ export default class WorkbenchAppStateController {
       modelPreferences: this.#repository.query(selectRows(appStateClientTables.modelPreferences, revised)),
       modelGroupDisclosures: this.#repository.query(selectRows(appStateClientTables.modelGroupDisclosures, revised)),
       hiddenLimitAllowances: this.#repository.query(selectRows(appStateClientTables.hiddenLimitAllowances, revised)),
+      foldedProjectFolders: this.#repository.query(selectRows(appStateClientTables.foldedProjectFolders, revised)),
       lastLaunchTarget: this.#repository.query(selectRows(appStateClientTables.lastLaunchTarget, revised)),
       lastProjectSelectionProjects: lastProjectSelections.length
         ? this.#repository.query(selectRows(appStateClientTables.lastProjectSelectionProjects))
@@ -642,6 +643,10 @@ export default class WorkbenchAppStateController {
             harness: record.harness, models: record.models, deleted: 0, revision,
           }, { conflictColumns: ["harness", "models"], updateColumns: ["deleted", "revision"] }),
         ];
+      case "foldedProjectFolder":
+        return [upsertRow(appStateTables.foldedProjectFolders, {
+          daemon_id: record.folder.daemonId, project_id: record.folder.projectId, deleted: 0, revision,
+        }, { conflictColumns: ["daemon_id", "project_id"], updateColumns: ["deleted", "revision"] })];
       case "globalPreference":
         return [
           ...clearGlobalList(record.preference.key),
@@ -795,6 +800,10 @@ export default class WorkbenchAppStateController {
       case "hiddenLimitAllowance":
         return [updateRows(appStateTables.hiddenLimitAllowances, { deleted: 1, revision }, {
           harness: identity.harness, models: identity.models,
+        })];
+      case "foldedProjectFolder":
+        return [updateRows(appStateTables.foldedProjectFolders, { deleted: 1, revision }, {
+          daemon_id: identity.folder.daemonId, project_id: identity.folder.projectId,
         })];
       case "globalPreference":
         return [

@@ -252,7 +252,8 @@ export default class WorkbenchAppStateRepository {
       // Deleted parents have no children. Preserve their canonical tombstones too,
       // without passing empty deleted payloads through live-record constructors.
       for (const table of appStateSchema.currentTables) {
-        if (!("project_id" in table.columns) || !("deleted" in table.columns) || table.name === "last_launch_target") continue;
+        if (!("daemon_registration_id" in table.columns) || !("project_id" in table.columns) || !("deleted" in table.columns)
+          || table.name === "last_launch_target") continue;
         const names = Object.keys(table.columns);
         const columns = names.map(name => `"${name}"`).join(", ");
         const values = names.map(name => name === "project_id" || name === "revision" ? "?" : `"${name}"`).join(", ");

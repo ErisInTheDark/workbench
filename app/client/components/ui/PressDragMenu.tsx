@@ -1,8 +1,10 @@
 /*
  * Exports:
  * - default PressDragMenu: fit-content anchored menu (centred by default, opening above or below by room) with press-drag, click, touch and keyboard selection (right-click opens it when click is the trigger's action), an optional heading, and optional edge-to-edge item rows; shift+scroll over a single-choice menu's trigger steps its pick.
- * - PressDragMenuItem/PressDragMenuGroup: stable action and optional grouped navigation content.
- * - getPressDragGroupItems: items available from a saved-open group.
+ *   Middle-clicking a row, or holding it on touch, calls `onAuxSelect`.
+ * - PressDragMenuItem/PressDragMenuGroup: stable action and optional grouped navigation content, each group ending in an
+ *   optional folded disclosure of more items; sections read from the trigger, so upward menus lay them out bottom-up.
+ * - getPressDragGroupItems: items available from a saved-open group, with its folded tail while unfolded.
  */
 "use client";
 
@@ -14,7 +16,7 @@ import { useOwnerDocument, viewportBounds } from "./owner-document";
 import { getPressDragMenuPick, getPressDragTouchIntent, transitionPressDragMenu, type PressDragMenuEvent, type PressDragMenuState, type PressDragTouchIntent } from "./press-drag-menu-state";
 import { tooltip } from "./tooltip-attributes";
 import { useShiftWheelStep } from "./use-shift-wheel-step";
-import { claimTouchPress } from "./touch-press";
+import { claimTouchPress, contributeTouchPress } from "./touch-press";
 import { positionWorkbenchPopover } from "../workbench/workbench-popover-geometry";
 import WorkbenchMenuAction from "../workbench/WorkbenchMenuAction";
 import WorkbenchMenuSurface from "../workbench/WorkbenchMenuSurface";
@@ -29,14 +31,20 @@ export interface PressDragMenuGroup {
   id: string;
   label: string;
   navigation?: ReactNode;
+  /** Drawn without its heading or fold toggle, as a menu's only section: folded items show, grouped at its end. */
+  bare?: boolean;
   open?: boolean;
   /** Shown in place of an open group's items when it has none. */
   empty?: string;
   items: readonly PressDragMenuItem[];
+  /** Items tucked into a disclosure ending the group, which the menu opens and closes. */
+  folded?: { label: string; items: readonly PressDragMenuItem[] };
 }
 
-export function getPressDragGroupItems (group: PressDragMenuGroup): readonly PressDragMenuItem[] {
-  return group.open === false ? [] : group.items;
+/** A group's pickable items: none while saved closed, its folded tail only while `foldedOpen`. */
+export function getPressDragGroupItems (group: PressDragMenuGroup, foldedOpen = false): readonly PressDragMenuItem[] {
+  if (group.open === false) return [];
+  return foldedOpen && group.folded ? [...group.items, ...group.folded.items] : group.items;
 }
 
 const menuMaxWidth = 440;
@@ -46,7 +54,7 @@ const flushItemClassName = "p-0! overflow-hidden";
 type MenuPlacement = { style: CSSProperties; below: boolean };
 
 export default function PressDragMenu ({
-  children, label, tooltip: hover, heading, getItems, items: suppliedItems, groups, groupNavigationLabel = "Menu sections", onOpen, onSelect, onActivate, triggerAppearance = "default", triggerClassName, triggerAttributes, align = "center", disabled = false,
+  children, label, tooltip: hover, heading, getItems, items: suppliedItems, groups: listedGroups, groupsFromTrigger = false, groupNavigationLabel = "Menu sections", onOpen, onSelect, onAuxSelect, onActivate, triggerAppearance = "default", triggerClassName, triggerAttributes, align = "center", disabled = false,
   flushItems = false, maxHeight = 480,
 }: {
   children: ReactNode;
@@ -63,9 +71,13 @@ export default function PressDragMenu ({
   getItems?: () => readonly PressDragMenuItem[];
   items?: readonly PressDragMenuItem[];
   groups?: readonly PressDragMenuGroup[];
+  /** Groups and their items are listed nearest-the-trigger first, so a menu opening upward lays them out bottom-up. */
+  groupsFromTrigger?: boolean;
   groupNavigationLabel?: string;
   onOpen?: () => void;
   onSelect: (id: string, trigger: HTMLButtonElement) => void;
+  /** A middle click on an item's row, or a touch hold; the menu stays open. */
+  onAuxSelect?: (id: string) => void;
   onActivate?: (trigger: HTMLButtonElement) => void;
   triggerAppearance?: "default" | "plain";
   triggerClassName?: string;
@@ -82,9 +94,24 @@ export default function PressDragMenu ({
     interaction: { kind: "closed" }, items: [],
   });
   const [placement, setPlacement] = useState<MenuPlacement | null>(null);
+  const [foldedOpen, setFoldedOpen] = useState<ReadonlySet<string>>(() => new Set());
   const open = menu.interaction.kind !== "closed";
-  const items = useMemo(() => groups?.flatMap(getPressDragGroupItems) ?? suppliedItems ?? menu.items,
-    [groups, suppliedItems, menu.items]);
+  /** Sections read away from the trigger, heading first: bottom-up in an upward menu, so their folded end is on top. */
+  const bottomUp = !placement?.below;
+  const groups = useMemo(() => !listedGroups || !groupsFromTrigger || !bottomUp ? listedGroups : [...listedGroups].reverse().map(group => ({
+    ...group,
+    items: [...group.items].reverse(),
+    ...group.folded ? { folded: { ...group.folded, items: [...group.folded.items].reverse() } } : {},
+  })), [listedGroups, groupsFromTrigger, bottomUp]);
+  const groupItems = (group: PressDragMenuGroup, opened: ReadonlySet<string> = foldedOpen) => {
+    const pickable = getPressDragGroupItems(group, group.bare || opened.has(group.id));
+    if (!bottomUp || !group.folded?.items.length || pickable.length === group.items.length) return pickable;
+    return [...pickable.slice(group.items.length), ...group.items];
+  };
+  /** Every open starts with folds closed. */
+  const openingItems = () => groups?.flatMap(group => groupItems(group, new Set())) ?? suppliedItems ?? getItems?.() ?? [];
+  const items = useMemo(() => groups?.flatMap(group => groupItems(group)) ?? suppliedItems ?? menu.items,
+    [groups, suppliedItems, menu.items, foldedOpen, bottomUp]);
   useShiftWheelStep(trigger, () => {
     if (disabled || open || onActivate) return null;
     const pick = getPressDragMenuPick(groups?.map(group => group.items) ?? [suppliedItems ?? getItems?.() ?? []]);
@@ -132,7 +159,8 @@ export default function PressDragMenu ({
     // Blur before opening so its cancellation cannot close the new drag.
     // Pointer capture owns drag input; focus could inherit the editor's focus-visible state.
     if (event.kind === "press") trigger.current.blur();
-    const items = groups?.flatMap(getPressDragGroupItems) ?? suppliedItems ?? getItems?.() ?? [];
+    const items = openingItems();
+    setFoldedOpen(new Set());
     // Render unplaced and hidden first; the layout effect measures natural size, then places it.
     setPlacement({ style: { left: 0, top: 0, width: "max-content", maxWidth: Math.min(menuMaxWidth, viewportBounds(owner.window()).width - 24), maxHeight, visibility: "hidden" }, below: false });
     setMenu({ interaction: transitionPressDragMenu(menu.interaction, event).state, items });
@@ -170,7 +198,7 @@ export default function PressDragMenu ({
         if (trigger.current) onActivate(trigger.current);
         return;
       }
-      const items = groups?.flatMap(getPressDragGroupItems) ?? suppliedItems ?? getItems?.() ?? [];
+      const items = openingItems();
       begin({ kind: "open", activeId: event.key === "ArrowUp" || event.key === "End" ? items.at(-1)?.id ?? null : items[0]?.id ?? null });
       return;
     }
@@ -242,6 +270,70 @@ export default function PressDragMenu ({
       view.visualViewport?.removeEventListener("scroll", cancel);
     };
   }, [open, menu.interaction, owner]);
+
+  const rail = groups?.some(group => group.navigation !== undefined) ?? false;
+
+  function row (item: PressDragMenuItem, folded = false) {
+    const index = items.findIndex(candidate => candidate.id === item.id);
+    return <WorkbenchMenuAction
+      key={item.id}
+      id={`${menuId}-${index}`}
+      data-menu-row={item.id}
+      role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+      aria-checked={item.checked}
+      tabIndex={-1}
+      className={flushItems ? flushItemClassName : undefined}
+      highlighted={activeId === item.id}
+      onPointerDown={event => {
+        if (event.pointerType !== "touch") event.preventDefault();
+        // On touch, holding a row is its middle click.
+        else if (onAuxSelect) contributeTouchPress(event.nativeEvent, { lift: null, menu: () => { onAuxSelect(item.id); return true; } });
+      }}
+      onMouseDown={event => { if (event.button === 1) event.preventDefault(); }}
+      onPointerMove={event => { if (event.pointerType !== "touch" && menu.interaction.kind === "open") dispatch({ kind: "highlight", id: item.id }); }}
+      onPointerLeave={event => { if (event.pointerType !== "touch" && menu.interaction.kind === "open" && activeId === item.id) dispatch({ kind: "highlight", id: null }); }}
+      onClick={() => dispatch({ kind: "select", id: item.id })}
+      onAuxClick={onAuxSelect ? event => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        onAuxSelect(item.id);
+      } : undefined}
+    ><span className={`block w-full min-w-0 ${folded ? "text-[0.88em] italic opacity-65" : ""}`}>{item.content}</span></WorkbenchMenuAction>;
+  }
+
+  function toggleFolded (groupId: string) {
+    setFoldedOpen(current => {
+      const next = new Set(current);
+      if (!next.delete(groupId)) next.add(groupId);
+      return next;
+    });
+  }
+
+  function foldedTail (group: PressDragMenuGroup, folded: NonNullable<PressDragMenuGroup["folded"]>) {
+    // A headless section keeps its folded items grouped at its end, always shown, with no toggle.
+    if (group.bare) return folded.items.map(item => row(item, true));
+    const unfolded = foldedOpen.has(group.id);
+    const rows = unfolded ? folded.items.map(item => row(item, true)) : null;
+    const chevron = <ChevronIcon aria-hidden="true" className={`shrink-0 ${unfolded ? "rotate-180" : "-rotate-90"}`} size={14} />;
+    return <>
+      {bottomUp ? rows : null}
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-expanded={unfolded}
+        className={`
+          enabled:cursor-pointer flex w-full items-center gap-2 rounded-xl px-3 py-1.5 text-left text-xs text-fg/muted transition-colors
+          duration-surface ease-surface hover:(bg-fg/6 text-text duration-surface-exit) motion-reduce:transition-none
+        `}
+        onPointerDown={event => event.preventDefault()}
+        onClick={() => toggleFolded(group.id)}
+      >
+        {chevron}
+        <span className="min-w-0 truncate">{folded.label}</span>
+      </button>
+      {bottomUp ? null : rows}
+    </>;
+  }
 
   return <>
     <button
@@ -354,11 +446,11 @@ export default function PressDragMenu ({
         dispatch({ kind: "cancel" });
       }}
       style={{ ...placement?.style, zIndex: 60 }}
-      className={groups ? "scrollbar-hover-reveal grid min-h-0 grid-cols-[2.5rem_minmax(0,1fr)] items-start overflow-y-auto overscroll-contain outline-none" : `overflow-y-auto overscroll-contain outline-none ${flushItems ? "scrollbar-hover-reveal space-y-1" : ""}`}
+      className={rail ? "scrollbar-hover-reveal grid min-h-0 grid-cols-[2.5rem_minmax(0,1fr)] items-start overflow-y-auto overscroll-contain outline-none" : `overflow-y-auto overscroll-contain outline-none ${flushItems ? "scrollbar-hover-reveal space-y-1" : groups ? "scrollbar-hover-reveal" : ""}`}
     >
       {groups ? <>
-        <div className="h-[calc(100%+var(--spacing)*4)] bg-fg/3 -ml-1 -my-2 col-1 row-1"></div>
-        <nav aria-label={groupNavigationLabel} className="col-1 row-1 scrollbar-hover-reveal sticky bottom-0 flex max-h-[min(30rem,calc(100vh-1.5rem))] flex-col items-center self-end overflow-y-auto overscroll-contain">
+        {rail ? <div className="h-[calc(100%+var(--spacing)*4)] bg-fg/3 -ml-1 -my-2 col-1 row-1"></div> : null}
+        {rail ? <nav aria-label={groupNavigationLabel} className={`col-1 row-1 scrollbar-hover-reveal sticky flex max-h-[min(30rem,calc(100vh-1.5rem))] flex-col items-center overflow-y-auto overscroll-contain ${placement?.below ? "top-0 self-start" : "bottom-0 self-end"}`}>
           {groups.filter(group => group.navigation !== undefined).map(group => <button
             key={group.id}
             type="button"
@@ -371,46 +463,28 @@ export default function PressDragMenu ({
             onPointerMove={() => { if (menu.interaction.kind === "open") scrollToGroup(group.id); }}
             onClick={() => scrollToGroup(group.id)}
           >{group.navigation}</button>)}
-        </nav>
+        </nav> : null}
         <div className="min-w-0">
-          {groups.map(group => <section key={group.id} data-menu-section={group.id} role="group" aria-label={group.label} className="pb-2 last:-mb-2">
-            {group.open === false ? null : getPressDragGroupItems(group).length ? getPressDragGroupItems(group).map(item => {
-              const index = items.findIndex(candidate => candidate.id === item.id);
-              return <WorkbenchMenuAction
-                key={item.id}
-                id={`${menuId}-${index}`}
-                data-menu-row={item.id}
-                role={item.checked === undefined ? "menuitem" : "menuitemradio"}
-                aria-checked={item.checked}
-                tabIndex={-1}
-                className={flushItems ? flushItemClassName : undefined}
-                highlighted={activeId === item.id}
-                onPointerDown={event => { if (event.pointerType !== "touch") event.preventDefault(); }}
-                onPointerMove={event => { if (event.pointerType !== "touch" && menu.interaction.kind === "open") dispatch({ kind: "highlight", id: item.id }); }}
-                onClick={() => dispatch({ kind: "select", id: item.id })}
-              ><span className="block w-full min-w-0">{item.content}</span></WorkbenchMenuAction>;
-            }) : group.empty ? <p className="m-0 px-3 py-2 text-xs text-fg/muted">{group.empty}</p> : null}
-            <DividerHeading className="px-3 py-2" leading={typeof group.open === "boolean" ? <ChevronIcon
+          {groups.map(group => {
+            const sectionHeading = group.bare ? null : <DividerHeading className="px-3 py-2" leading={typeof group.open === "boolean" ? <ChevronIcon
               aria-hidden="true"
               className={`shrink-0 ${group.open ? "rotate-180" : "-rotate-90"}`}
               size={16}
-            /> : null}>{group.label}</DividerHeading>
-          </section>)}
+            /> : null}>{group.label}</DividerHeading>;
+            const shown = group.open === false ? [] : group.items;
+            const tail = group.open !== false && group.folded?.items.length ? foldedTail(group, group.folded) : null;
+            return <section key={group.id} data-menu-section={group.id} role="group" aria-label={group.label} className="pb-2 last:-mb-2">
+              {bottomUp ? null : sectionHeading}
+              {bottomUp ? tail : null}
+              {group.open === false ? null : shown.length ? shown.map(item => row(item))
+                : !group.folded?.items.length && group.empty ? <p className="m-0 px-3 py-2 text-xs text-fg/muted">{group.empty}</p> : null}
+              {bottomUp ? null : tail}
+              {bottomUp ? sectionHeading : null}
+            </section>;
+          })}
         </div>
       </> : <>{heading ? <p className="m-0 px-3 py-2 text-xs font-semibold text-fg/muted">{heading}</p> : null}
-      {items.map((item, index) => <WorkbenchMenuAction
-        key={item.id}
-        id={`${menuId}-${index}`}
-        data-menu-row={item.id}
-        role={item.checked === undefined ? "menuitem" : "menuitemradio"}
-        aria-checked={item.checked}
-        tabIndex={-1}
-        className={flushItems ? flushItemClassName : undefined}
-        highlighted={activeId === item.id}
-        onPointerDown={event => { if (event.pointerType !== "touch") event.preventDefault(); }}
-        onPointerMove={event => { if (event.pointerType !== "touch" && menu.interaction.kind === "open") dispatch({ kind: "highlight", id: item.id }); }}
-        onClick={() => dispatch({ kind: "select", id: item.id })}
-      ><span className="block w-full min-w-0">{item.content}</span></WorkbenchMenuAction>)}</>}
+      {items.map(item => row(item))}</>}
     </WorkbenchMenuSurface>, owner.document().body) : null}
   </>;
 }

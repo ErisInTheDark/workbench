@@ -32,10 +32,9 @@
  * - workbenchClientStateMutationKinds: record kinds admitted by a route.
  * - WorkbenchProjectRemapSchema: validate project-address adoption.
  * - WorkbenchProjectRemap: daemon-scoped address adoption.
- * - WorkbenchDaemonRegistrationRequestSchema/WorkbenchDaemonRegistrationSchema: durable peer-to-browser registration mapping.
- * - WorkbenchClientStateProjectAliasesSchema: app-owned source-qualified canonical project addresses.
  * - modelGroupDisclosure records: browser-scoped model section visibility.
  * - hiddenLimitAllowance records: model allowances, by provider and lower-cased model name, this browser hides from usage surfaces.
+ * - foldedProjectFolder records: daemon folders this browser folds into the end of their project's picker section.
  * - WorkbenchViewDockValue / viewDock records: each view's dock (a thread's, or a shell tab's), restored into the url when the
  *   view shows again.
  */
@@ -55,7 +54,9 @@ import {
   type MarkTag,
 } from "../workbench/settings/mark-tags.ts";
 import { WorkbenchProjectAliasSchema } from "../workbench/project/project-state.ts";
-import { DaemonIdSchema, LogicalProjectIdSchema, type LogicalProjectId } from "../workbench/identity.ts";
+import { ProjectLocationReferenceSchema, type ProjectLocationReference } from "../workbench/project/project-location.ts";
+import type { WorkbenchClientStateProjectAliasesSchema, WorkbenchDaemonRegistration } from "./workbench-daemon-registrations.ts";
+import { LogicalProjectIdSchema, type LogicalProjectId } from "../workbench/identity.ts";
 import { ProviderKeySchema } from "../workbench/provider/provider-key.ts";
 import {
   THREAD_DETAIL_IDS, THREAD_DETAIL_STATUSES, THREAD_DETAIL_SURFACES, type ThreadDetailHidden,
@@ -70,21 +71,6 @@ import {
   PresentationDraftReferenceSchema,
   type PresentationDraftReference,
 } from "./workbench-presentation-state.ts";
-
-export const WorkbenchDaemonRegistrationRequestSchema = z.object({
-  daemonId: DaemonIdSchema,
-  attachedLocal: z.boolean(),
-}).strict();
-export const WorkbenchDaemonRegistrationSchema = z.object({
-  id: z.string().min(1),
-  daemonId: DaemonIdSchema.nullable(),
-  kind: z.enum(["local", "remote"]),
-}).strict();
-export type WorkbenchDaemonRegistration = z.infer<typeof WorkbenchDaemonRegistrationSchema>;
-export const WorkbenchClientStateProjectAliasesSchema = z.array(z.object({
-  daemonRegistrationId: z.string().min(1),
-  aliases: z.array(WorkbenchProjectAliasSchema),
-}).strict()).default([]);
 
 export const WorkbenchProjectRemapSchema = z.object({
   daemonRegistrationId: z.string().min(1).max(256),
@@ -242,6 +228,7 @@ export type WorkbenchClientStateRecord =
   | { kind: "modelPreference"; harness: WorkbenchHarnessValue; modelId: string; favourite: boolean }
   | { kind: "modelGroupDisclosure"; groupId: string; open: boolean }
   | { kind: "hiddenLimitAllowance"; harness: WorkbenchHarnessValue; models: string }
+  | { kind: "foldedProjectFolder"; folder: ProjectLocationReference }
   | { kind: "globalPreference"; preference: WorkbenchGlobalPreference }
   | { kind: "logicalProjectPreference"; logicalProjectId: LogicalProjectId; preference: WorkbenchLogicalProjectPreference }
   | (ProjectScoped & { kind: "projectPreference"; preference: WorkbenchProjectPreference })
@@ -259,6 +246,7 @@ export type WorkbenchClientStateIdentity =
   | { kind: "modelPreference"; harness: WorkbenchHarnessValue; modelId: string }
   | { kind: "modelGroupDisclosure"; groupId: string }
   | { kind: "hiddenLimitAllowance"; harness: WorkbenchHarnessValue; models: string }
+  | { kind: "foldedProjectFolder"; folder: ProjectLocationReference }
   | { kind: "globalPreference"; key: WorkbenchGlobalPreference["key"] }
   | { kind: "logicalProjectPreference"; logicalProjectId: LogicalProjectId; key: WorkbenchLogicalProjectPreference["key"] }
   | (ProjectScoped & { key: WorkbenchProjectPreference["key"]; kind: "projectPreference" })
@@ -291,7 +279,7 @@ export function createEmptyWorkbenchClientStateRows(): WorkbenchClientStateRows 
 interface WorkbenchClientStateVersion {
   attachmentsAsUrls?: boolean;
   daemonRegistrationId: string;
-  registrations?: z.infer<typeof WorkbenchDaemonRegistrationSchema>[];
+  registrations?: WorkbenchDaemonRegistration[];
   projectAliases?: z.infer<typeof WorkbenchClientStateProjectAliasesSchema>;
   oldestAvailableRevision: number;
   revision: number;
@@ -392,12 +380,14 @@ const attachment = z.union([
   z.object({ id: address, kind: z.literal("image").optional(), url: z.string() }),
 ]);
 const hiddenLimitAllowance = { harness: ProviderKeySchema, models: z.string().min(1).max(40) };
+const foldedProjectFolder = { folder: ProjectLocationReferenceSchema };
 
 export const WorkbenchClientStateRecordSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("modelPreference"), harness: ProviderKeySchema,
     modelId: z.string(), favourite: z.boolean() }),
   z.object({ kind: z.literal("modelGroupDisclosure"), groupId: z.string().min(1).max(600), open: z.boolean() }),
   z.object({ kind: z.literal("hiddenLimitAllowance"), ...hiddenLimitAllowance }),
+  z.object({ kind: z.literal("foldedProjectFolder"), ...foldedProjectFolder }),
   z.object({ kind: z.literal("globalPreference"), preference: GlobalPreferenceSchema }),
   z.object({ kind: z.literal("logicalProjectPreference"), logicalProjectId: LogicalProjectIdSchema,
     preference: LogicalProjectPreferenceSchema }),
@@ -457,6 +447,7 @@ export const WorkbenchClientStateIdentitySchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("modelPreference"), harness: ProviderKeySchema, modelId: z.string() }),
   z.object({ kind: z.literal("modelGroupDisclosure"), groupId: z.string().min(1).max(600) }),
   z.object({ kind: z.literal("hiddenLimitAllowance"), ...hiddenLimitAllowance }),
+  z.object({ kind: z.literal("foldedProjectFolder"), ...foldedProjectFolder }),
   z.object({ kind: z.literal("globalPreference"), key: z.enum([
     "composerSpellCheck", "editorSpellCheck", "projectStatusCountsExpanded", "projectsOpen",
     "reactDevelopmentMode", "reloadNecessaryOpen", "showUnopenableFiles", "sidebarCollapsed",
@@ -550,6 +541,7 @@ const mutationPathByKind = {
   modelPreference: "/api/workbench-client-state/model-preference",
   modelGroupDisclosure: "/api/workbench-client-state/model-group-disclosure",
   hiddenLimitAllowance: "/api/workbench-client-state/hidden-limit-allowance",
+  foldedProjectFolder: "/api/workbench-client-state/folded-project-folder",
   composerDraft: "/api/workbench-client-state/composer-draft",
   expandedDirectory: "/api/workbench-client-state/expanded-directory",
   fileDraft: "/api/workbench-client-state/file-draft",

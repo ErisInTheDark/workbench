@@ -270,6 +270,30 @@ test("hidden limit allowances persist per browser across reopening until shown a
   } finally { await reopened.close(); }
 });
 
+test("folded project folders persist per browser across reopening until unfolded", async context => {
+  const { directory, registry, shared } = await fixture(context);
+  await registry.readBrowser(BROWSER_A);
+  await registry.readBrowser(BROWSER_B);
+  const wb = ProjectIdSchema.parse("wb");
+  const tower = { kind: "foldedProjectFolder", folder: { daemonId: DaemonIdSchema.parse("00000000-0000-4000-8000-000000000002"), projectId: wb } } as const;
+  const noisybox = { kind: "foldedProjectFolder", folder: { daemonId: DaemonIdSchema.parse("00000000-0000-4000-8000-000000000001"), projectId: wb } } as const;
+  await registry.mutateBrowser(BROWSER_A, { action: "put", record: tower });
+  await registry.mutateBrowser(BROWSER_A, { action: "put", record: noisybox });
+  const folded = async (owner: WorkbenchBrowserStateRegistry, browser: string) =>
+    records(await owner.readBrowser(browser))
+      .filter(record => record.kind === "foldedProjectFolder")
+      .sort((a, b) => a.folder.daemonId.localeCompare(b.folder.daemonId));
+  assert.deepEqual(await folded(registry, BROWSER_B), []);
+  await registry.close();
+  const reopened = new WorkbenchBrowserStateRegistry(shared, { browserStateDirectoryPath: path.join(directory, "browser-state") });
+  reopened.start();
+  try {
+    assert.deepEqual(await folded(reopened, BROWSER_A), [noisybox, tower]);
+    await reopened.mutateBrowser(BROWSER_A, { action: "delete", identity: tower });
+    assert.deepEqual(await folded(reopened, BROWSER_A), [noisybox]);
+  } finally { await reopened.close(); }
+});
+
 test("committed browser-state writes notify both tabs of that browser without waking another browser", async context => {
   const { registry } = await fixture(context);
   await registry.readBrowser(BROWSER_A);

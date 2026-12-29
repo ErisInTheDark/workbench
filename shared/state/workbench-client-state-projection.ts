@@ -17,6 +17,7 @@ import type {
 } from "./workbench-client-state.ts";
 import type { WorkbenchThreadComposerAttachmentDraft } from "../types.ts";
 import { LogicalProjectIdSchema } from "../workbench/identity.ts";
+import { ProjectLocationReferenceSchema } from "../workbench/project/project-location.ts";
 import reportClientSchemaError from "../workbench/report-client-schema-error.ts";
 import type { PresentationDraftReference } from "./workbench-presentation-state.ts";
 
@@ -64,6 +65,7 @@ export function workbenchClientStateRecordIdentity(
     case "modelPreference": return { kind: record.kind, harness: record.harness, modelId: record.modelId };
     case "modelGroupDisclosure": return { kind: record.kind, groupId: record.groupId };
     case "hiddenLimitAllowance": return record;
+    case "foldedProjectFolder": return record;
     case "globalPreference": return { key: record.preference.key, kind: record.kind };
     case "logicalProjectPreference": return { key: record.preference.key, kind: record.kind,
       logicalProjectId: record.logicalProjectId };
@@ -110,6 +112,10 @@ export function projectWorkbenchClientStateRows(
   }
   for (const row of rows.hiddenLimitAllowances) {
     add(row.revision, row.deleted, { kind: "hiddenLimitAllowance", harness: row.harness, models: row.models });
+  }
+  for (const row of rows.foldedProjectFolders) {
+    add(row.revision, row.deleted, { kind: "foldedProjectFolder",
+      folder: ProjectLocationReferenceSchema.parse({ daemonId: row.daemon_id, projectId: row.project_id }) });
   }
   for (const row of rows.viewDocks) {
     add(row.revision, row.deleted, {

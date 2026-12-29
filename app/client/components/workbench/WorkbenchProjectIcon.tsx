@@ -72,7 +72,7 @@ export default function WorkbenchProjectIcon ({
   useEffect(() => setLoadFailed(false), [assetKey, assetUrl]);
   const { glyph, size, text } = VARIANT_CLASS_NAMES[variant];
   // Every icon kind occupies the same fixed frame so labels beside it share one start column.
-  const className = `inline-flex ${size} shrink-0 rounded-[0.3rem] items-center justify-center overflow-hidden font-semibold leading-none`;
+  const className = `inline-flex ${size} shrink-0 rounded-[0.3rem] items-center justify-center overflow-hidden font-semibold not-italic leading-none`;
   // An offline daemon has no catalogue folder, but its identity still names a daemon project.
   const daemon = "matchKey" in target ? isDaemonProject(target.matchKey) : project?.kind === "daemon";
 

@@ -1,6 +1,7 @@
 /*
  * No production exports. Protect folder suffixes staying unique per daemon, cross-daemon collisions addressed by hostname,
- * folders ordering by their newest thread launch, and display paths gaining or losing their daemon on demand.
+ * folders and project sections ordering by their newest thread launch, and display paths gaining or losing their daemon
+ * on demand.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -61,4 +62,15 @@ test("folders order by their newest launch, unlaunched folders keep their order 
     launch(3, 12),
   ]).map(item => item.rootPath);
   assert.deepEqual(ordered, ["/d", "/b", "/a", "/c", "/e"]);
+});
+
+test("project sections run by their newest folder launch, each keeping its folders newest first", () => {
+  const owned = (rootPath: string, ownerProjectId: string) => ({ ...folder(server, rootPath), ownerProjectId });
+  const folders = [owned("/wb", "wb"), owned("/dxlint", "dxlint"), owned("/wb-next", "wb"), owned("/bak", "bak")];
+  const sections = ProjectFolderOption.sectionsByRecentLaunch(folders, [
+    { target: folders[1].target, revision: 5 },
+    { target: folders[2].target, revision: 8 },
+    { target: folders[0].target, revision: 3 },
+  ]).map(section => [section.ownerProjectId, section.folders.map(item => item.rootPath)]);
+  assert.deepEqual(sections, [["wb", ["/wb-next", "/wb"]], ["dxlint", ["/dxlint"]], ["bak", ["/bak"]]]);
 });

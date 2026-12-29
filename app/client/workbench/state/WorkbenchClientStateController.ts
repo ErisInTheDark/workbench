@@ -11,8 +11,8 @@ import type {
   WorkbenchClientStateRecord,
   WorkbenchClientStateResponse,
   WorkbenchClientStateAttachmentIdentity,
-  WorkbenchDaemonRegistration,
 } from "workbench-shared/state/workbench-client-state";
+import type { WorkbenchDaemonRegistration } from "workbench-shared/state/workbench-daemon-registrations";
 import {
   WORKBENCH_BROWSER_STATE_HEADER,
   WorkbenchClientStateMutationSchema,
@@ -58,6 +58,7 @@ function identityKey(identity: WorkbenchClientStateIdentity) {
     case "modelPreference": return JSON.stringify([identity.kind, identity.harness, identity.modelId]);
     case "modelGroupDisclosure": return JSON.stringify([identity.kind, identity.groupId]);
     case "hiddenLimitAllowance": return JSON.stringify([identity.kind, identity.harness, identity.models]);
+    case "foldedProjectFolder": return JSON.stringify([identity.kind, identity.folder.daemonId, identity.folder.projectId]);
     case "globalPreference": return JSON.stringify([identity.kind, identity.key]);
     case "logicalProjectPreference": return JSON.stringify([identity.kind, identity.logicalProjectId, identity.key]);
     case "projectPreference":

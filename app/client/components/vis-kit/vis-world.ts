@@ -2,7 +2,8 @@
  * Exports:
  * - VisWorldInput/VisWorldDaemon/VisWorldThread: a declarative fake workspace for vis mockups: devices (the first is this
  *   tab's, each with its Git, checkout version and capability rows), projects with folders per device,
- *   git facts, file contents with their committed versions (the working tree's changes and diffs), sidebar threads (any status, settled, archived, snoozed, event-listening, with claims, todos, plan overlaps with other
+ *   git facts, file contents with their committed versions (the working tree's changes and diffs), sidebar threads (whose
+ *   ages order their folders' recent launches; any status, settled, archived, snoozed, event-listening, with claims, todos, plan overlaps with other
  *   threads, a questionnaire the agent waits on and live runtime facts), unsent drafts, saved section and cross-project home
  *   sidebar folders, and stats sections; threads may carry their agent's name, and subagents (forwarded ones listed under
  *   their parent's row) read through thread summaries.
@@ -179,6 +180,8 @@ interface Folder {
   projectId: ProjectId;
   logicalProjectId: LogicalProjectId;
   identityKey: string;
+  /** The logical project's label, whichever folder is listed first. */
+  projectName: string;
   option: WorkbenchProjectOption;
   input: VisWorldInput["projects"][number]["folders"][number];
 }
@@ -256,7 +259,7 @@ export default class VisWorld {
         const projectId = ProjectIdSchema.parse(`vis-${daemon.name}-${slug(folder.path)}`);
         const name = leaf(folder.path);
         return {
-          key: `${folder.daemon}:${folder.path}`, daemon, projectId, logicalProjectId, identityKey, input: folder,
+          key: `${folder.daemon}:${folder.path}`, daemon, projectId, logicalProjectId, identityKey, projectName: project.name, input: folder,
           option: {
             id: projectId, kind: "git", name, rootPath: folder.path, relativePath: name, lastCommitTimeMs: NOW - HOUR,
             roots: [{ id: "root", isPrimary: true, name, rootPath: folder.path, relativePath: "" }],
@@ -1041,14 +1044,28 @@ export default class VisWorld {
     return {
       revision: 1,
       daemons: this.daemons.map(daemon => ({ id: daemon.id, hostname: daemon.hostname })),
-      projects: [...projects.values()].map(folder => ({ id: folder.logicalProjectId, matchKey: folder.identityKey, label: folder.option.name })),
+      projects: [...projects.values()].map(folder => ({ id: folder.logicalProjectId, matchKey: folder.identityKey, label: folder.projectName })),
       locations: this.folders.map(folder => ({
         target: { daemonId: folder.daemon.id, projectId: folder.projectId }, logicalProjectId: folder.logicalProjectId,
         identityKey: folder.identityKey, name: folder.option.name, rootPath: folder.input.path,
       })),
-      defaults: [], recentLaunches: [], drafts: this.drafts.map(({ draft }) => draft), members: [], divergences: [],
+      defaults: [], recentLaunches: this.recentLaunches(), drafts: this.drafts.map(({ draft }) => draft), members: [], divergences: [],
       sourceMappings: [], hiddenLocations: [], homeFolders: this.homeFolders,
     };
+  }
+
+  /** Each folder's newest launched thread, as accepted drafts leave them: a younger thread is a later revision. */
+  private recentLaunches(): NonNullable<PresentationSnapshot["recentLaunches"]> {
+    const newest = new Map<Folder, number>();
+    for (const thread of this.input.threads ?? []) {
+      if (thread.parent) continue;
+      const folder = this.folder(thread.folder);
+      newest.set(folder, Math.min(newest.get(folder) ?? Infinity, thread.minutesAgo ?? 1));
+    }
+    return [...newest].map(([folder, minutesAgo]) => ({
+      logicalProjectId: folder.logicalProjectId, target: { daemonId: folder.daemon.id, projectId: folder.projectId },
+      revision: Math.max(1, 1_000_000 - Math.round(minutesAgo)),
+    }));
   }
 
   /** A home folder edit as the app server stores it, by its rules. */
@@ -1087,7 +1104,7 @@ export default class VisWorld {
       projects: ids.map(id => {
         const members = this.folders.filter(folder => folder.logicalProjectId === id);
         return {
-          id, matchKey: members[0].identityKey, label: members[0].option.name,
+          id, matchKey: members[0].identityKey, label: members[0].projectName,
           locations: members.map(folder => ({
             target: { daemonId: folder.daemon.id, projectId: folder.projectId }, daemonId: folder.daemon.id,
             hostname: folder.daemon.hostname, name: folder.option.name, rootPath: folder.input.path,

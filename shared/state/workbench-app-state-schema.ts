@@ -2319,6 +2319,23 @@ const hiddenLimitAllowancesHistory = defineTableHistory({
   })],
 });
 
+/** Folders this browser folds into the end of their project's section in folder pickers. */
+const foldedProjectFolders = defineTable("folded_project_folders", {
+  daemon_id: text().notNull(),
+  project_id: text().notNull(),
+  ...revisionColumns(),
+}, table => ({
+  constraints: [primaryKey([table.daemon_id, table.project_id])],
+}));
+const foldedProjectFoldersHistory = defineTableHistory({
+  current: foldedProjectFolders,
+  versions: [tableVersion({
+    migration: createTable(foldedProjectFolders),
+    schemaVersion: appStateReleases.foldedProjectFolders.version,
+    table: foldedProjectFolders,
+  })],
+});
+
 const projectAliases = defineTable("project_aliases", {
   daemon_registration_id: registrationForeignKey(),
   alias: text().notNull(),
@@ -2391,6 +2408,7 @@ const histories = [
   modelPreferencesHistory,
   modelGroupDisclosuresHistory,
   hiddenLimitAllowancesHistory,
+  foldedProjectFoldersHistory,
   appStateMetadataHistory,
   daemonRegistrationsHistory,
   projectAliasesHistory,
@@ -2434,6 +2452,7 @@ export const appStateClientTables = Object.freeze({
   modelPreferences: modelPreferencesHistory.current,
   modelGroupDisclosures: modelGroupDisclosuresHistory.current,
   hiddenLimitAllowances: hiddenLimitAllowancesHistory.current,
+  foldedProjectFolders: foldedProjectFoldersHistory.current,
   composerDraftAttachments: composerDraftAttachmentsHistory.current,
   composerDraftReferences: composerDraftReferencesHistory.current,
   composerDrafts: composerDraftsHistory.current,
