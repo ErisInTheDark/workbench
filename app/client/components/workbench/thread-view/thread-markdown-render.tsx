@@ -4,7 +4,7 @@
  * - ThreadRenderOptions: parse options plus the live reveal cursor that animates newly streamed text and framed blocks in document order, the frontier caret, and per-paragraph holding.
  * - ThreadComponentContext: message identity and source spans for native component rendering.
  * - ThreadComponentRenderer: the message-owned native component renderer.
- * - renderThreadMarkdown: render parsed markdown (suggestion blocks included), inline content (including icon and colour markup, local image previews, kaomoji kept whole in their font, and thread ids as thread chips) and interactive code headers; top-level section breaks host section-action slots; partial text renders its stream frontier.
+ * - renderThreadMarkdown: render parsed markdown (suggestion blocks included, their changed words as `<del>`/`<ins>`), inline content (including icon and colour markup, local image previews, kaomoji kept whole in their font, and thread ids as thread chips) and interactive code headers; top-level section breaks host section-action slots; partial text renders its stream frontier.
  * - renderThreadInlineMarkdown: render inline markdown without a block container.
  */
 
@@ -30,6 +30,7 @@ import {
 import { holdsInside, holdStreamingBlocks } from "../../../workbench/markdown/markdown-hold";
 import { getInlineMentionMarkClassName } from "../../../workbench/thread/inline-mention-styles";
 import type { MarkdownRevealCursor } from "../../../workbench/markdown/MarkdownRevealTimeline";
+import WordDiffCursor, { type WordDiffMark } from "../../../workbench/markdown/WordDiffCursor";
 import {
   splitUnifiedDiffLine,
   type UnifiedDiffDisplayLine,
@@ -106,6 +107,8 @@ export type ThreadRenderOptions = MarkdownParseOptions & {
   /** Inside a link's text, where thread ids stay text instead of nesting a link. */
   insideLink?: boolean;
   reveal?: MarkdownRevealCursor;
+  /** Inside one side of a suggestion: wraps the words the other side lacks. */
+  wordDiff?: WordDiffCursor;
 };
 
 export interface ThreadComponentContext {
@@ -136,8 +139,19 @@ function lastContentBlockIndex (blocks: readonly ParsedBlock[]) {
   return blocks.findLastIndex((block) => block.type !== "break" && block.type !== "list-break");
 }
 
-/** Visible text in document order; runs still fading in from the stream are wrapped in their fade. */
-function renderRevealedText (text: string, options: ThreadRenderOptions, key: string): ReactNode {
+const DIFF_MARK_CLASS = {
+  delete: "-mx-[0.04em] rounded-[0.2em] bg-[color-mix(in srgb, var(--danger) 16%, transparent)] px-[0.08em] text-inherit decoration-current decoration-[0.08em]",
+  insert: "-mx-[0.04em] rounded-[0.2em] bg-[color-mix(in srgb, var(--success) 16%, transparent)] px-[0.08em] text-inherit no-underline",
+} satisfies Record<WordDiffMark, string>;
+
+/** Authored `<del>`/`<ins>` runs and a suggestion's changed words look alike. */
+function renderDiffMark (mark: WordDiffMark, key: string, children: ReactNode) {
+  return mark === "delete"
+    ? <del className={DIFF_MARK_CLASS.delete} key={key}>{children}</del>
+    : <ins className={DIFF_MARK_CLASS.insert} key={key}>{children}</ins>;
+}
+
+function renderFadingText (text: string, options: ThreadRenderOptions, key: string): ReactNode {
   const cursor = options.reveal;
   if (!cursor) return text;
   return cursor.text(text).map((piece) => piece.startedAt === null
@@ -145,10 +159,28 @@ function renderRevealedText (text: string, options: ThreadRenderOptions, key: st
     : <ThreadRevealText key={`${key}-${piece.key}`} startedAt={piece.startedAt}>{piece.text}</ThreadRevealText>);
 }
 
-/** An indivisible inline token (chip, mention, bare icon) fades in whole. */
-function renderRevealedAtom (node: ReactNode, visibleLength: number, options: ThreadRenderOptions, key: string): ReactNode {
+/** Visible text in document order; runs still fading in from the stream are wrapped in their fade, changed words in their diff mark. */
+function renderRevealedText (text: string, options: ThreadRenderOptions, key: string): ReactNode {
+  const diff = options.wordDiff;
+  if (!diff) return renderFadingText(text, options, key);
+  return diff.text(text).map((piece, index) => {
+    const pieceKey = `${key}-d${index}`;
+    const content = renderFadingText(piece.text, options, pieceKey);
+    return piece.changed ? renderDiffMark(diff.mark, pieceKey, content) : <Fragment key={pieceKey}>{content}</Fragment>;
+  });
+}
+
+/** An indivisible inline token (chip, mention, bare icon) fades in whole and, when its identity changed, is marked whole. */
+function renderRevealedAtom (
+  node: ReactNode,
+  identity: string,
+  options: ThreadRenderOptions,
+  key: string,
+  visibleLength = identity.length,
+): ReactNode {
   const startedAt = options.reveal?.atom(visibleLength) ?? null;
-  return startedAt === null ? node : <ThreadRevealText key={key} startedAt={startedAt}>{node}</ThreadRevealText>;
+  const revealed = startedAt === null ? node : <ThreadRevealText key={key} startedAt={startedAt}>{node}</ThreadRevealText>;
+  return options.wordDiff?.atom(identity) ? renderDiffMark(options.wordDiff.mark, `${key}-diff`, revealed) : revealed;
 }
 
 export function createSvgCodeBlockPreviewSrcDoc (svgSource: string) {
@@ -217,7 +249,7 @@ function renderThreadMentionText (text: string, options: ThreadRenderOptions, ke
     ? <Fragment key={`${key}-${index}`}>{renderRevealedText(part.text, options, `${key}-${index}`)}</Fragment>
     : renderRevealedAtom(
       <WorkbenchThreadButton fallback={part.threadId} inline key={`${key}-${index}`} threadId={part.threadId} />,
-      part.threadId.length, options, `${key}-${index}`,
+      part.threadId, options, `${key}-${index}`,
     ));
 }
 
@@ -249,6 +281,10 @@ function fileLinkLabelLength (file: Extract<ParsedInlineNode, { type: "projectFi
   return (file.label ?? file.relativePath).length;
 }
 
+function fileLinkIdentity (file: Extract<ParsedInlineNode, { type: "projectFileLink" }>) {
+  return [file.relativePath, file.lineNumber, file.columnNumber, file.label].join(":");
+}
+
 function renderThreadInlineNodes (
   nodes: ParsedInlineNode[],
   keyPrefix: string,
@@ -262,7 +298,13 @@ function renderThreadInlineNodes (
     if (run) {
       consumedThrough = run.end;
       const visibleLength = run.files.reduce((total, file) => total + fileLinkLabelLength(file), 0);
-      return renderRevealedAtom(<ThreadFileList files={run.files} key={key} projectId={options.projectId} />, visibleLength, options, key);
+      return renderRevealedAtom(
+        <ThreadFileList files={run.files} key={key} projectId={options.projectId} />,
+        run.files.map(fileLinkIdentity).join("\n"),
+        options,
+        key,
+        visibleLength,
+      );
     }
 
     switch (node.type) {
@@ -273,28 +315,13 @@ function renderThreadInlineNodes (
       case "em":
         return <em key={key}>{renderThreadInlineNodes(node.children, key, options)}</em>;
       case "delete":
-        return (
-          <del
-            className="-mx-[0.04em] rounded-[0.2em] bg-[color-mix(in srgb, var(--danger) 16%, transparent)] px-[0.08em] text-inherit decoration-current decoration-[0.08em]"
-            key={key}
-          >
-            {renderThreadInlineNodes(node.children, key, options)}
-          </del>
-        );
       case "insert":
-        return (
-          <ins
-            className="-mx-[0.04em] rounded-[0.2em] bg-[color-mix(in srgb, var(--success) 16%, transparent)] px-[0.08em] text-inherit no-underline"
-            key={key}
-          >
-            {renderThreadInlineNodes(node.children, key, options)}
-          </ins>
-        );
+        return renderDiffMark(node.type, key, renderThreadInlineNodes(node.children, key, options));
       case "code":
         if (linksThreadIds(options) && isThreadIdMention(node.text)) {
           return renderRevealedAtom(
             <WorkbenchThreadButton fallback={<ThreadInlineCode>{node.text}</ThreadInlineCode>} inline key={key} threadId={node.text} />,
-            node.text.length, options, key,
+            node.text, options, key,
           );
         }
         return (
@@ -326,9 +353,10 @@ function renderThreadInlineNodes (
             key={`${key}-${node.path}`}
             path={node.path}
           />,
-          label.length,
+          `${node.path}:${label}`,
           options,
           key,
+          label.length,
         );
       }
       case "inlineComment":
@@ -363,7 +391,13 @@ function renderThreadInlineNodes (
         return null;
       case "threadIcon": {
         if (!node.children) {
-          return renderRevealedAtom(<ThreadInlineIcon color={node.color} iconType={node.iconType} key={key} label={null} />, 1, options, key);
+          return renderRevealedAtom(
+            <ThreadInlineIcon color={node.color} iconType={node.iconType} key={key} label={null} />,
+            `${node.iconType}:${node.color}`,
+            options,
+            key,
+            1,
+          );
         }
         options.reveal?.atom();
         return (
@@ -383,7 +417,7 @@ function renderThreadInlineNodes (
           </ThreadColorText>
         );
       case "attachmentMention":
-        return renderRevealedAtom(<ThreadAttachmentMention key={key} number={node.number} text={node.text} />, node.text.length, options, key);
+        return renderRevealedAtom(<ThreadAttachmentMention key={key} number={node.number} text={node.text} />, node.text, options, key);
       case "knownSkillMention":
         return renderRevealedAtom(
           <span
@@ -397,7 +431,7 @@ function renderThreadInlineNodes (
           >
             {node.text}
           </span>,
-          node.text.length,
+          node.text,
           options,
           key,
         );
@@ -415,9 +449,10 @@ function renderThreadInlineNodes (
             projectId={node.projectId ?? options.projectId}
             targetType={node.targetType}
           />,
-          fileLinkLabelLength(node),
+          fileLinkIdentity(node),
           options,
           key,
+          fileLinkLabelLength(node),
         );
       }
     }
@@ -734,13 +769,25 @@ function renderThreadNoticeBlock (block: Extract<ParsedBlock, { type: "notice" }
 function renderThreadSuggestionBlock (block: Extract<ParsedBlock, { type: "suggestion" }>, options: ThreadRenderOptions, keyPrefix: string) {
   // The new side is written after the old one, so only it can still be streaming once it has begun.
   const removedOptions = block.new ? settledOptions(options) : options;
+  const diff = block.old && block.new && !options.partial ? diffSuggestionWords(block.old, block.new, options, keyPrefix) : null;
   return (
     <ThreadSuggestionBlock
-      added={block.new ? renderThreadMarkdownBlocks(block.new, options, `${keyPrefix}-added`) : null}
+      added={block.new ? renderThreadMarkdownBlocks(block.new, { ...options, wordDiff: diff?.added }, `${keyPrefix}-added`) : null}
       className={BLOCK_SPACING_CLASS}
       key={keyPrefix}
-      removed={block.old ? renderThreadMarkdownBlocks(block.old, removedOptions, `${keyPrefix}-removed`) : null}
+      removed={block.old
+        ? renderThreadMarkdownBlocks(block.old, { ...removedOptions, wordDiff: diff?.removed }, `${keyPrefix}-removed`)
+        : null}
     />
+  );
+}
+
+/** Records each side's visible text by rendering it once; that render drops reveal and component cursors so it advances neither. */
+function diffSuggestionWords (oldMarkdown: string, newMarkdown: string, options: ThreadRenderOptions, keyPrefix: string) {
+  const { componentCursor: _componentCursor, reveal: _reveal, ...recordOptions } = options;
+  return WordDiffCursor.diff(
+    (cursor) => renderThreadMarkdownBlocks(oldMarkdown, { ...recordOptions, wordDiff: cursor }, `${keyPrefix}-removed`),
+    (cursor) => renderThreadMarkdownBlocks(newMarkdown, { ...recordOptions, wordDiff: cursor }, `${keyPrefix}-added`),
   );
 }
 
