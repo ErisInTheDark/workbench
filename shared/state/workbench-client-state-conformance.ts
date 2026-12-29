@@ -13,7 +13,7 @@ import type {
   WorkbenchClientStateResponse,
   WorkbenchClientStateRows,
 } from "workbench-shared/state/workbench-client-state";
-import { WorkbenchDaemonRegistrationSchema, WorkbenchClientStateProjectAliasesSchema } from "workbench-shared/state/workbench-client-state";
+import { WorkbenchDaemonRegistrationSchema, WorkbenchClientStateProjectAliasesSchema } from "workbench-shared/state/workbench-daemon-registrations";
 import reportClientSchemaError from "workbench-shared/workbench/report-client-schema-error";
 import { z } from "workbench-shared/schema";
 
