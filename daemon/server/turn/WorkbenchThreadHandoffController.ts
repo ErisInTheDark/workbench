@@ -7,7 +7,7 @@
  *   `compaction_*` tools build (in the live turn or a hidden compaction turn), completion with a durable handoff before any interrupt,
  *   the move to a fresh native session, and the turn that continues the work, which the ended live turn's end waits for.
  *   A provider that compacts its own session (such as Antigravity's `/compact`) runs that as the hidden turn instead and keeps the
- *   session; only a provider switch then needs the handoff.
+ *   session, is never forced (it compacts itself at its edge); only a provider switch then needs the handoff.
  *   When the current session cannot be replayed (a cold provider cache, or a usage-limited provider) it builds the handoff itself and runs the hidden turn on the fresh session, recovering context there;
  *   a failed or interrupted hidden turn resumes once while warm, then recovers the same way. A stop fails the compaction. Also gives
  *   compaction context for a hidden turn its provider resumed itself after a restart. The fresh session runs on the provider the thread's
@@ -209,12 +209,13 @@ export default class WorkbenchThreadHandoffController {
       return;
     }
     if (pressure.kind === "force") {
-      this.#track(this.#force(threadId));
+      // A provider compacting its own session does so at its own edge; forcing would cut its turn short and prompt it unasked.
+      if (!await this.ports.nativeCompaction(threadId) && this.#isCurrent()) this.#track(this.#force(threadId));
       return;
     }
     if (pressure.mark <= (this.#marks.get(threadId) ?? -1)) return;
     this.#marks.set(threadId, pressure.mark);
-    // Notices ask for `compaction_start`, which a provider compacting its own session refuses; force still compacts it natively.
+    // Notices ask for `compaction_start`, which a provider compacting its own session refuses.
     if (await this.ports.nativeCompaction(threadId) || !this.#isCurrent()) return;
     const template = await this.ports.instruction(threadId, INSTRUCTIONS[pressure.kind]);
     if (!this.#isCurrent()) return;

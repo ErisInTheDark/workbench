@@ -669,12 +669,12 @@ test("a provider switch compacts through Workbench's handoff even when the provi
   assert.ok(f.records.at(-1)?.handoff);
 });
 
-test("a thread whose provider compacts itself gets no compaction notices, refuses compaction_start, and still forces at the edge", async () => {
+test("a thread whose provider compacts itself gets no compaction notices, refuses compaction_start, and is never forced", async () => {
   const f = fixture({ native: true, selectedTokens: 400_000 });
   for (const tokens of [350_000, 380_000]) await f.owner.observeUsage({ threadId, contextTokens: tokens, modelContextWindow: null });
   assert.deepEqual(f.offers, []);
   await assert.rejects(f.owner.start(threadId), /compacts this session itself/u);
   await f.owner.observeUsage({ threadId, contextTokens: 400_000, modelContextWindow: null });
-  await f.until("continue after live:true");
-  assert.deepEqual(f.events, ["interrupt", "compact", "continue after live:true"]);
+  await f.owner.observeUsage({ threadId, contextTokens: 420_000, modelContextWindow: null });
+  assert.deepEqual(f.events, [], "its turn is neither interrupted nor compacted nor continued");
 });

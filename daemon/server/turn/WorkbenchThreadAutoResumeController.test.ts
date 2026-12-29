@@ -1,9 +1,10 @@
 /*
  * No production exports. Regression wards for when threads auto resume: attribution (and reporting usage limits whatever the
- * settings), waiting, spreading, re-gating, due compaction and giving up.
+ * settings), waiting, spreading, re-gating, due compaction, attended-only providers never resuming, and giving up.
  */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
+import type { WorkbenchHarness } from "workbench-shared/types";
 import { test } from "node:test";
 import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import type { WorkbenchAccountLimits, WorkbenchRateLimitSnapshot } from "workbench-shared/workbench/provider/provider-account";
@@ -43,6 +44,8 @@ function harness(options: {
   models?: Record<string, string>;
   /** Threads holding MCP event subscriptions. */
   listening?: readonly string[];
+  /** Threads on a provider other than the default. */
+  harnesses?: Record<string, WorkbenchHarness>;
 }) {
   let now = START;
   const threads = new Map(Object.entries(options.threads).map(([id, lifecycle]) => [id, { lifecycle }]));
@@ -61,7 +64,8 @@ function harness(options: {
   };
   const read = (id: string): AutoResumeThread | null => {
     const thread = threads.get(id);
-    return thread ? { harness: options.models ? "opencode" : "claude", threadId: WorkbenchThreadIdSchema.parse(id), ...thread } : null;
+    const harness = options.harnesses?.[id] ?? (options.models ? "opencode" : "claude");
+    return thread ? { harness, threadId: WorkbenchThreadIdSchema.parse(id), ...thread } : null;
   };
   const controller = new WorkbenchThreadAutoResumeController({
     readSettings: async () => ({ enabled: options.enabled ?? true, expiredCache: state.expiredCache }),
@@ -378,6 +382,21 @@ test("a thread listening for MCP events resumes and compacts whatever the settin
   limited.fail("b");
   await limited.advance(5 * MINUTE);
   assert.deepEqual(limited.resumed, ["a"]);
+});
+
+test("an attended-only provider's thread never resumes itself, listening or not; others still do", async () => {
+  const harnesses = { a: "antigravity", c: "antigravity" } as const;
+  const run = harness({ threads: { a: interrupted, b: interrupted, c: interrupted }, listening: ["c"], harnesses });
+  await run.controller.start();
+  await run.advance(MINUTE);
+  assert.deepEqual(run.resumed, ["b"]);
+
+  const limited = harness({ threads: { a: failed(), b: failed() }, limits: capped(START + MINUTE), harnesses });
+  limited.fail("a", { resumeAt: START + MINUTE });
+  limited.fail("b", { resumeAt: START + MINUTE });
+  limited.failTransiently("a");
+  await limited.advance(10 * MINUTE);
+  assert.deepEqual(limited.resumed, ["b"]);
 });
 
 test("repeated endings give up: a crash loop stops, and so does a limit that never lifts", async () => {

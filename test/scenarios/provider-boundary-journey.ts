@@ -16,7 +16,7 @@
  * - fakeCompactionTurn: a scripted hidden compaction turn that leaves one handoff note.
  * - fakeNativeCompactionTurn: the summary a provider's own compaction asks its model for.
  * - createProviderBoundaryJourney: build one ordered behavioural journey for every real provider, including agent-driven compaction
- *   between turns and inside a live turn, or forced native compaction for providers compacting their own sessions.
+ *   between turns and inside a live turn, or, for providers compacting their own sessions, their own compaction at a full context.
  */
 import { WORKBENCH_TURN_END_MARKER } from "../../shared/workbench/thread/thread-turn-end-marker";
 import { CLAUDE_COMMENTARY_HINT } from "../../daemon/server/providers/claude/ClaudeCommentaryNudge";
@@ -148,8 +148,8 @@ export function fakeNativeCompactionTurn(summaryProof: string): FakeThreadAction
   return [{ text: `Scenario summary: ${summaryProof}` }];
 }
 
-/** Far past any window agy reports, so the step that reports it compacts by force. */
-const FORCED_CONTEXT_TOKENS = 2_000_000;
+/** Far past any window agy reports, so the step reporting it fills the context. */
+const FULL_CONTEXT_TOKENS = 2_000_000;
 
 export function createProviderBoundaryJourney(
   provider: Provider,
@@ -219,12 +219,12 @@ export function createProviderBoundaryJourney(
         ...continueCompacted(noteProof),
       ],
       /**
-       * A provider compacting its own session never runs the compaction tools: a step reporting a full context while it holds
-       * a tool makes Workbench stop the turn, run the provider's own compaction, then continue the work on the same session.
+       * A provider compacting its own session is never forced: a step reporting a full context leaves the turn running, and the
+       * provider's own compaction asks the model for its summary before the work goes on in the same turn.
        */
-      forcedCompaction: (holdProof: string, noteProof: string): FakeThreadAction[] => [
-        { ...call("shell", { command: holdCommand(holdProof), timeout_ms: SCENARIO_HOLD_TIMEOUT_MS }), contextTokens: FORCED_CONTEXT_TOKENS, interruptible: true },
-        ...fakeNativeCompactionTurn(noteProof),
+      selfCompaction: (noteProof: string): FakeThreadAction[] => [
+        { ...call("thread_state", SCENARIO_READ), contextTokens: FULL_CONTEXT_TOKENS },
+        { ...fakeNativeCompactionTurn(noteProof)[0]!, summaryRequest: true },
         ...continueCompacted(noteProof),
       ],
       final: (prefixProof: string, finalProof: string, title: string, completionProof: string): FakeThreadAction[] => [
@@ -277,9 +277,9 @@ export function createProviderBoundaryJourney(
       `5. Call ${tools.taskComplete} with exactly ${JSON.stringify({ mode: "Inspect" })}.`,
       "6. End your turn with an empty final response. Make no other calls.",
     ].join("\n"),
-    forcedCompaction: (holdProof: string) => [
+    selfCompaction: () => [
       "Authorised compaction scenario. Follow exactly, in order.",
-      `1. ${hold(holdProof)} Workbench compacts the context while it waits.`,
+      `1. Call ${tools.taskComplete} with exactly ${JSON.stringify(SCENARIO_READ)}. Your context fills, and you compact it yourself.`,
       `2. When the work continues after compaction, call ${tools.taskComplete} with exactly ${JSON.stringify(compactedCompletion)}. This completion is authorised.`,
       `3. Call ${tools.taskComplete} with exactly ${JSON.stringify({ mode: "Inspect" })}.`,
       "4. End your turn. Make no other calls.",

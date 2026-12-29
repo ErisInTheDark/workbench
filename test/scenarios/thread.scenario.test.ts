@@ -614,8 +614,7 @@ test("selected providers complete the shared thread boundary journey in one clon
   let durableProjection: ReturnType<typeof projectWorkbenchTranscript> | null = null;
   const activeProof = `active-${randomUUID()}`;
   const stopProof = `stop-${randomUUID()}`;
-  const forcedProof = `force-${randomUUID()}`;
-  /** The provider compacts its own session: Workbench forces its `/compact` instead of running the compaction tools. */
+  /** The provider compacts its own session: Workbench runs its `/compact` instead of the compaction tools, and never forces it. */
   const nativeCompaction = provider === "antigravity";
   const completionProof = `completion-${randomUUID()}`;
   const title = `${provider} ${mode} ${randomUUID()}`;
@@ -1085,29 +1084,34 @@ test("selected providers complete the shared thread boundary journey in one clon
       // A leftover scripted response would answer the next turn's first request instead of its own script.
       assert.equal(fakeModel?.queuedActions ?? 0, 0, "Compaction must consume exactly its scripted work");
 
-      step(nativeCompaction ? "compacting by force inside a live turn" : "compacting inside a live turn");
+      step(nativeCompaction ? "compacting itself at a full context" : "compacting inside a live turn");
       // The compaction turn ends in the transcript before its provider lets go of it.
       await owner.waitProviderIdle();
       const liveNote = `live-handoff-${randomUUID()}`;
-      if (fakeModel && !nativeCompaction) {
+      if (nativeCompaction) {
+        // Workbench never forces a provider that compacts itself: the turn runs on through the provider's own compaction.
+        if (fakeModel) fakeModel.enqueue(journey.fake.selfCompaction(liveNote));
+        const selfCompactionTurn = await submit(journey.selfCompaction());
+        const compacted = await waitTurn(selfCompactionTurn);
+        assert.deepEqual(compacted.turns.flatMap(turn => turn.items)
+          .filter(item => item.type === "contextCompaction" && !knownCompactions.has(item.id)), [],
+        "Workbench must not compact a provider that compacts itself");
+        assert.equal(compacted.turns.at(-1)?.id, selfCompactionTurn, "Workbench must start no turn of its own around it");
+      } else {
         // The fresh session's first input carries the handoff.
-        fakeModel.expectNextConversationText(coldCompaction ? "<wb:compaction-recovery>" : manualNote);
-        fakeModel.enqueue(journey.fake.liveCompaction(liveNote));
+        if (fakeModel) {
+          fakeModel.expectNextConversationText(coldCompaction ? "<wb:compaction-recovery>" : manualNote);
+          fakeModel.enqueue(journey.fake.liveCompaction(liveNote));
+        }
+        const liveCompactionTurn = await submit(journey.liveCompaction(liveNote));
+        const live = await waitCompaction();
+        if (fakeModel) assert.ok(live.handoff?.text.includes(liveNote), "The live compaction's note must reach its handoff");
+        // compaction_finish ends the agent's turn; Workbench must carry the work on in a hidden turn on the fresh session.
+        await waitForFact(durable, value => {
+          const after = value.turns.slice(value.turns.findIndex(turn => turn.id === liveCompactionTurn) + 1);
+          return after.some(turn => turn.status === "completed") && after.every(turn => turn.status !== "inProgress");
+        });
       }
-      if (fakeModel && nativeCompaction) fakeModel.enqueue(journey.fake.forcedCompaction(forcedProof, liveNote));
-      const liveCompactionTurn = await submit(nativeCompaction ? journey.forcedCompaction(forcedProof) : journey.liveCompaction(liveNote));
-      const live = await waitCompaction();
-      // The stopped turn's held command has nothing left to release it.
-      await journeyGate.release(forcedProof);
-      if (fakeModel && !nativeCompaction) assert.ok(live.handoff?.text.includes(liveNote), "The live compaction's note must reach its handoff");
-      // compaction_finish ends the agent's turn; Workbench must carry the work on in a hidden turn on the fresh session.
-      // A forced native compaction runs in its own hidden turn, so the work continues in the turn after that one.
-      await waitForFact(durable, value => {
-        const compactedIn = nativeCompaction
-          ? value.turns.find(turn => turn.items.some(item => item.id === live.id))?.id ?? liveCompactionTurn : liveCompactionTurn;
-        const after = value.turns.slice(value.turns.findIndex(turn => turn.id === compactedIn) + 1);
-        return after.some(turn => turn.status === "completed") && after.every(turn => turn.status !== "inProgress");
-      });
       assert.equal(fakeModel?.queuedActions ?? 0, 0, "The live compaction and its continuation must consume exactly their scripted work");
       await owner.waitProviderIdle();
 
@@ -1252,7 +1256,7 @@ test("selected providers complete the shared thread boundary journey in one clon
     };
     if (provider === "codex" && codexGate) await fs.writeFile(codexGate.release, "");
     if (journeyGate) {
-      await Promise.all([activeProof, stopProof, forcedProof, completionProof].map(proof => journeyGate!.release(proof)));
+      await Promise.all([activeProof, stopProof, completionProof].map(proof => journeyGate!.release(proof)));
     }
     await removeNativeSession();
   }, "Provider journey and native cleanup failed.");

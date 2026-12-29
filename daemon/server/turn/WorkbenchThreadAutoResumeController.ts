@@ -7,7 +7,8 @@
  *   one fails on the limit again; record each provider-stated usage-limit reset durably for its provider, independent of whether auto resume stays armed,
  *   clearing a provider's on account change;
  *   resume failures the provider calls transient once it is reachable again; and apply the user's
- *   settings, except to threads listening for MCP events, which always resume and compact. The thread's lifecycle is the durable arm,
+ *   settings, except to attended-only providers' threads, which never resume themselves, and threads listening for MCP events,
+ *   which otherwise always resume and compact. The thread's lifecycle is the durable arm,
  *   so this only holds timing, rebuilt each generation.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
@@ -15,6 +16,7 @@ import type { WorkbenchHarness } from "workbench-shared/types";
 import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import { WorkbenchAccountLimits, WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
 import type { WorkbenchProviderObservation } from "workbench-shared/workbench/provider/provider-observation";
+import { attendedOnlyProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import type { ThreadAutoCompactAction, ThreadAutoCompactCause } from "workbench-shared/workbench/settings/thread-auto-compact";
 import { ThreadAutoResumeRules, type ThreadAutoResumeSettings } from "workbench-shared/workbench/settings/thread-auto-resume";
 import {
@@ -178,8 +180,12 @@ export default class WorkbenchThreadAutoResumeController {
     this.tracked.clear();
   }
 
-  /** A listening thread waits on events, not on its user, so it always resumes and compacts whatever the user's settings say. */
-  private settingsFor(threadId: WorkbenchThreadId, settings: ThreadAutoResumeSettings): ThreadAutoResumeSettings {
+  /**
+   * An attended-only provider's turns start only for someone present, so its threads never resume themselves, listening or not.
+   * A listening thread otherwise waits on events, not on its user, so it always resumes and compacts whatever the user's settings say.
+   */
+  private settingsFor({ threadId, harness }: Pick<AutoResumeThread, "threadId" | "harness">, settings: ThreadAutoResumeSettings): ThreadAutoResumeSettings {
+    if (attendedOnlyProviderKeys.has(harness)) return { ...settings, enabled: false };
     return this.ports.listening(threadId) ? LISTENING_SETTINGS : settings;
   }
 
@@ -215,7 +221,7 @@ export default class WorkbenchThreadAutoResumeController {
     const thread = await this.ports.readThread(threadId);
     // A held question keeps its lifecycle through a turn's end, so that thread never reads as armed or failed here.
     if (!thread || getWorkbenchLifecycleTurnId(thread.lifecycle) !== turnId) return;
-    const readSettings = async () => this.settingsFor(threadId, await this.ports.readSettings());
+    const readSettings = async () => this.settingsFor(thread, await this.ports.readSettings());
     const source = await this.source(thread);
     if (event.status === "interrupted") {
       if (!(await readSettings()).enabled || getWorkbenchAutoResumeCause(thread.lifecycle) !== "interrupted") return;
@@ -295,7 +301,7 @@ export default class WorkbenchThreadAutoResumeController {
     const reachability = new Map<WorkbenchHarness, Promise<boolean | null>>();
     for (const tracked of [...this.tracked.values()].sort((left, right) => left.dueAt - right.dueAt)) {
       if (this.retired) return;
-      const settings = this.settingsFor(tracked.threadId, shared);
+      const settings = this.settingsFor(tracked, shared);
       const thread = await this.ports.readThread(tracked.threadId);
       const cause = thread && getWorkbenchAutoResumeCause(thread.lifecycle);
       const turnId = thread && getWorkbenchLifecycleTurnId(thread.lifecycle);

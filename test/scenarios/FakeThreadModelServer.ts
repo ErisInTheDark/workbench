@@ -29,6 +29,8 @@ export type FakeThreadAction = {
   interruptible?: boolean;
   /** Prompt tokens the response reports, for providers that size their context from it (Gemini wire). */
   contextTokens?: number;
+  /** The request this answers must be the provider's own compaction asking for a summary (Gemini wire). */
+  summaryRequest?: boolean;
 };
 
 /** Responses, chat completions, Anthropic Messages, and Gemini streamGenerateContent respectively. */
@@ -122,11 +124,15 @@ function fillSummaryTemplate(body: ModelRequest, action: FakeThreadAction): Fake
   return headings.length ? { ...action, text: headings.map(heading => `${heading}\n- ${action.text}`).join("\n\n") } : action;
 }
 
-/** Antigravity's `/compact` keeps only what its model wraps in `<summary>` tags, as its compaction prompt asks. */
+/** Antigravity's compaction, whether `/compact` or its own at a full context, asks its model for a `<summary>`. */
+function asksForSummary(body: ModelRequest) {
+  return JSON.stringify(body.contents?.at(-1) ?? null).includes("<summary></summary> tags");
+}
+
+/** Antigravity's compaction keeps only what its model wraps in `<summary>` tags. */
 function wrapSummaryTags(body: ModelRequest, action: FakeThreadAction): FakeThreadAction {
   if (action.text === undefined || action.tool || action.text.includes("<summary>")) return action;
-  const asked = JSON.stringify(body.contents?.at(-1) ?? null).includes("<summary></summary> tags");
-  return asked ? { ...action, text: `<summary>${action.text}</summary>` } : action;
+  return asksForSummary(body) ? { ...action, text: `<summary>${action.text}</summary>` } : action;
 }
 
 export default class FakeThreadModelServer {
@@ -356,6 +362,9 @@ export default class FakeThreadModelServer {
     }
     const missingRequired = missingFrom(body.messages?.at(-1) ?? body.input?.at(-1), action.requiredPromptText ?? []);
     if (missingRequired) throw new Error(`Scripted fake model step missing required prompt text: ${missingRequired}`);
+    if (action.summaryRequest && !asksForSummary(body)) {
+      throw new Error(`Scripted fake model step expected the provider's own compaction request (latest: ${JSON.stringify(conversation.at(-1) ?? null).slice(0, 400)}).`);
+    }
     if (action.hold && (action.reasoning === undefined || action.tool || action.text !== undefined || provider === "codex")) {
       throw new Error("A held fake response streams reasoning only, on a chat, Anthropic, or Gemini wire.");
     }

@@ -179,14 +179,14 @@ const isolatedWorkbenchSignalCleanup = new IsolatedWorkbenchSignalCleanup(
 );
 
 /**
- * agy's own documented switches: an API key with a custom base URL for inference, its proxy for everything else, no auto update.
- * Go then dials only the proxy, never resolving the hosts it was asked for.
+ * The daemon gives agy the fake model through agy's documented API-key mode; agy's proxy takes everything else. Go then dials
+ * only the proxy, never resolving the hosts it was asked for.
  */
 function antigravityEnvironment({ modelEndpoint, proxyUrl }: IsolatedAntigravity): NodeJS.ProcessEnv {
   return {
-    GEMINI_API_KEY: "workbench-scenario-fake-key", GOOGLE_GEMINI_BASE_URL: modelEndpoint,
+    WORKBENCH_ANTIGRAVITY_FAKE_MODEL: modelEndpoint,
     HTTP_PROXY: proxyUrl, HTTPS_PROXY: proxyUrl, ALL_PROXY: proxyUrl, NO_PROXY: "127.0.0.1,localhost",
-    GODEBUG: "netdns=go", AGY_CLI_DISABLE_AUTO_UPDATE: "true", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+    GODEBUG: "netdns=go",
     // The egress guard keeps this clone inside the offline sandbox, where wb shell's own sandbox cannot nest.
     WORKBENCH_CONTAINED: "1",
   };

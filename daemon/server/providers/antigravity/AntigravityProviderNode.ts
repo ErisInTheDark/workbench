@@ -26,8 +26,7 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       registrations: {
         antigravityProvider: {
           threads, tools, interactions: threads.interactions, context: threads.context,
-          // Off until the user is ready for Workbench to contact agy: limits and the sign-in row both run `agy usage`.
-          // account: { limits: { read: () => configuration.accountLimits() }, signIn },
+          account: { limits: { read: () => configuration.accountLimits() }, signIn },
           configuration: {
             modelContext: { read: async () => [] },
             models: { read: options => configuration.models(options) },
