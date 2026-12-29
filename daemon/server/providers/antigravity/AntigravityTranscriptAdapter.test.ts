@@ -100,6 +100,17 @@ test("a finished edit_file records where each replacement landed, and a claim de
     const write = f.items.get("tool:write");
     assert.ok(write?.type === "dynamicToolCall");
     assert.equal(readNativeFileChangeMetadata(write.metadata).workbenchFailureKind, "unclaimed");
+
+    // A call Workbench declined for lacking claims, whatever agy's own result says.
+    f.adapter.recordNativeDenial(f.turnId, "declined");
+    await f.adapter.apply(f.turnId, { sessionUpdate: "tool_call", toolCallId: "declined", name: "write_file", title: "Write c.ts", status: "in_progress", rawInput: { Path: file, Content: "x" } });
+    await f.adapter.apply(f.turnId, {
+      sessionUpdate: "tool_call_update", toolCallId: "declined", status: "failed",
+      content: [{ type: "content", content: { type: "text", text: "The user rejected this action." } }],
+    });
+    const declined = f.items.get("tool:declined");
+    assert.ok(declined?.type === "dynamicToolCall");
+    assert.equal(readNativeFileChangeMetadata(declined.metadata).workbenchFailureKind, "unclaimed");
   } finally {
     await fs.rm(base, { recursive: true, force: true });
   }

@@ -3,7 +3,7 @@
  * - isAntigravityWorkbenchCall: whether an agy tool call is a wb MCP call, which Workbench records itself.
  * - AntigravityTranscriptTurnState: plain in-flight transcript state of one live turn, handed across bridge reloads.
  * - default AntigravityTranscriptAdapter: admit Antigravity threads, turns, ACP session updates (streamed messages and thoughts,
- *   native tool calls with their file edit evidence, step checklist updates, compaction summaries), steers, questionnaires, wb calls and context usage into
+ *   native tool calls with their file edit evidence and claim refusals, step checklist updates, compaction summaries), steers, questionnaires, wb calls and context usage into
  *   canonical history, and expose which turns this daemon still owns.
  */
 import { randomUUID } from "node:crypto";
@@ -121,9 +121,11 @@ function toolArguments(update: AcpToolCallFields): ProviderToolMetadata {
  * Evidence for a finished `edit_file`/`write_file`: the claim hook's denial, or where each edit's replacement now starts.
  * agy reports an edit's arguments but no hunk positions, so the edited file is read once to place them.
  */
-async function fileChangeMetadata(tool: string, args: ProviderToolMetadata, completed: boolean, output: string) {
+async function fileChangeMetadata(tool: string, args: ProviderToolMetadata, completed: boolean, output: string, unclaimed: boolean) {
   if (tool !== "edit_file" && tool !== "write_file") return null;
-  if (output.includes(WORKBENCH_UNCLAIMED_FILE_CHANGE_REASON_PREFIX)) return { workbenchFailureKind: "unclaimed" } satisfies NativeFileChangeMetadata;
+  if (unclaimed || output.includes(WORKBENCH_UNCLAIMED_FILE_CHANGE_REASON_PREFIX)) {
+    return { workbenchFailureKind: "unclaimed" } satisfies NativeFileChangeMetadata;
+  }
   if (tool !== "edit_file" || !completed || typeof args.Path !== "string") return null;
   const edits = readAntigravityEdits(args);
   if (!edits.length) return null;
@@ -144,6 +146,8 @@ export default class AntigravityTranscriptAdapter {
   private readonly compactions = new Map<WorkbenchTurnId, [string, string]>();
   /** Each turn's step checklist as its last update left it; per turn, as t3code keeps it, since agy's own reset point is undocumented. */
   private readonly steps = new Map<WorkbenchTurnId, AgentStepsState>();
+  /** Native calls Workbench refused for lacking claims, whose rows say so whatever agy's own result reads. */
+  private readonly unclaimed = new Map<WorkbenchTurnId, Set<string>>();
 
   constructor(private readonly owners: {
     threads: Pick<WorkbenchThreadIdentityController, "observe" | "observeTurn">;
@@ -344,7 +348,8 @@ export default class AntigravityTranscriptAdapter {
     if (steps?.length) state.arguments = await this.advanceSteps(scope, state.reference, state.stepsBefore ?? null, steps);
     const done = update.status === "completed" || update.status === "failed";
     const text = toolOutput(update.content);
-    const metadata = done ? await fileChangeMetadata(state.tool, state.arguments, update.status === "completed", text) : null;
+    const unclaimed = this.unclaimed.get(scope.turnId)?.has(update.toolCallId) ?? false;
+    const metadata = done ? await fileChangeMetadata(state.tool, state.arguments, update.status === "completed", text, unclaimed) : null;
     await this.recordItem(scope.threadId, scope.turnId, state.reference, {
       type: "dynamicToolCall", id: "pending", namespace: "antigravity", tool: state.tool, arguments: state.arguments,
       status: update.status === "failed" ? "failed" : done ? "completed" : "inProgress",
@@ -354,6 +359,12 @@ export default class AntigravityTranscriptAdapter {
       ...(metadata ? { metadata: { ...metadata } } : {}),
     });
     if (done) tools.delete(update.toolCallId);
+  }
+
+  recordNativeDenial(turnId: WorkbenchTurnId, toolCallId: string) {
+    const calls = this.unclaimed.get(turnId) ?? new Set<string>();
+    calls.add(toolCallId);
+    this.unclaimed.set(turnId, calls);
   }
 
   readContextUsage(threadId: WorkbenchThreadId) {
@@ -388,6 +399,7 @@ export default class AntigravityTranscriptAdapter {
     }], { source: "provider" });
     this.turns.delete(turnId);
     this.tools.delete(turnId);
+    this.unclaimed.delete(turnId);
     this.compactions.delete(turnId);
     this.steps.delete(turnId);
   }

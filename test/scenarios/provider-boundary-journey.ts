@@ -3,7 +3,8 @@
  * - ProviderBoundaryToolNames: provider-native names for shared Workbench capabilities.
  * - PROVIDER_SEARCH_PROOF/PROVIDER_SEARCH_PROOF_FILE: isolated project fixture read through WB search.
  * - PROVIDER_SHELL_PROOF_FILE: isolated project file written through the provider shell boundary.
- * - PROVIDER_NATIVE_WRITE_FILE: the file Antigravity's own write tool writes.
+ * - PROVIDER_NATIVE_WRITE_FILE: the unclaimed file Antigravity's own write tool must be refused.
+ * - PROVIDER_NATIVE_ALLOWED_WRITE_FILE: the gitignored file Antigravity's own write tool writes unasked.
  * - PROVIDER_STEPS_PROOF: the checklist Antigravity's final turn reports through its own steps tool.
  * - SCENARIO_HOLD_TIMEOUT_MS: the timeout shells the scenario holds open pass, beyond the 5 s default.
  * - SCENARIO_NAMES/SCENARIO_READ: the candidates every top-level thread_state call names itself from, and a read carrying them.
@@ -30,8 +31,10 @@ import type { FakeThreadAction } from "./FakeThreadModelServer";
 export const PROVIDER_SEARCH_PROOF = "workbench-provider-search-proof";
 export const PROVIDER_SEARCH_PROOF_FILE = ".workbench-provider-search-proof";
 export const PROVIDER_SHELL_PROOF_FILE = ".workbench-provider-shell-proof";
-/** The file Antigravity's final turn writes through agy's own `write_file`. */
+/** The file Antigravity's final turn tries to write through agy's own `write_file`, without a claim. */
 export const PROVIDER_NATIVE_WRITE_FILE = "workbench-provider-native-write";
+/** A gitignored file agy's own `write_file` writes without a claim: the claim check allows it, as it does claimed paths. */
+export const PROVIDER_NATIVE_ALLOWED_WRITE_FILE = ".workbench/workbench-provider-native-allowed-write";
 /** The checklist Antigravity's final turn reports through agy's own `update_steps`, in agy's status words. */
 export const PROVIDER_STEPS_PROOF = [{ title: "Search the proof", status: "done" }, { title: "Write the proof file", status: "in_progress" }];
 /** Shells without a timeout stop after 5 s where shells yield, so commands the scenario holds open carry this cap. */
@@ -253,7 +256,6 @@ export function createProviderBoundaryJourney(
           call(AGENT_STEPS_TOOL.tool, { steps: PROVIDER_STEPS_PROOF }),
           // agy's own file tools, which Workbench records under their own names.
           call("read_file", { Path: path.join(projectRoot, PROVIDER_SEARCH_PROOF_FILE) }),
-          call("write_file", { Path: path.join(projectRoot, PROVIDER_NATIVE_WRITE_FILE), Content: PROVIDER_SEARCH_PROOF }),
         ] : []),
         call("shell", { command: `node -e "require('fs').writeFileSync('${shellProofFile}','${finalProof}')"` }),
         call("thread_state", compactedCompletion, provider !== "codex" ? `${finalProof} ${prefixProof} ${title}` : undefined),
@@ -263,6 +265,11 @@ export function createProviderBoundaryJourney(
         ...(provider === "claude" ? [
           { text: "Done.", bare: true },
           { text: WORKBENCH_TURN_END_MARKER, bare: true, requiredPromptText: [CLAUDE_COMMENTARY_HINT] },
+        ] : provider === "antigravity" ? [
+          // A write the claim check allows; Workbench allows agy's prompt for it without asking.
+          call("write_file", { Path: path.join(projectRoot, PROVIDER_NATIVE_ALLOWED_WRITE_FILE), Content: PROVIDER_SEARCH_PROOF }),
+          // A write the thread's claims refuse; Workbench declines agy's prompt for it, which ends agy's turn.
+          { ...call("write_file", { Path: path.join(projectRoot, PROVIDER_NATIVE_WRITE_FILE), Content: PROVIDER_SEARCH_PROOF }), endsTurn: true },
         ] : [endTurn(`${finalProof} ${prefixProof} ${title}`)]),
       ],
     },

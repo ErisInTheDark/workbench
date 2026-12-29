@@ -4,7 +4,7 @@
  * - AntigravityLiveTurnCollaborators: bridge-generation collaborators one live turn needs.
  * - default AntigravityLiveTurn: drive one Workbench turn over an `agy acp` session from its first prompt to its single
  *   settlement: steers as further prompts, session updates into the transcript and context usage, permission requests through
- *   Workbench approvals (wb calls allowed outright), and Stop as cancel then process restart.
+ *   Workbench approvals (wb calls allowed outright, file edits answered by the thread's claims), and Stop as cancel then process restart.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type { ProjectId, WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
@@ -21,6 +21,8 @@ import {
 } from "./acp-protocol";
 import { AcpRequestError } from "./acp-wire";
 import { ANTIGRAVITY_SIGNED_OUT } from "./antigravity-process";
+import { antigravityClaimDenial, antigravityFileTargets } from "./antigravity-file-claims";
+import type { WorkbenchPatchClaimCheck } from "../provider-execution";
 import type AntigravityTranscriptAdapter from "./AntigravityTranscriptAdapter";
 import { isAntigravityWorkbenchCall } from "./AntigravityTranscriptAdapter";
 
@@ -50,8 +52,10 @@ export interface AntigravityLiveTurnSnapshot extends Identity {
 
 export interface AntigravityLiveTurnCollaborators {
   client: AcpClient;
-  transcript: Pick<AntigravityTranscriptAdapter, "apply" | "recordContextUsage" | "recordSteer" | "settleTurn">;
+  transcript: Pick<AntigravityTranscriptAdapter, "apply" | "recordContextUsage" | "recordSteer" | "settleTurn" | "recordNativeDenial">;
   approvals: () => Pick<WorkbenchApprovalController, "open" | "close">;
+  /** The thread's claims, which are agy's write permission as every provider's. */
+  checkFileClaims: WorkbenchPatchClaimCheck;
   observe(facts: WorkbenchProviderObservation): Promise<unknown>;
   broadcast(notification: WorkbenchTranscriptNotification): void;
   readTurn(): Promise<Turn | null>;
@@ -72,9 +76,6 @@ function permissionSubject(request: AcpPermissionRequest, cwd: string): Workbenc
       kind: "command", command: typeof input.CommandLine === "string" ? input.CommandLine : reason ?? "command", cwd,
       commandActions: [], justification: reason, networkTarget: null, rememberable: false,
     };
-  }
-  if (call.kind === "edit" || call.kind === "delete" || call.kind === "move") {
-    return { kind: "patch", reason, grantRoot: null, paths: (call.locations ?? []).map(location => location.path) };
   }
   return { kind: "permissions", cwd, reason, permissions: call.kind ?? null };
 }
@@ -203,6 +204,14 @@ export default class AntigravityLiveTurn {
       this.options.client.respond(id, { result: chooseOption(request, { kind: "allowOnce" }) });
       return;
     }
+    // agy asks before every file edit, whatever its claim hook said, so claims answer here and the user is never asked.
+    const targets = antigravityFileTargets(request.toolCall, this.cwd);
+    if (targets) {
+      const refusal = await this.fileClaimRefusal(targets);
+      if (refusal?.unclaimed) this.options.transcript.recordNativeDenial(this.turnId, request.toolCall.toolCallId);
+      this.options.client.respond(id, { result: chooseOption(request, { kind: refusal ? "decline" : "allowOnce" }) });
+      return;
+    }
     const requestKey = `${this.scope}:${String(id)}`;
     this.permissions.set(requestKey, { id, request });
     const opened = await this.options.approvals().open({
@@ -211,6 +220,18 @@ export default class AntigravityLiveTurn {
     });
     if (opened.kind === "decided") this.deliver(requestKey, opened.decision);
     else if (opened.kind === "closed") this.deliver(requestKey, null);
+  }
+
+  /** Why the claims refuse writing these paths; a check that fails refuses too. */
+  private async fileClaimRefusal(paths: string[]) {
+    if (!paths.length) return { unclaimed: false };
+    try {
+      const result = await this.options.checkFileClaims({ cwd: this.cwd, paths, threadId: this.threadId });
+      return antigravityClaimDenial(result) === null ? null : { unclaimed: result.uncoveredPaths.length > 0 };
+    } catch (error) {
+      logProcess({ source: "ANTIGRAVITY", subject: `thread ${this.threadId.slice(0, 8)} file claim check`, status: "failed", error });
+      return { unclaimed: false };
+    }
   }
 
   /** False when the request is no longer this turn's. */

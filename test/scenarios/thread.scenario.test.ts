@@ -17,6 +17,7 @@ import type { WorkbenchComposerProfile, WorkbenchComposerProfileTargetSelection 
 import { isWorkbenchThreadRecoveryInput, WORKBENCH_THREAD_WORKING_STATUS_MESSAGE } from "../../shared/workbench/thread/thread-recovery-message";
 import { isRecoveredCompactionHandoff } from "../../shared/workbench/thread/thread-compaction-handoff";
 import { readAgentSteps } from "../../shared/workbench/thread/agent-steps";
+import { readNativeFileChangeMetadata } from "../../shared/workbench/provider/native-file-change-metadata";
 import { projectWorkbenchTranscript, type WorkbenchTranscriptProjection } from "../../shared/workbench/transcript/workbench-transcript-projection";
 import IsolatedWorkbench, {
   CLAUDE_NATIVE_INSTRUCTION_SENTINEL, WORKBENCH_INSTRUCTION_SENTINEL,
@@ -29,7 +30,7 @@ import { withCleanup } from "../../shared/process/with-cleanup.mjs";
 import { runProviderSwitch } from "./provider-switch-journey";
 import { parseThreadTestArguments, type ThreadTestMode } from "../thread-test-arguments";
 import {
-  createProviderBoundaryJourney, PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE, PROVIDER_SHELL_PROOF_FILE, PROVIDER_STEPS_PROOF, PROVIDER_NATIVE_WRITE_FILE,
+  createProviderBoundaryJourney, PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE, PROVIDER_SHELL_PROOF_FILE, PROVIDER_STEPS_PROOF, PROVIDER_NATIVE_WRITE_FILE, PROVIDER_NATIVE_ALLOWED_WRITE_FILE,
   SCENARIO_HOLD_TIMEOUT_MS,
   fakeCodexTool, fakeOpenCodeDirectTool, SCENARIO_COMPLETION, SCENARIO_READ, scenarioImplement, type ProviderBoundaryToolNames,
   type ScenarioProvider,
@@ -1138,13 +1139,6 @@ test("selected providers complete the shared thread boundary journey in one clon
         assert.ok(approval.itemId, "The approval must name the tool item it gates");
         assert.equal((await answer(approval, "decision", "Allow once")).route, "live");
         console.log(`[${provider} live] outside-sandbox approval answered at ${new Date().toISOString()}`);
-        if (provider === "antigravity") {
-          // agy asks before its own write.
-          const write = await pending("decision");
-          assert.ok(JSON.stringify(write.request).includes(PROVIDER_NATIVE_WRITE_FILE), JSON.stringify(write.request).slice(0, 1500));
-          await answer(write, "decision", "Allow once");
-          console.log(`[${provider} live] native write approval answered at ${new Date().toISOString()}`);
-        }
       }
       await waitHeldTool(finalTurn, completionProof);
       const pendingCompletion = await runtime.threadSummary(threadId, scenarioSignal);
@@ -1183,9 +1177,19 @@ test("selected providers complete the shared thread boundary journey in one clon
         const read = native("read_file");
         assert.ok(read?.type === "dynamicToolCall" && read.status === "completed"
           && JSON.stringify(read.arguments).includes(PROVIDER_SEARCH_PROOF_FILE), `agy's read_file must record under its own name: ${nativeItems}`);
-        const write = native("write_file");
-        assert.ok(write?.type === "dynamicToolCall" && write.status !== "inProgress"
-          && JSON.stringify(write.arguments).includes(PROVIDER_NATIVE_WRITE_FILE), `agy's write_file must record under its own name: ${nativeItems}`);
+        const writeOf = (file: string) => finalItems.find(item => item.type === "dynamicToolCall" && item.namespace === "antigravity"
+          && item.tool === "write_file" && JSON.stringify(item.arguments).includes(path.basename(file)));
+        // The claim check allows a gitignored path, so Workbench allows agy's write without putting it to the user.
+        const allowed = writeOf(PROVIDER_NATIVE_ALLOWED_WRITE_FILE);
+        assert.ok(allowed?.type === "dynamicToolCall" && allowed.status === "completed", `agy's allowed write_file must complete: ${nativeItems}`);
+        assert.equal(await fs.readFile(path.join(runtime.project, PROVIDER_NATIVE_ALLOWED_WRITE_FILE), "utf8"), PROVIDER_SEARCH_PROOF);
+        // The thread claims nothing, so Workbench refuses agy's write without putting it to the user.
+        const write = writeOf(PROVIDER_NATIVE_WRITE_FILE);
+        assert.ok(write?.type === "dynamicToolCall" && write.status === "failed", `agy's unclaimed write_file must fail: ${nativeItems}`);
+        assert.equal(readNativeFileChangeMetadata(write.metadata).workbenchFailureKind, "unclaimed", `the refusal must read as unclaimed: ${nativeItems}`);
+        await assert.rejects(fs.access(path.join(runtime.project, PROVIDER_NATIVE_WRITE_FILE)), "the refused write must not land");
+        const asked = (await runtime.daemon.threads.history.approvals({ threadId })).data;
+        assert.equal(asked.filter(entry => entry.turnId === finalTurn).length, 1, `only the shell approval may reach the user: ${JSON.stringify(asked).slice(0, 1500)}`);
       }
       const finalPage = await runtime.daemon.threads.page({ threadId, cursor: null });
       assert.equal(finalPage.thread.model, profile.model);

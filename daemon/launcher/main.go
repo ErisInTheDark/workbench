@@ -49,11 +49,11 @@ func run(args []string) int {
 	if len(args) == 1 && args[0] == "ports" {
 		return runPorts(root)
 	}
-	hook := isHook(args)
-	if hook && len(args) == 0 {
-		args = []string{"__hook", "apply-patch-claim"}
+	hook := hookOf(args, os.Getenv(hookEnv) == "1")
+	if hook == applyPatchClaimHook && len(args) == 0 {
+		args = []string{"__hook", applyPatchClaimHook}
 	}
-	target, err := commandTarget(hook)
+	target, err := commandTarget(hook != "")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Workbench daemon is unavailable: %v\n", err)
 		return unavailable(hook)
@@ -61,22 +61,41 @@ func run(args []string) int {
 	return dispatch(target, cwd, args, hook)
 }
 
-// The apply-patch claim hook must never block a provider edit when Workbench is unreachable.
-func isHook(args []string) bool {
-	return len(args) == 0 && os.Getenv(hookEnv) == "1" ||
-		len(args) == 2 && args[0] == "__hook" && args[1] == "apply-patch-claim"
+const (
+	applyPatchClaimHook = "apply-patch-claim"
+	fileChangeClaimHook = "file-change-claim"
+)
+
+// The claim hook a call runs, "" for an ordinary command; a bare call under the hook env is Codex's apply-patch hook.
+func hookOf(args []string, hookEnvSet bool) string {
+	if len(args) == 0 && hookEnvSet {
+		return applyPatchClaimHook
+	}
+	if len(args) == 2 && args[0] == "__hook" && (args[1] == applyPatchClaimHook || args[1] == fileChangeClaimHook) {
+		return args[1]
+	}
+	return ""
 }
 
-func failure(hook bool) int {
-	if hook {
-		fmt.Println("{}")
+// What a hook prints when Workbench cannot answer. The apply-patch hook must never block a Codex edit; agy fails open on
+// hook errors itself, so its file hook must print an explicit denial to keep unchecked edits out.
+func hookFailureOutput(hook string) string {
+	if hook == fileChangeClaimHook {
+		return `{"decision":"deny","reason":"Workbench is unreachable, so the file claim could not be checked."}`
+	}
+	return "{}"
+}
+
+func failure(hook string) int {
+	if hook != "" {
+		fmt.Println(hookFailureOutput(hook))
 		return 0
 	}
 	return 1
 }
 
-func unavailable(hook bool) int {
-	if hook {
+func unavailable(hook string) int {
+	if hook != "" {
 		return failure(hook)
 	}
 	return unavailableExitCode
@@ -143,7 +162,7 @@ func runChild(executable string, args []string, env []string) int {
 	return 0
 }
 
-func dispatch(target commandOrigin, cwd string, args []string, hook bool) int {
+func dispatch(target commandOrigin, cwd string, args []string, hook string) int {
 	origin := target.origin
 	form := url.Values{}
 	form.Set("cwd", wireDirectory(cwd))
@@ -162,13 +181,13 @@ func dispatch(target commandOrigin, cwd string, args []string, hook bool) int {
 	path := agentCommandPath
 	// A vis render pipes its rendered output here; the larger body is admitted only on this route.
 	visRender := len(args) >= 2 && args[0] == "vis" && args[1] == "render"
-	if hook || visRender {
+	if hook != "" || visRender {
 		input, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "wb could not read stdin: %v\n", err)
 			return failure(hook)
 		}
-		if hook {
+		if hook != "" {
 			form.Set("hookInput", string(input))
 		} else {
 			form.Set("stdin", string(input))
@@ -176,7 +195,7 @@ func dispatch(target commandOrigin, cwd string, args []string, hook bool) int {
 		}
 	}
 	dialer := &net.Dialer{}
-	if hook {
+	if hook != "" {
 		dialer.Timeout = hookConnectTimeout
 	}
 	client := &http.Client{

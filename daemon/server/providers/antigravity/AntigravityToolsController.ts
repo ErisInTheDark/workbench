@@ -6,9 +6,8 @@
 import path from "node:path";
 import { z } from "workbench-shared/schema";
 import { WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
-import { WORKBENCH_UNCLAIMED_FILE_CHANGE_REASON_PREFIX } from "workbench-shared/workbench/thread/workbench-file-change";
-import { describeHeldClaimDenial } from "../../lib/workbench/file-claim-check";
 import type { WorkbenchProviderTools } from "../provider-execution";
+import { antigravityClaimDenial } from "./antigravity-file-claims";
 import type AntigravityThreadOperations from "./AntigravityThreadOperations";
 import type AntigravityTranscriptAdapter from "./AntigravityTranscriptAdapter";
 
@@ -68,10 +67,8 @@ export default class AntigravityToolsController implements WorkbenchProviderTool
       if (!cwd) return deny(`${hook.toolCall.name} named a relative Path with no working directory.`);
       const result = await check({ cwd, paths: [path.resolve(cwd, target)], threadId: WorkbenchThreadIdSchema.parse(input.callerThreadId) });
       signal.throwIfAborted();
-      if (result.allowed) return "{}";
-      if (result.modeDenial) return deny(result.modeDenial);
-      if (!result.uncoveredPaths.length) return deny(describeHeldClaimDenial(result));
-      return deny(`${WORKBENCH_UNCLAIMED_FILE_CHANGE_REASON_PREFIX}${result.uncoveredPaths.join(", ")}. Claim every path before editing.`);
+      const denial = antigravityClaimDenial(result);
+      return denial === null ? "{}" : deny(denial);
     } catch (error) {
       signal.throwIfAborted();
       return deny(`File claim check failed. ${error instanceof Error ? error.message : String(error)}`);

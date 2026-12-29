@@ -28,6 +28,7 @@ import { createWorkbenchAgentMessageText } from "workbench-shared/workbench/thre
 import type WorkbenchProjectCatalogController from "../../project/WorkbenchProjectCatalogController";
 import type WorkbenchQuestionnaireController from "../../interactions/WorkbenchQuestionnaireController";
 import type WorkbenchApprovalController from "../../interactions/WorkbenchApprovalController";
+import type { WorkbenchPatchClaimCheck } from "../provider-execution";
 import type WorkbenchThreadIdentityController from "../../thread/WorkbenchThreadIdentityController";
 import type WorkbenchThreadStateFeature from "../../thread/WorkbenchThreadStateFeature";
 import type WorkbenchTranscriptReader from "../../transcript/WorkbenchTranscriptReader";
@@ -65,6 +66,8 @@ export interface AntigravityThreadOperationsOptions {
   projects: WorkbenchProjectCatalogController;
   questionnaires: WorkbenchQuestionnaireController;
   approvals: () => Pick<WorkbenchApprovalController, "open" | "close">;
+  /** The thread's claims, which decide agy's file edits. */
+  checkFileClaims: WorkbenchPatchClaimCheck;
   reader: WorkbenchTranscriptReader;
   reconciliation: Pick<WorkbenchTranscriptReconciliationController, "reconcile">;
   state: WorkbenchThreadStateFeature;
@@ -234,6 +237,7 @@ export default class AntigravityThreadOperations implements WorkbenchProviderThr
       client: new AcpClient(process),
       transcript: this.options.transcript,
       approvals: this.options.approvals,
+      checkFileClaims: this.options.checkFileClaims,
       observe: this.options.observe,
       broadcast: this.options.broadcast,
       readTurn: async () => (await this.read$(threadId)).turns.find(turn => turn.id === turnId) ?? null,
