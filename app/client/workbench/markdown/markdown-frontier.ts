@@ -5,6 +5,7 @@
  */
 
 import { THREAD_INLINE_HTML_TAG_NAMES } from "./inline-html-tags";
+import { isAutolinkBoundary } from "./markdown-file-autolinks";
 import { readThreadComponentMarkup } from "workbench-shared/workbench/thread/thread-component-markup";
 
 const FRONTIER_TAG_NAMES = [
@@ -32,11 +33,27 @@ const PARTIAL_BLOCK_MARKER = /^(?:\d+|[-*+_=~`#>|]+)$/;
 const WHOLE_BLOCK_TAG = /^<\/?([a-z-]+)(?:\s[^<>\n]*)?>$/i;
 const URL_PREFIXES = ["https://", "http://", "www."];
 
-/** A bare word that is, or could still grow into, a url or path the renderer links. */
-function couldBecomeAutolink(word: string) {
-  const lower = word.toLowerCase();
-  return /[\\/]/.test(word) || /^[a-z]:/.test(lower) || /^\.{1,2}$/.test(word)
-    || URL_PREFIXES.some(prefix => prefix.startsWith(lower) || lower.startsWith(prefix));
+/**
+ * Bare text that is, or could still grow into, a url or path the renderer links. Only a whole word's first letters
+ * (`h`, `.`) count as a start; mid-word, after punctuation, only an already-recognisable path or url does.
+ */
+function couldBecomeAutolink(rest: string, wordStart: boolean) {
+  const lower = rest.toLowerCase();
+  return /[\\/]/.test(rest) || /^[a-z]:/.test(lower) || URL_PREFIXES.some(prefix => lower.startsWith(prefix))
+    || (wordStart && (/^\.{1,2}$/.test(rest) || URL_PREFIXES.some(prefix => prefix.startsWith(lower))));
+}
+
+const CLOSED_LINK_OR_CODE = /\]\([^)\n]*\)|`[^`\n]+`/g;
+
+/** Where the trailing word could still grow into an autolink: closed links and code spans are locked in, and autolinks start only at a boundary. */
+function autolinkFrontierStart(text: string, wordStart: number) {
+  let start = wordStart;
+  for (const match of text.slice(wordStart).matchAll(CLOSED_LINK_OR_CODE)) start = wordStart + match.index + match[0].length;
+  for (let index = start; index < text.length; index += 1) {
+    const atWordStart = index === wordStart;
+    if ((atWordStart || isAutolinkBoundary(text[index - 1])) && couldBecomeAutolink(text.slice(index), atWordStart)) return index;
+  }
+  return null;
 }
 
 function couldBecomeTag(rest: string) {
@@ -74,7 +91,7 @@ export function findHeldInlineFrontierStart(text: string) {
     }
   }
   const candidates = [
-    !componentEndsHere && wordStart < text.length && couldBecomeAutolink(text.slice(wordStart)) ? wordStart : null,
+    componentEndsHere ? null : autolinkFrontierStart(text, wordStart),
     firstMatchingStart(text, "<", lineStart, couldBecomeTag),
     firstMatchingStart(text, "[", lineStart, rest => PARTIAL_LINK.test(rest)),
     firstMatchingStart(text, "!", lineStart, rest => PARTIAL_IMAGE.test(rest)),

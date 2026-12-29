@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - ParsedPlaintextProjectFileLink: resolved plaintext project-file autolink range and target metadata. Keywords: markdown, file link, autolink.
+ * - isAutolinkBoundary: whether the character before a position lets a bare path or url start there.
  * - collectPlaintextAbsoluteFileLinkPaths: collect absolute local file paths and file URIs for external root resolution.
  * - parsePlaintextProjectFileLink: recognize bare project file paths and local file URIs in thread markdown.
  */
@@ -44,7 +45,7 @@ function getFileCandidatePaths(inlineMentionSources: InlineMentionHighlightSourc
   return inlineMentionSources?.fileCandidatePaths ?? [];
 }
 
-function isAutolinkBoundary(value: string | undefined) {
+export function isAutolinkBoundary(value: string | undefined) {
   return !value || /\s|[([{<>"'`]/.test(value);
 }
 

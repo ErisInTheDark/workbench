@@ -49,6 +49,14 @@ test("a trailing word waits only while it could still become a url or path link"
   }
 });
 
+test("a trailing word's closed links and code spans show, while what could still autolink after them waits", () => {
+  for (const text of ["in [alloc.blood](file:///C:/x/alloc.blood).", "in [a](file:///C:/x/a.ts)", "see `src/a.ts`", "see `src/a.ts`.", "in `done`.", "(h"]) {
+    assert.equal(held(text), null, text);
+  }
+  assert.equal(held("see `x`/app/Fo"), "/app/Fo");
+  assert.equal(held("[a](b)(C:/x"), "C:/x");
+});
+
 test("final lines that render nothing yet, or could still become a block marker, hold their whole block", () => {
   for (const line of ["#", "## ", "-", "--", "1.", "12", ">", "```t", "- ```ts", '<notice title="x" col', "<plan>"]) {
     assert.equal(isHeldFrontierLine(line), true, line);
