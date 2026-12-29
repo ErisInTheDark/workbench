@@ -32,7 +32,7 @@
     "publish:package": "node scripts/publish-package.mjs --publish"
   },
   "devDependencies": {
-    "@inthedark/dxlint": "0.1.25",
+    "@inthedark/dxlint": "0.1.28",
     "@types/better-sqlite3": "9.6.0",
     "@types/node": "25.6.0",
     "better-sqlite3": "13.0.3",
