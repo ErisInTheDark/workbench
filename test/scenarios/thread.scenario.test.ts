@@ -16,6 +16,7 @@ import type { ThreadPayload, WorkbenchSteerHistoryEntry } from "../../shared/typ
 import type { WorkbenchComposerProfile, WorkbenchComposerProfileTargetSelection } from "../../shared/types";
 import { isWorkbenchThreadRecoveryInput, WORKBENCH_THREAD_WORKING_STATUS_MESSAGE } from "../../shared/workbench/thread/thread-recovery-message";
 import { isRecoveredCompactionHandoff } from "../../shared/workbench/thread/thread-compaction-handoff";
+import { readAgentSteps } from "../../shared/workbench/thread/agent-steps";
 import { projectWorkbenchTranscript, type WorkbenchTranscriptProjection } from "../../shared/workbench/transcript/workbench-transcript-projection";
 import IsolatedWorkbench, {
   CLAUDE_NATIVE_INSTRUCTION_SENTINEL, WORKBENCH_INSTRUCTION_SENTINEL,
@@ -28,7 +29,8 @@ import { withCleanup } from "../../shared/process/with-cleanup.mjs";
 import { runProviderSwitch } from "./provider-switch-journey";
 import { parseThreadTestArguments, type ThreadTestMode } from "../thread-test-arguments";
 import {
-  createProviderBoundaryJourney, PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE, PROVIDER_SHELL_PROOF_FILE, SCENARIO_HOLD_TIMEOUT_MS,
+  createProviderBoundaryJourney, PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE, PROVIDER_SHELL_PROOF_FILE, PROVIDER_STEPS_PROOF,
+  SCENARIO_HOLD_TIMEOUT_MS,
   fakeCodexTool, fakeOpenCodeDirectTool, SCENARIO_COMPLETION, SCENARIO_READ, scenarioImplement, type ProviderBoundaryToolNames,
   type ScenarioProvider,
 } from "./provider-boundary-journey";
@@ -1161,6 +1163,14 @@ test("selected providers complete the shared thread boundary journey in one clon
       assert.ok(JSON.stringify(finalItems).includes(title));
       providerRegistry[provider].verifySearch(finalItems);
       providerRegistry[provider].verifyTaskIdentity?.(finalItems, title);
+      if (provider === "antigravity") {
+        const steps = finalItems.flatMap(item => item.type === "dynamicToolCall" ? [readAgentSteps(item)] : [])
+          .find(args => args !== null);
+        assert.deepEqual(steps && { steps: steps.steps, linked: Object.keys(steps.changedAt).sort() }, {
+          steps: PROVIDER_STEPS_PROOF.map((step, index) => ({ title: step.title, status: index ? "inProgress" : "completed" })),
+          linked: PROVIDER_STEPS_PROOF.map(step => step.title).sort(),
+        }, `agy's update_steps must record as a steps update: ${JSON.stringify(finalItems.filter(item => item.type === "dynamicToolCall")).slice(0, 1500)}`);
+      }
       const finalPage = await runtime.daemon.threads.page({ threadId, cursor: null });
       assert.equal(finalPage.thread.model, profile.model);
       assert.equal(finalPage.thread.reasoningEffort, profile.reasoningEffort);

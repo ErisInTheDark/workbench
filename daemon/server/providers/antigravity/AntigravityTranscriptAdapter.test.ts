@@ -1,12 +1,14 @@
 /*
  * No production exports. Tests protect how ACP session updates land in canonical history: message and thought chunks stream into
  * one item per block, a kind change closes the open block, native tool calls become provider tool items while wb calls are left to
- * Workbench's own record, and a turn ending fails the native calls agy never finished.
+ * Workbench's own record, a turn ending fails the native calls agy never finished, and checklist updates record per turn with
+ * links to each step's last change.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
+import { readAgentSteps } from "workbench-shared/workbench/thread/agent-steps";
 import type { WorkbenchTranscriptObservation } from "../../database/transcript/workbench-transcript-types";
 import AntigravityTranscriptAdapter, { isAntigravityWorkbenchCall } from "./AntigravityTranscriptAdapter";
 
@@ -70,6 +72,37 @@ test("native tool calls become provider tool items, wb calls are skipped, and un
   assert.deepEqual(read.contentItems, [{ type: "inputText", text: "body" }]);
   const edit = f.items.get("tool:edit");
   assert.ok(edit?.type === "dynamicToolCall" && edit.status === "failed");
+});
+
+const stepsOf = (item: ThreadItem | undefined) => item?.type === "dynamicToolCall" && item.tool === "update_steps" ? item.arguments : null;
+
+test("update_steps calls record the turn's checklist with links to each step's last change", async () => {
+  const f = await fixture();
+  await f.adapter.apply(f.turnId, {
+    sessionUpdate: "tool_call", toolCallId: "s1", title: "Run update_steps", status: "in_progress",
+    rawInput: { steps: [{ title: "Read", status: "in_progress" }, { title: "Fix", status: "todo" }] },
+  });
+  await f.adapter.apply(f.turnId, { sessionUpdate: "tool_call_update", toolCallId: "s1", status: "completed" });
+  assert.deepEqual(stepsOf(f.items.get("tool:s1")), {
+    steps: [{ title: "Read", status: "inProgress" }, { title: "Fix", status: "pending" }],
+    changedAt: { Read: "tool:s1", Fix: "tool:s1" },
+  }, "statuses normalise at the edge, and a later update without input keeps the steps");
+
+  await f.adapter.apply(f.turnId, {
+    sessionUpdate: "tool_call", toolCallId: "s2", title: "Run update_steps", status: "completed",
+    rawInput: { steps: [{ title: "Read", status: "done" }, { title: "Fix", status: "in_progress" }, { title: "Test", status: "pending" }] },
+  });
+  assert.deepEqual(stepsOf(f.items.get("tool:s2")), {
+    steps: [{ title: "Read", status: "completed" }, { title: "Fix", status: "inProgress" }, { title: "Test", status: "pending" }],
+    previous: [{ title: "Read", status: "inProgress" }, { title: "Fix", status: "pending" }],
+    changedAt: { Read: "tool:s2", Fix: "tool:s1", Test: "tool:s2" },
+  }, "starting Fix keeps its link; finishing Read and adding Test move theirs");
+  await f.adapter.settleTurn(f.turnId, "completed");
+
+  const next = await f.adapter.startTurn({ threadId, sessionId: "session", cwd: "C:/repo", clientMessageId: "00000000-0000-4000-8000-000000000003", content: [] });
+  await f.adapter.apply(next, { sessionUpdate: "plan", entries: [{ content: "Ship", status: "pending", priority: "medium" }] });
+  const plan = [...f.items.values()].map(readAgentSteps).find(args => args?.steps[0]?.title === "Ship");
+  assert.ok(plan && plan.previous === undefined, "a new turn starts a fresh checklist, and ACP plans record the same way");
 });
 
 test("wb calls are recognised by agy's eager and lazy MCP titles", () => {

@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadViewStatus: the shown thread's status row (live verb, git arc work, skills, network access, todos and feedback, with
+ * - default ThreadViewStatus: the shown thread's status row (live verb, the live turn's step checklist, git arc work, skills, network access, todos and feedback, with
  *   its Git arc panel opened while the live turn waits for proposal acceptance) and its error card.
  */
 "use client";
@@ -9,6 +9,7 @@ import { useContext, useMemo } from "react";
 
 import type { WorkbenchSkillSummary } from "workbench-shared/types";
 import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
+import { readAgentSteps } from "workbench-shared/workbench/thread/agent-steps";
 import type { WorkspaceFileLinkRoot } from "../../../workbench/markdown/markdown-links";
 import { useProject } from "../use-projects";
 import { useThread } from "../use-thread";
@@ -76,6 +77,14 @@ export default function ThreadViewStatus ({
   const waitingForProposalAcceptance = useMemo(() => isLiveThreadWaitingForProposalAcceptance({
     context: commandContext, turn: liveTurn,
   }), [commandContext, liveTurn]);
+  // The agent's checklist belongs to its live turn; once the turn ends, its updates stay in the transcript only.
+  const steps = useMemo(() => {
+    for (const item of liveTurn?.items.toReversed() ?? []) {
+      const args = readAgentSteps(item);
+      if (args) return { steps: args.steps, changedAt: args.changedAt };
+    }
+    return null;
+  }, [liveTurn]);
 
   const entry = active.entry;
   const gitCommitHistory = entry?.gitCommitHistory;
@@ -101,6 +110,7 @@ export default function ThreadViewStatus ({
         key={activeThread.id}
         liveVerb={liveVerb}
         skills={entry && !isDraftThreadView ? { onDeactivate: active.actions.deactivateSkill, skills: active.head?.skills ?? [] } : null}
+        steps={steps}
         threadId={activeThread.id}
         threadLifecycle={entry?.lifecycle ?? null}
         waitingForProposalAcceptance={waitingForProposalAcceptance}

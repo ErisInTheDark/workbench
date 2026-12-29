@@ -3,6 +3,7 @@
  * - ProviderBoundaryToolNames: provider-native names for shared Workbench capabilities.
  * - PROVIDER_SEARCH_PROOF/PROVIDER_SEARCH_PROOF_FILE: isolated project fixture read through WB search.
  * - PROVIDER_SHELL_PROOF_FILE: isolated project file written through the provider shell boundary.
+ * - PROVIDER_STEPS_PROOF: the checklist Antigravity's final turn reports through its own steps tool.
  * - SCENARIO_HOLD_TIMEOUT_MS: the timeout shells the scenario holds open pass, beyond the 5 s default.
  * - SCENARIO_NAMES/SCENARIO_READ: the candidates every top-level thread_state call names itself from, and a read carrying them.
  * - SCENARIO_COMPLETION/SCENARIO_SUBAGENT_COMPLETION: thread_state arguments that complete a top-level or subagent default-workflow task.
@@ -21,11 +22,14 @@
 import { WORKBENCH_TURN_END_MARKER } from "../../shared/workbench/thread/thread-turn-end-marker";
 import { CLAUDE_COMMENTARY_HINT } from "../../daemon/server/providers/claude/ClaudeCommentaryNudge";
 import type { ProofOfWorkChecklist } from "../../shared/workbench/thread/proof-of-work";
+import { AGENT_STEPS_TOOL } from "../../shared/workbench/thread/agent-steps";
 import type { FakeThreadAction } from "./FakeThreadModelServer";
 
 export const PROVIDER_SEARCH_PROOF = "workbench-provider-search-proof";
 export const PROVIDER_SEARCH_PROOF_FILE = ".workbench-provider-search-proof";
 export const PROVIDER_SHELL_PROOF_FILE = ".workbench-provider-shell-proof";
+/** The checklist Antigravity's final turn reports through agy's own `update_steps`, in agy's status words. */
+export const PROVIDER_STEPS_PROOF = [{ title: "Search the proof", status: "done" }, { title: "Write the proof file", status: "in_progress" }];
 /** Shells without a timeout stop after 5 s where shells yield, so commands the scenario holds open carry this cap. */
 export const SCENARIO_HOLD_TIMEOUT_MS = 600_000;
 /**
@@ -238,6 +242,8 @@ export function createProviderBoundaryJourney(
           ...call("rg", { args: ["-n", PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE] }),
           ...(provider === "claude" ? { requiredPromptText: [CLAUDE_COMMENTARY_HINT] } : {}),
         },
+        // agy's own checklist tool, which Workbench records as a steps update.
+        ...(provider === "antigravity" ? [call(AGENT_STEPS_TOOL.tool, { steps: PROVIDER_STEPS_PROOF })] : []),
         call("shell", { command: `node -e "require('fs').writeFileSync('${shellProofFile}','${finalProof}')"` }),
         call("thread_state", compactedCompletion, provider !== "codex" ? `${finalProof} ${prefixProof} ${title}` : undefined),
         // Review denies shell; leaving it keeps the completed status for the turn's end.

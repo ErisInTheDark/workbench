@@ -3,8 +3,8 @@
  * - isAntigravityWorkbenchCall: whether an agy tool call is a wb MCP call, which Workbench records itself.
  * - AntigravityTranscriptTurnState: plain in-flight transcript state of one live turn, handed across bridge reloads.
  * - default AntigravityTranscriptAdapter: admit Antigravity threads, turns, ACP session updates (streamed messages and thoughts,
- *   native tool calls, plans, compaction summaries), steers, questionnaires, wb calls and context usage into canonical history,
- *   and expose which turns this daemon still owns.
+ *   native tool calls, step checklist updates, compaction summaries), steers, questionnaires, wb calls and context usage into
+ *   canonical history, and expose which turns this daemon still owns.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -15,6 +15,9 @@ import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thr
 import type { WorkbenchSteerHistoryEntry } from "workbench-shared/types";
 import type { WorkbenchQuestionnaireHistoryEntryState } from "workbench-shared/workbench/thread/thread-state";
 import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-context-usage";
+import {
+  AGENT_STEPS_TOOL, advanceAgentSteps, type AgentStep, type AgentStepsArguments, type AgentStepsState, type AgentStepStatus,
+} from "workbench-shared/workbench/thread/agent-steps";
 import type WorkbenchThreadIdentityController from "../../thread/WorkbenchThreadIdentityController";
 import type WorkbenchTranscriptIdentityController from "../../transcript/WorkbenchTranscriptIdentityController";
 import type { DaemonTranscriptRegistration } from "../../daemon-runtime-objects";
@@ -27,6 +30,12 @@ import type { AcpContentBlock, AcpSessionUpdate, AcpToolCallFields } from "./acp
 /** Eager wb tools run as `mcp_wb_<tool>`; lazy ones through `call_mcp_tool`, titled `MCP Tool <tool>` (t3code AntigravityAcpSupport.ts#L247). */
 const EAGER_WB_TITLE = /^Run(?:ning)? mcp_wb_[A-Za-z0-9_]+\??$/u;
 const LAZY_MCP_TITLE = /^MCP Tool [A-Za-z0-9_]+\??$/u;
+/** agy reports its checklist only as `update_steps` tool calls, never as ACP plan updates (t3code AntigravityProtocol.ts makeAntigravityUpdateStepsPlans). */
+const UPDATE_STEPS_TITLE = /^Run(?:ning)? update_steps$/u;
+
+const STEP_STATUS: Readonly<Record<string, AgentStepStatus>> = {
+  done: "completed", completed: "completed", in_progress: "inProgress", skipped: "skipped", failed: "failed",
+};
 
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -50,13 +59,33 @@ interface TurnScope {
 
 type BlockKind = "text" | "thinking";
 interface OpenBlock { kind: BlockKind; messageId: string | null; reference: string; itemId: string; text: string }
-interface ToolState { reference: string; tool: string; arguments: ProviderToolMetadata; startedAt: number; workbench: boolean }
+/** `stepsBefore`: for a steps update, the turn's checklist before it, so later input to the same call re-diffs from there. */
+interface ToolState {
+  reference: string; tool: string; arguments: ProviderToolMetadata; startedAt: number; workbench: boolean;
+  stepsBefore?: AgentStepsState | null;
+}
 
 export interface AntigravityTranscriptTurnState {
   scope: TurnScope;
   open: OpenBlock | null;
   tools: [string, ToolState][];
   compaction: [string, string] | null;
+  steps: AgentStepsState | null;
+}
+
+function normaliseStep(title: unknown, status: unknown): AgentStep | null {
+  if (typeof title !== "string" || !title.trim()) return null;
+  return { title: title.trim(), status: (typeof status === "string" && STEP_STATUS[status.toLowerCase()]) || "pending" };
+}
+
+function updateStepsInput(rawInput: unknown): AgentStep[] | null {
+  const steps = record(rawInput)?.steps;
+  if (!Array.isArray(steps)) return null;
+  return steps.flatMap(step => normaliseStep(record(step)?.title, record(step)?.status) ?? []);
+}
+
+function stepsMetadata(args: AgentStepsArguments): ProviderToolMetadata {
+  return { steps: args.steps, ...(args.previous ? { previous: args.previous } : {}), changedAt: args.changedAt };
 }
 
 function blockItem(kind: BlockKind, text: string): ThreadItem {
@@ -89,6 +118,8 @@ export default class AntigravityTranscriptAdapter {
   private readonly tools = new Map<WorkbenchTurnId, Map<string, ToolState>>();
   /** The compaction summary streaming in a turn: its id and text so far. */
   private readonly compactions = new Map<WorkbenchTurnId, [string, string]>();
+  /** Each turn's step checklist as its last update left it; per turn, as t3code keeps it, since agy's own reset point is undocumented. */
+  private readonly steps = new Map<WorkbenchTurnId, AgentStepsState>();
 
   constructor(private readonly owners: {
     threads: Pick<WorkbenchThreadIdentityController, "observe" | "observeTurn">;
@@ -104,6 +135,7 @@ export default class AntigravityTranscriptAdapter {
       scope: { ...scope }, open: open ? { ...open } : null,
       tools: [...this.tools.get(turnId) ?? []].map(([id, tool]) => [id, { ...tool }]),
       compaction: this.compactions.get(turnId) ?? null,
+      steps: this.steps.get(turnId) ?? null,
     };
   }
 
@@ -113,6 +145,7 @@ export default class AntigravityTranscriptAdapter {
     if (state.open) this.open.set(turnId, { ...state.open });
     this.tools.set(turnId, new Map(state.tools.map(([id, tool]) => [id, { ...tool }])));
     if (state.compaction) this.compactions.set(turnId, state.compaction);
+    if (state.steps) this.steps.set(turnId, state.steps);
   }
 
   async create(sessionId: string, cwd: string, project: { id: string; rootPath: string; launchId?: string }) {
@@ -171,12 +204,25 @@ export default class AntigravityTranscriptAdapter {
   ) {
     const resolved = lifecycle ?? ((item.type === "dynamicToolCall" || item.type === "mcpToolCall") && item.status === "inProgress"
       ? "streaming" : "completed");
-    const [identity] = await this.owners.items.admit([{ threadId, sources: [{ turnId, kind: "stable", reference }] }]);
-    const itemId = identity!.itemId;
+    const itemId = await this.admitItem(threadId, turnId, reference);
     await this.owners.transcript.record([{
       kind: "item", threadId, turnId, publicItemId: itemId, item: { ...item, id: itemId }, lifecycle: resolved, observedAt,
     }], { source });
     return itemId;
+  }
+
+  /** The item id a stable reference holds, admitted before its first record so the item can name itself. */
+  private async admitItem(threadId: WorkbenchThreadId, turnId: WorkbenchTurnId, reference: string) {
+    const [identity] = await this.owners.items.admit([{ threadId, sources: [{ turnId, kind: "stable", reference }] }]);
+    return identity!.itemId;
+  }
+
+  /** Record one checklist update against the turn's list, linking each step it reports a change to back to it. */
+  private async advanceSteps(scope: TurnScope, reference: string, before: AgentStepsState | null, steps: readonly AgentStep[]) {
+    const itemId = await this.admitItem(scope.threadId, scope.turnId, reference);
+    const next = advanceAgentSteps(before, steps, itemId);
+    this.steps.set(scope.turnId, next.state);
+    return stepsMetadata(next.arguments);
   }
 
   /** Apply one ACP session update of a live turn; updates that carry no transcript content are ignored here. */
@@ -199,8 +245,14 @@ export default class AntigravityTranscriptAdapter {
         return;
       case "plan": {
         await this.closeBlock(turnId);
-        const text = update.entries.map(entry => `- [${entry.status === "completed" ? "x" : " "}] ${entry.content}`).join("\n");
-        await this.recordItem(threadId, turnId, `plan:${turnId}`, { type: "plan", id: "pending", text });
+        const steps = update.entries.flatMap(entry => normaliseStep(entry.content, entry.status) ?? []);
+        if (!steps.length) return;
+        const reference = `plan:${randomUUID()}`;
+        const args = await this.advanceSteps(scope, reference, this.steps.get(turnId) ?? null, steps);
+        await this.recordItem(threadId, turnId, reference, {
+          type: "dynamicToolCall", id: "pending", ...AGENT_STEPS_TOOL, arguments: args,
+          status: "completed", contentItems: null, success: true, durationMs: 0,
+        });
         return;
       }
       case "compaction_summary_chunk": {
@@ -252,16 +304,20 @@ export default class AntigravityTranscriptAdapter {
     this.tools.set(scope.turnId, tools);
     let state = tools.get(update.toolCallId);
     if (!state) {
+      const steps = UPDATE_STEPS_TITLE.test(update.title?.trim() ?? "");
       state = {
         reference: `tool:${update.toolCallId}`,
-        tool: (typeof update.name === "string" && update.name) || update.kind || "tool",
+        tool: steps ? AGENT_STEPS_TOOL.tool : (typeof update.name === "string" && update.name) || update.kind || "tool",
         arguments: toolArguments(update), startedAt: Date.now(), workbench: isAntigravityWorkbenchCall(update),
+        ...(steps ? { stepsBefore: this.steps.get(scope.turnId) ?? null } : {}),
       };
       tools.set(update.toolCallId, state);
-    } else if (update.rawInput !== undefined || update.title) {
+    } else if (state.stepsBefore === undefined && (update.rawInput !== undefined || update.title)) {
       state.arguments = { ...state.arguments, ...toolArguments(update) };
     }
     if (state.workbench) return;
+    const steps = state.stepsBefore !== undefined ? updateStepsInput(update.rawInput) : null;
+    if (steps?.length) state.arguments = await this.advanceSteps(scope, state.reference, state.stepsBefore ?? null, steps);
     const done = update.status === "completed" || update.status === "failed";
     const text = toolOutput(update.content);
     await this.recordItem(scope.threadId, scope.turnId, state.reference, {
@@ -307,6 +363,7 @@ export default class AntigravityTranscriptAdapter {
     this.turns.delete(turnId);
     this.tools.delete(turnId);
     this.compactions.delete(turnId);
+    this.steps.delete(turnId);
   }
 
   async recordSteer(entry: WorkbenchSteerHistoryEntry) {

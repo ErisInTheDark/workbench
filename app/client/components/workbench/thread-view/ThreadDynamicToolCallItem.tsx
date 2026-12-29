@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - default ThreadDynamicToolCallItem: render generic tool calls (a native read of an image showing that file as it is now) and code-mode executions as step rows, Workbench questionnaire history (answered or set aside, its `#N` mentions previewing the answer's attachments) and MCP and network permission decisions, naming the personal agent that answered for the user.
+ * - default ThreadDynamicToolCallItem: render generic tool calls (a native read of an image showing that file as it is now) and code-mode executions as step rows, an agent's step checklist updates as what each changed, Workbench questionnaire history (answered or set aside, its `#N` mentions previewing the answer's attachments) and MCP and network permission decisions, naming the personal agent that answered for the user.
  */
 "use client";
 
@@ -33,6 +33,8 @@ import { ThreadHydratedToolCallDetails } from "./ThreadToolCallDetails";
 import { getCommandIcon } from "./thread-activity-chips";
 import { CodeIcon } from "../workbench-icons";
 import ThreadFileChangeItem from "./ThreadFileChangeItem";
+import ThreadAgentStepsItem from "./ThreadAgentStepsItem";
+import { AGENT_STEPS_TOOL } from "workbench-shared/workbench/thread/agent-steps";
 import { getNativeToolDisplay, isNativeFileOperation, getThreadCommandOutcomeDisplay } from "../../../workbench/thread/thread-command-matchers";
 import { ThreadCommandSummary } from "./thread-view-primitives";
 import ThreadUserInputRequest from "./ThreadUserInputRequest";
@@ -440,5 +442,8 @@ export default function ThreadDynamicToolCallItem ({
 
   if (isNativeFileOperation(item)) return <ThreadFileChangeItem items={[presentedItem]} />;
   if (item.namespace === "opencode" && item.tool === "execute") return <ThreadCodeModeItem item={presentedItem} />;
+  if (item.namespace === AGENT_STEPS_TOOL.namespace && item.tool === AGENT_STEPS_TOOL.tool) {
+    return <ThreadAgentStepsItem fallback={<ThreadGenericDynamicToolCallItem item={presentedItem} />} item={presentedItem} />;
+  }
   return <ThreadGenericDynamicToolCallItem item={presentedItem} />;
 }

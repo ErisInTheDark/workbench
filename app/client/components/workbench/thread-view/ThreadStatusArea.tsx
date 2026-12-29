@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - getThreadStatusAttention: the panel a thread opens by itself: pending proposals (kept open while its turn waits on acceptance), then required todos or addressed feedback, then dirty claims.
- * - default ThreadStatusArea: compose a thread's status row from its live verb, skills,
+ * - default ThreadStatusArea: compose a thread's status row from its live verb (with the agent's current step), its own step
+ *   checklist (each step jumping to its last change), skills,
  *   Git arc work (claim intersections, proposals, claims, stash, accepted commits), network access, standing grants, event
  *   subscriptions (and whether they are paused) and goal/todos with addressed feedback.
  */
@@ -22,6 +23,9 @@ import type { WorkbenchThreadEventSubscription } from "workbench-shared/workbenc
 import { WorkbenchThreadEventHold } from "workbench-shared/workbench/thread/thread-event-hold";
 import type { WorkbenchThreadAddressedFeedback } from "workbench-shared/workbench/thread/thread-addressed-feedback";
 import type { WorkbenchThreadTodo } from "workbench-shared/workbench/thread/thread-todo";
+import { summariseAgentSteps, type AgentStep, type AgentStepsState } from "workbench-shared/workbench/thread/agent-steps";
+import { AgentStepList } from "./ThreadAgentStepsItem";
+import useThreadJump from "./jump/use-thread-jump";
 import ClaimedPathsPanel from "../ClaimedPathsPanel";
 import { ThreadTooltipProposals, ThreadTooltipSection } from "../WorkbenchThreadTooltipContent";
 import ComposerReferencePills from "./ComposerReferencePills";
@@ -32,7 +36,7 @@ import { useThread } from "../use-thread";
 import ThreadEventSubscriptionPanel from "./ThreadEventSubscriptionPanel";
 import {
   CalendarClockIcon, CheckCheckIcon, ClipboardListIcon, FlagFilledIcon, FlagIcon, GitArcIcon, GitArcProposalIcon, KeyRoundIcon, MegaphoneIcon,
-  NetworkIcon, SlashIcon,
+  ListOrderedIcon, NetworkIcon, SlashIcon,
 } from "../workbench-icons";
 import type { ThreadGrant } from "workbench-shared/workbench/thread/thread-grants";
 import ThreadGrantsPanel from "./ThreadGrantsPanel";
@@ -132,11 +136,17 @@ export default function ThreadStatusArea({
   grants = null,
   events = null,
   skills,
+  steps = null,
   threadId,
   threadLifecycle,
   todos,
   waitingForProposalAcceptance = false,
 }: {
+  /**
+   * The live turn's own step checklist as the agent last updated it (Antigravity's `update_steps`), with the transcript item
+   * that last changed each step so the checklist can jump there; absent when it keeps none.
+   */
+  steps?: AgentStepsState | null;
   /** Remote targets the user let this thread reach; absent for drafts. */
   network?: { history: readonly NetworkHistoryEntry[]; onRevoke: (entry: NetworkHistoryEntry) => Promise<void> } | null;
   /** Standing permissions the thread holds from the user's Always answers; absent for drafts. */
@@ -247,11 +257,34 @@ export default function ThreadStatusArea({
     surfaceClassName: FLUSH_SURFACE,
   };
 
+  const jump = useThreadJump();
+  const stepSummary = steps?.steps.length ? summariseAgentSteps(steps.steps) : null;
+  const pickStep = (step: AgentStep) => {
+    const itemId = steps?.changedAt[step.title];
+    return itemId ? () => jump({ itemId, toward: "up" }) : null;
+  };
+  const stepsList = steps && stepSummary ? <div className="min-w-0 max-w-[min(28rem,calc(100vw-2rem))] text-text">
+    <AgentStepList live={liveVerb !== null} onPick={pickStep} steps={steps.steps} />
+  </div> : null;
+  const currentStep = liveVerb ? stepSummary?.current?.title : null;
+  const shownVerb = currentStep ? `${liveVerb} · ${currentStep}` : liveVerb;
+
   const activeNetworkCount = network?.history.filter(entry => entry.revokedAt === null).length ?? 0;
   const activeNetwork = activeNetworkCount ? network : null;
   const activeGrantCount = grants?.grants.filter(grant => grant.revokedAt === null).length ?? 0;
   const activeGrants = activeGrantCount ? grants : null;
   const panels: ThreadStatusPanel[] = [
+    ...(stepsList && stepSummary ? [{
+      id: "steps",
+      title: "Steps",
+      render: () => <div className="px-3 py-2">{stepsList}</div>,
+      segments: [{
+        key: "steps", className: threadStatusSegmentClassName, icon: <ListOrderedIcon size={14} />,
+        value: <span className="tabular-nums">{`${stepSummary.done}/${stepSummary.total}`}</span>,
+        label: `${stepSummary.done} of ${stepSummary.total} steps done`,
+      }],
+      hover: { content: stepsList },
+    }] : []),
     ...(skills?.skills.length ? [{
       id: "skills",
       title: "Skills",
@@ -386,7 +419,7 @@ export default function ThreadStatusArea({
         ),
         panel: "events",
       } : null}
-      liveVerb={liveVerb}
+      liveVerb={shownVerb}
       panels={panels}
     />
   );
