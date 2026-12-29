@@ -5,6 +5,7 @@
  * - WorkspaceFileLinkRoot: workspace root identity and navigation mode.
  * - normalizeWorkbenchPath: normalise local paths for display and comparison.
  * - normalizeMarkdownHref: unwrap destinations and Windows absolute-path prefixes.
+ * - localFileUriHref: read a local `file://` URI and its `#L` fragment as a `path:line:column` link.
  * - parseCodexFileLinkHref: parse absolute local links with optional line and column.
  * - parseProjectFileLinkLocation: split a mention into its path and optional line and column.
  * - resolveProjectFileLinkTarget: resolve absolute, relative, suffix, and missing references.
@@ -89,6 +90,23 @@ export function normalizeMarkdownHref(value: string) {
   }
 
   return normalized;
+}
+
+/** `file:///C:/x.ts`, `file://localhost/x.ts`, then an optional `#L12`, `#L12C3` or `#L12-L20` fragment. */
+const LOCAL_FILE_URI_PATTERN = /^file:\/\/(?:localhost)?(\/[^#?]*)(?:#L(\d+)(?:C(\d+))?(?:-L\d+(?:C\d+)?)?)?$/i;
+
+/** A local `file://` URI as the `path:line:column` form file links read; ranges keep their start, other hosts are not local. */
+export function localFileUriHref(value: string) {
+  const match = LOCAL_FILE_URI_PATTERN.exec(value.trim());
+  if (!match) return null;
+  let path: string;
+  try {
+    path = decodeURIComponent(match[1]).replace(/^\/([A-Za-z]:\/)/, "$1");
+  } catch {
+    return null;
+  }
+  const line = match[2] ? `:${match[2]}${match[3] ? `:${match[3]}` : ""}` : "";
+  return `${path}${line}`;
 }
 
 /** `path:line` or `path:line:column`; the lazy path keeps both numbers out of it. */

@@ -1029,7 +1029,7 @@ function renderThreadBlock (
           className={`${BLOCK_SPACING_CLASS} border-l-[0.18rem] [border-left-color: color-mix(in srgb, var(--text) 14%, transparent)] pl-[0.9rem] text-fg/muted`}
           key={keyPrefix}
         >
-          {renderThreadInlineMarkdown(block.text, options, keyPrefix)}
+          {renderThreadMarkdownBlocks(block.text, options, `${keyPrefix}-content`)}
         </blockquote>
       );
     case "plan":

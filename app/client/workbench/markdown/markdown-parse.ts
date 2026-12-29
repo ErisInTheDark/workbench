@@ -7,11 +7,11 @@
  * - ParsedInlineNode: inline node union shared by HTML and React markdown render targets. Keywords: markdown, inline, parser, AST.
  * - MarkdownParseProfile: parser behavior profile for editor-stable markdown vs display-only thread markdown. Keywords: markdown, profile, thread, editor.
  * - MarkdownParseOptions: optional project-root, mention, and autolink context for richer thread parsing. Keywords: markdown, file link, skills, mentions, autolink.
- * - parseBlocks: parse markdown into block nodes for rendering and diffing; partial thread text hides unfinished frontier lines. Keywords: markdown, parser, blocks, streaming.
+ * - parseBlocks: parse markdown into block nodes for rendering and diffing; thread GitHub alert quotes become notices and partial thread text hides unfinished frontier lines. Keywords: markdown, parser, blocks, streaming.
  * - SourcedBlock/parseSourcedBlocks: top-level editor blocks with the source lines each was read from.
  * - ThreadMarkdownSection/parseThreadMarkdownSections: split thread markdown source into prose, plan, and mode-change sections.
  * - isThreadMarkdownSectionBreak: identify the parsed blocks that end a thread prose section.
- * - parseInlineMarkdown: parse inline markdown into renderer-neutral nodes, including thread icon and colour markup and thread local image previews; partial thread text closes open formatting at its end. Keywords: markdown, inline, parser, streaming.
+ * - parseInlineMarkdown: parse inline markdown into renderer-neutral nodes, including thread icon and colour markup, thread local image previews, thread file URI links and label-only foreign-scheme links; partial thread text closes open formatting at its end. Keywords: markdown, inline, parser, streaming.
  * - parseThreadStateChangeMode: detect display-only thread mode change tags. Keywords: thread, mode, state, parser.
  * - normalizeThreadBlockTagBoundaries: isolate known thread block tags before line-oriented parsing. Keywords: thread, HTML, block, parser.
  * - getThreadStateChangeTagText: normalize display-only thread mode change tags. Keywords: thread, mode, state, parser.
@@ -41,6 +41,7 @@ import {
     parsePlaintextProjectFileLink,
 } from "./markdown-file-autolinks";
 import {
+    localFileUriHref,
     normalizeMarkdownHref,
     resolveLocalImagePath,
     resolveProjectFileLinkTarget,
@@ -146,6 +147,8 @@ export interface MarkdownParseOptions {
   workspaceRoots?: readonly WorkspaceFileLinkRoot[];
 }
 
+/** A URI in another app's scheme (`customization://x`); thread links to it keep only their label. */
+const FOREIGN_SCHEME_HREF_PATTERN = /^[a-z][a-z0-9+.-]*:\S*$/i;
 const THREAD_STATE_CHANGE_TAG_PATTERN = /^<set-state\s+mode=(["'])((?:(?!\1).)*)\1\s*\/>$/;
 const THREAD_STATE_CHANGE_BOUNDARY_PATTERN = /<set-state\s+mode=(["'])((?:(?!\1).)*)\1\s*\/>/g;
 const THREAD_NOTICE_OPEN_ATTRIBUTES_PATTERN = /(?:(?: color="([a-z][a-z0-9-]*)" title="([^\r\n]*)")|(?: title="([^\r\n]*)")? color="([a-z][a-z0-9-]*)")/;
@@ -908,7 +911,9 @@ export function parseInlineMarkdown(markdown: string, options: MarkdownParseOpti
         if (urlEnd !== -1) {
           const label = markdown.slice(index + 1, labelEnd);
           const rawUrl = normalizeMarkdownHref(markdown.slice(labelEnd + 2, urlEnd));
-          const resolvedFileLink = resolveProjectFileLinkTarget(rawUrl, {
+          // Editor saves must round-trip, so only thread text reads file URIs as file links.
+          const fileHref = isEditorProfile(options) ? rawUrl : localFileUriHref(rawUrl) ?? rawUrl;
+          const resolvedFileLink = resolveProjectFileLinkTarget(fileHref, {
             candidatePaths: getProjectFileLinkCandidatePaths(options),
             threadCwdPath: options.threadCwdPath,
             projectRootPath: options.projectRootPath,
@@ -937,6 +942,15 @@ export function parseInlineMarkdown(markdown: string, options: MarkdownParseOpti
               href: url,
               type: "link",
             });
+            index = urlEnd + 1;
+            continue;
+          }
+
+          if (!isEditorProfile(options) && FOREIGN_SCHEME_HREF_PATTERN.test(rawUrl)) {
+            for (const node of parseInlineMarkdown(label, { ...settledOptions, suppressPlaintextAutolinks: true })) {
+              if (node.type === "text") pushTextNode(nodes, node.text);
+              else nodes.push(node);
+            }
             index = urlEnd + 1;
             continue;
           }
@@ -1389,6 +1403,28 @@ function parseThreadNoticeBlock(lines: string[], startIndex: number, options: Ma
   return options.partial ? noticeEndingAt(lines.length) : null;
 }
 
+const THREAD_ALERTS = {
+  caution: { color: "purple", title: "Caution" },
+  important: { color: "yellow", title: "Important" },
+  note: { color: "blue", title: "Note" },
+  tip: { color: "green", title: "Tip" },
+  warning: { color: "red", title: "Warning" },
+} as const satisfies Record<string, { color: ThreadEmphasisColor; title: string }>;
+const THREAD_ALERT_MARKER_PATTERN = /^\[!([a-z]+)\]\s*$/i;
+
+/** A GitHub alert quote (`> [!NOTE]` alone on its first line) as the notice it means. */
+function readThreadAlert(quoteLines: string[], sourceLines: string[]): Extract<ParsedBlock, { type: "notice" }> | null {
+  const kind = THREAD_ALERT_MARKER_PATTERN.exec(quoteLines[0] ?? "")?.[1]?.toLowerCase();
+  const alert = kind && Object.hasOwn(THREAD_ALERTS, kind) ? THREAD_ALERTS[kind as keyof typeof THREAD_ALERTS] : null;
+  return alert && {
+    color: alert.color,
+    source: sourceLines.join("\n"),
+    text: quoteLines.slice(1).join("\n").trim(),
+    title: alert.title,
+    type: "notice",
+  };
+}
+
 /** Only an own-line closer ends the block; without one, settled text keeps reading the tags inline. */
 function parseThreadColorBlock(lines: string[], startIndex: number, options: MarkdownParseOptions) {
   if ((options.profile ?? "editor") !== "thread") return null;
@@ -1787,13 +1823,17 @@ function parseBlocksFromLines(
       maybePushStandardBreak(blocks, blankLineCount, "blockquote");
       blankLineCount = 0;
       const quoteLines = [];
+      const quoteStart = index;
 
       while (index < lines.length && /^>\s?/.test(lines[index])) {
         quoteLines.push(lines[index].replace(/^>\s?/, ""));
         index += 1;
       }
 
-      blocks.push({ type: "blockquote", text: quoteLines.join("\n") });
+      blocks.push(
+        (isEditorProfile(options) ? null : readThreadAlert(quoteLines, lines.slice(quoteStart, index)))
+          ?? { type: "blockquote", text: quoteLines.join("\n") },
+      );
       continue;
     }
 

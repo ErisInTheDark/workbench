@@ -1,13 +1,14 @@
 /*
  * Exports:
  * - ParsedPlaintextProjectFileLink: resolved plaintext project-file autolink range and target metadata. Keywords: markdown, file link, autolink.
- * - collectPlaintextAbsoluteFileLinkPaths: collect absolute local file path candidates for external root resolution. Keywords: markdown, absolute path, resolver.
- * - parsePlaintextProjectFileLink: recognize bare project file paths in thread markdown. Keywords: markdown, plaintext, file link.
+ * - collectPlaintextAbsoluteFileLinkPaths: collect absolute local file paths and file URIs for external root resolution.
+ * - parsePlaintextProjectFileLink: recognize bare project file paths and local file URIs in thread markdown.
  */
 
 import type { InlineMentionHighlightSources } from "../thread/inline-mention-highlights";
 import {
   type WorkspaceFileLinkRoot,
+  localFileUriHref,
   parseCodexFileLinkHref,
   resolveProjectFileLinkTarget,
 } from "./markdown-links";
@@ -27,7 +28,13 @@ export interface ParsedPlaintextProjectFileLink {
 
 const TRAILING_PUNCTUATION_PATTERN = /[.,;!?)}\]]+$/;
 const RELATIVE_FILE_PATH_PATTERN = /^(?:\.{1,2}[\\/])?[A-Za-z0-9_.@-][A-Za-z0-9_.@\-\\/]*\.[A-Za-z0-9][A-Za-z0-9_.-]*(?::\d+(?::\d+)?)?/;
-const ABSOLUTE_FILE_PATH_PATTERN = /^(?:[A-Za-z]:[\\/]|\/)[^\s<>"`|]+/;
+const ABSOLUTE_FILE_PATH_SOURCE = String.raw`(?:file:\/\/(?:localhost)?)?(?:[A-Za-z]:[\\/]|\/)[^\s<>"${"`"}|]+`;
+const ABSOLUTE_FILE_PATH_PATTERN = new RegExp(`^${ABSOLUTE_FILE_PATH_SOURCE}`, "i");
+
+/** A matched absolute path, with a `file://` URI read as the path and location it names. */
+function readAbsoluteCandidate(value: string) {
+  return /^file:/i.test(value) ? localFileUriHref(value) : value;
+}
 
 function stripTrailingPunctuation(value: string) {
   return value.replace(TRAILING_PUNCTUATION_PATTERN, "");
@@ -45,7 +52,9 @@ function getPlaintextFilePathCandidate(markdown: string, index: number) {
   const source = markdown.slice(index);
   const absoluteMatch = ABSOLUTE_FILE_PATH_PATTERN.exec(source);
   if (absoluteMatch) {
-    return stripTrailingPunctuation(absoluteMatch[0]);
+    const text = stripTrailingPunctuation(absoluteMatch[0]);
+    const path = readAbsoluteCandidate(text);
+    return path ? { path, text } : null;
   }
 
   const relativeMatch = RELATIVE_FILE_PATH_PATTERN.exec(source);
@@ -55,7 +64,7 @@ function getPlaintextFilePathCandidate(markdown: string, index: number) {
 
   const candidate = stripTrailingPunctuation(relativeMatch[0]);
   return candidate.includes("/") || candidate.includes("\\") || candidate.startsWith("./")
-    ? candidate
+    ? { path: candidate, text: candidate }
     : null;
 }
 
@@ -63,14 +72,15 @@ export function collectPlaintextAbsoluteFileLinkPaths(markdown: string) {
   const paths: string[] = [];
   const seenPaths = new Set<string>();
   const source = String(markdown ?? "");
-  const pattern = new RegExp(ABSOLUTE_FILE_PATH_PATTERN.source, "g");
+  const pattern = new RegExp(ABSOLUTE_FILE_PATH_SOURCE, "gi");
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(source))) {
     if (!isAutolinkBoundary(source[match.index - 1])) {
       continue;
     }
 
-    const path = parseCodexFileLinkHref(stripTrailingPunctuation(match[0]))?.absolutePath;
+    const candidate = readAbsoluteCandidate(stripTrailingPunctuation(match[0]));
+    const path = candidate ? parseCodexFileLinkHref(candidate)?.absolutePath : null;
     if (!path || seenPaths.has(path)) {
       continue;
     }
@@ -108,7 +118,7 @@ export function parsePlaintextProjectFileLink(
     return null;
   }
 
-  const resolvedTarget = resolveProjectFileLinkTarget(candidate, {
+  const resolvedTarget = resolveProjectFileLinkTarget(candidate.path, {
     candidatePaths: candidatePaths ?? getFileCandidatePaths(inlineMentionSources),
     threadCwdPath,
     projectRootPath,
@@ -120,8 +130,8 @@ export function parsePlaintextProjectFileLink(
 
   return {
     ...resolvedTarget,
-    end: index + candidate.length,
-    href: candidate,
+    end: index + candidate.text.length,
+    href: candidate.text,
     start: index,
   };
 }

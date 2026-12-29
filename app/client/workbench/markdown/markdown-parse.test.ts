@@ -1,5 +1,5 @@
 /*
- * No production exports. Regression wards protect thread emphasis delimiter pairing, colour tag streaming, fenced code scoping, thread block suggestions, thread local image resolution and editor-profile separation.
+ * No production exports. Regression wards protect thread emphasis delimiter pairing, colour tag streaming, fenced code scoping, thread block suggestions, thread local image resolution, thread alerts, file URI and foreign-scheme links, and editor-profile separation.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -360,6 +360,36 @@ test("thread identifiers keep underscore runs literal while midword stars still 
       { type: "em", children: [{ type: "text", text: "also" }] },
     ],
   );
+});
+
+test("thread alert quotes become notices whose body keeps its blocks", () => {
+  const thread = { profile: "thread" } as const;
+  const notice = (marker: string) => {
+    const block = parseBlocks(`> ${marker}\n> **Finding:**\n> 1. one\n> 2. two`, thread)[0];
+    return block?.type === "notice" ? [block.color, block.title, block.text] : block?.type;
+  };
+  assert.deepEqual(notice("[!IMPORTANT]"), ["yellow", "Important", "**Finding:**\n1. one\n2. two"]);
+  assert.deepEqual(notice("[!warning]"), ["red", "Warning", "**Finding:**\n1. one\n2. two"]);
+  assert.deepEqual(["[!NOTE]", "[!TIP]", "[!CAUTION]"].map(marker => notice(marker)?.[0]), ["blue", "green", "purple"]);
+  assert.equal(notice("[!FOO]"), "blockquote");
+  assert.equal(notice("[!NOTE] trailing words"), "blockquote");
+  assert.equal(parseBlocks("> [!NOTE]\n> body", { profile: "editor" })[0]?.type, "blockquote");
+});
+
+test("thread file URI links open their file at the cited line; editor links stay as written", () => {
+  const link = parseInlineMarkdown("[disk.blood](file:///C:/git/rust/engine/disk.blood#L79-L85)", { profile: "thread" })[0];
+  assert.deepEqual(
+    link?.type === "projectFileLink" ? [link.openPath, link.lineNumber, link.label] : link?.type,
+    ["C:/git/rust/engine/disk.blood", 79, "disk.blood"],
+  );
+  const editorLink = parseInlineMarkdown("[a](file:///C:/x/a.ts#L3)", { profile: "editor" })[0];
+  assert.equal(editorLink?.type === "link" ? editorLink.href : editorLink?.type, "file:///C:/x/a.ts#L3");
+});
+
+test("thread links to schemes Workbench cannot open show only their label", () => {
+  const nodes = parseInlineMarkdown("open [**my** plugin](customization://my-plugin) now", { profile: "thread" });
+  assert.deepEqual(nodes.filter(node => node.type !== "text").map(node => node.type), ["strong"]);
+  assert.equal(nodes.map(node => node.type === "text" ? node.text : "my").join(""), "open my plugin now");
 });
 
 test("editor identifiers keep underscore runs literal so saving never rewrites them", () => {
