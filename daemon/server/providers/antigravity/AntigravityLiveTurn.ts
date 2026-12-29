@@ -3,7 +3,7 @@
  * - AntigravityLiveTurnSnapshot: plain turn state a reloading bridge hands to its replacement.
  * - AntigravityLiveTurnCollaborators: bridge-generation collaborators one live turn needs.
  * - default AntigravityLiveTurn: drive one Workbench turn over an `agy acp` session from its first prompt to its single
- *   settlement: steers as further prompts, session updates into the transcript and context usage (a collapse marking agy's own
+ *   settlement: steers as further prompts (pending until agy's next step reads them), session updates into the transcript and context usage (a collapse marking agy's own
  *   compaction), permission requests through
  *   Workbench approvals (wb calls allowed outright, file edits answered by the thread's claims), and Stop as cancel then process restart.
  */
@@ -23,6 +23,7 @@ import {
 import { AcpRequestError } from "./acp-wire";
 import { ANTIGRAVITY_SIGNED_OUT } from "./antigravity-process";
 import { antigravityClaimDenial, antigravityFileTargets } from "./antigravity-file-claims";
+import { antigravitySteerBoundary, antigravitySteerQueued, type AntigravitySteerState } from "./antigravity-steers";
 import { antigravitySelfCompacted } from "./antigravity-usage";
 import type { WorkbenchPatchClaimCheck } from "../provider-execution";
 import type AntigravityTranscriptAdapter from "./AntigravityTranscriptAdapter";
@@ -54,6 +55,8 @@ export interface AntigravityLiveTurnSnapshot extends Identity {
   contextWindow: number | null;
   /** The context agy last reported, against which a collapse reads as its own compaction. */
   contextUsed?: number | null;
+  /** Steers agy has not read yet. */
+  steers?: AntigravitySteerState<WorkbenchSteerHistoryEntry>;
 }
 
 export interface AntigravityLiveTurnCollaborators {
@@ -117,6 +120,7 @@ export default class AntigravityLiveTurn {
   private failure: string | null = null;
   private contextWindow: number | null;
   private contextUsed: number | null;
+  private steers: AntigravitySteerState<WorkbenchSteerHistoryEntry>;
   private resolveSettled!: () => void;
   private readonly settledPromise = new Promise<void>(resolve => { this.resolveSettled = resolve; });
 
@@ -127,6 +131,7 @@ export default class AntigravityLiveTurn {
     this.cwd = options.cwd;
     this.contextWindow = restored?.contextWindow ?? options.usage?.modelContextWindow ?? null;
     this.contextUsed = restored ? restored.contextUsed ?? null : options.usage?.last.totalTokens ?? null;
+    this.steers = restored?.steers ?? { queued: [], replyOpen: false };
     if (restored) {
       this.started = true;
       for (const id of restored.prompts) this.prompts.add(id);
@@ -143,7 +148,7 @@ export default class AntigravityLiveTurn {
       scope: this.scope, sessionId: this.options.sessionId, cwd: this.cwd, projectId: this.options.projectId,
       threadId: this.threadId, turnId: this.turnId, prompts: [...this.prompts], stopReasons: [...this.stopReasons],
       permissions: [...this.permissions].map(([key, pending]) => [key, { ...pending }]), contextWindow: this.contextWindow,
-      contextUsed: this.contextUsed, ...this.options.compaction ? { compaction: true as const } : {},
+      contextUsed: this.contextUsed, steers: this.steers, ...this.options.compaction ? { compaction: true as const } : {},
     };
   }
 
@@ -174,13 +179,23 @@ export default class AntigravityLiveTurn {
 
   /**
    * A prompt sent while agy works steers that turn: it finishes its reply in flight, then answers the steer within the same turn
-   * (t3code AntigravityProtocol.ts#L1534). False once the turn is ending, so the caller delivers it to a later turn.
+   * (t3code AntigravityProtocol.ts#L1534). It stays pending until agy's next step reads it. False once the turn is ending, so
+   * the caller delivers it to a later turn.
    */
-  async steer(entry: WorkbenchSteerHistoryEntry, content: AcpPromptBlock[]) {
+  steer(entry: WorkbenchSteerHistoryEntry, content: AcpPromptBlock[]) {
     if (!this.acceptingInput || !this.started) return false;
     this.send(content);
-    await this.options.transcript.recordSteer({ ...entry, status: "sent", resolvedAt: Date.now(), canonicalItemId: entry.itemId ?? null });
+    this.steers = antigravitySteerQueued(this.steers, entry);
     return true;
+  }
+
+  private async landSteers(entries: readonly WorkbenchSteerHistoryEntry[], change: Pick<WorkbenchSteerHistoryEntry, "status" | "error">) {
+    const resolvedAt = Date.now();
+    for (const entry of entries) {
+      await this.options.transcript.recordSteer({
+        ...entry, ...change, resolvedAt, canonicalItemId: change.status === "sent" ? entry.itemId ?? null : entry.canonicalItemId,
+      });
+    }
   }
 
   private send(content: AcpPromptBlock[]) {
@@ -188,6 +203,9 @@ export default class AntigravityLiveTurn {
   }
 
   async update(update: AcpSessionUpdate) {
+    const boundary = antigravitySteerBoundary(this.steers, update);
+    this.steers = boundary.state;
+    await this.landSteers(boundary.delivered, { status: "sent", error: null });
     if (update.sessionUpdate === "usage_update") {
       this.contextWindow = update.size > 0 ? update.size : this.contextWindow;
       const compacted = !this.options.compaction && antigravitySelfCompacted(this.contextUsed, update.used);
@@ -313,6 +331,12 @@ export default class AntigravityLiveTurn {
     this.options.busy(false);
     try {
       await this.options.release();
+      // agy answers every prompt of a turn before ending it, so a completed turn has read each steer.
+      const leftover = this.steers.queued.map(queued => queued.steer);
+      this.steers = { queued: [], replyOpen: false };
+      await this.landSteers(leftover, status === "completed" ? { status: "sent", error: null }
+        : status === "failed" ? { status: "failed", error: "The Antigravity turn failed before this steer was delivered." }
+          : { status: "interrupted", error: null });
       await this.options.transcript.settleTurn(this.turnId, status);
       await this.options.observe({
         projectId: this.options.projectId, turnStarted: null, displayLabel: null,

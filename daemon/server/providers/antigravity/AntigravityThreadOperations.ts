@@ -357,7 +357,7 @@ export default class AntigravityThreadOperations implements WorkbenchProviderThr
         clientUserMessageId: input.clientMessageId, dispatchSequence: null, error: null,
       };
       await this.options.transcript.recordSteer(entry);
-      if (await runtime.steer(entry, content)) return { kind: "steered" as const, turnId: runtime.turnId };
+      if (runtime.steer(entry, content)) return { kind: "steered" as const, turnId: runtime.turnId };
       await this.options.transcript.recordSteer({ ...entry, status: "dismissed", resolvedAt: Date.now() });
     }
     const projectId = ProjectIdSchema.parse(identity.projectId);

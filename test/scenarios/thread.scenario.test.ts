@@ -780,6 +780,14 @@ test("selected providers complete the shared thread boundary journey in one clon
         assert.ok((await runtime.daemon.models.list("antigravity")).data.some(entry => entry.id === ANTIGRAVITY_MODEL),
           "Antigravity's catalogue must come from the real agy probe");
       },
+      verifySteerDelivery: async (id, proof, releasedAt) => {
+        const delivered = await runtime.waitForFact<WorkbenchSteerHistoryEntry | undefined>(
+          async () => (await runtime.daemon.threads.history.steers({ threadId: id })).data
+            .find(entry => entry.status === "sent" && JSON.stringify(entry.input).includes(proof)),
+          Boolean, scenarioSignal);
+        assert.ok(delivered?.resolvedAt && delivered.resolvedAt >= releasedAt,
+          "An Antigravity steer must stay pending until agy's next step reads it after the held tool");
+      },
     },
   };
   await withCleanup(async () => {
