@@ -6,6 +6,7 @@
  * - installedProviderKeys: providers included in this build, not all retained storage identities.
  * - defaultProviderKey: installed default for new provider selection.
  * - attendedOnlyProviderKeys: providers automated events may steer but never start a turn on, and that never auto resume.
+ * - selfPromptedProviderKeys: providers that keep their own agent prompt, so get no Workbench base prompt or agent definition.
  */
 const providerRegistrations = {
   codex: "codexProvider",
@@ -23,3 +24,8 @@ export const installedProviderKeys = Object.freeze(Object.keys(providerRegistrat
  * turns never auto resume. Looked up by any harness, including retained ones no longer installed.
  */
 export const attendedOnlyProviderKeys: ReadonlySet<string> = new Set<WorkbenchProviderKey>(["antigravity"]);
+/**
+ * Providers that run their vendor's own agent prompt and read project `AGENTS.md` files themselves: Workbench appends only its tool
+ * mechanics, workflow, instruction packs and the project instructions their loader misses, never its base prompt or an agent definition.
+ */
+export const selfPromptedProviderKeys: ReadonlySet<string> = new Set<WorkbenchProviderKey>(["antigravity"]);

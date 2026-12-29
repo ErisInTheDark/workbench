@@ -1,4 +1,4 @@
-/* Exports: none. Protect managed-thread skill manifests, activation-only bodies, tool-gated docs, and setting selectors. */
+/* Exports: none. Protect managed-thread skill manifests, activation-only bodies, tool-gated docs, setting selectors, and what self-prompted harnesses get. */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -170,6 +170,41 @@ test("builds report the modes their own rendered text declares, base and each ac
     assert.deepEqual(skillLayers.map(skill => [path.resolve(skill.path), skill.layer.modes.map(mode => mode.name)]), [[skillPath, ["Skilled"]]]);
   } finally {
     await Promise.all([override, skillPath].map(file => fs.rm(file, { force: true })));
+  }
+});
+
+test("self-prompted harnesses get the workflow, packs and missing project pieces, never the base prompt or an agent", async () => {
+  const files = {
+    base: path.join(libraryRoot, "AGENTS.override.md"),
+    agent: path.join(libraryRoot, "agents", "persona-test.md"),
+    workflow: path.join(libraryRoot, "wb", "workflows", "SELFTEST.md"),
+    pack: path.join(libraryRoot, "instructions", "pack-test.md"),
+    project: path.join(projectRoot, "AGENTS.md"),
+    linked: path.join(projectRoot, "linked-rule.md"),
+  };
+  await Promise.all(Object.values(files).map(file => fs.mkdir(path.dirname(file), { recursive: true })));
+  await Promise.all([
+    fs.writeFile(files.base, "BASE PROMPT MARKER\n{agent.prompt}\n", "utf8"),
+    fs.writeFile(files.agent, "---\nname: persona-test\n---\n\nPERSONA MARKER\n", "utf8"),
+    fs.writeFile(files.workflow, "WORKFLOW MARKER\n", "utf8"),
+    fs.writeFile(files.pack, "PACK MARKER\n", "utf8"),
+    fs.writeFile(files.project, 'PROJECT OWN TEXT\n<link href="./linked-rule.md" />\n', "utf8"),
+    fs.writeFile(files.linked, "PROJECT LINKED MARKER\n", "utf8"),
+  ]);
+  const prompt = async (harness: "antigravity" | "claude") => {
+    const built = await managed.buildWorkbenchManagedThreadInstructions({
+      ...createContext(), harness, agentPath: "agents/persona-test.md", workflowIds: ["selftest"],
+    }, readNoLocalCapabilities);
+    return [built.baseInstructions ?? "", built.developerInstructions ?? ""].join("\n");
+  };
+  try {
+    const antigravity = await prompt("antigravity");
+    for (const present of [/WORKFLOW MARKER/u, /PACK MARKER/u, /PROJECT LINKED MARKER/u]) assert.match(antigravity, present);
+    for (const absent of [/BASE PROMPT MARKER/u, /PERSONA MARKER/u, /PROJECT OWN TEXT/u]) assert.doesNotMatch(antigravity, absent);
+    const claude = await prompt("claude");
+    for (const present of [/BASE PROMPT MARKER/u, /PERSONA MARKER/u, /PROJECT OWN TEXT/u, /PROJECT LINKED MARKER/u]) assert.match(claude, present);
+  } finally {
+    await Promise.all(Object.values(files).map(file => fs.rm(file, { force: true })));
   }
 });
 

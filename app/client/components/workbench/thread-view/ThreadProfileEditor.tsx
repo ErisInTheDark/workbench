@@ -7,7 +7,7 @@
 import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { WorkbenchComposerProfileSlot, WorkbenchComposerSettings } from "workbench-shared/types";
 import { getWorkbenchAgentPathLabel } from "workbench-shared/workbench/agent-paths";
-import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
+import { installedProviderKeys, selfPromptedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 import { contextWindowFloor, copyComposerSettings } from "workbench-shared/workbench/thread/thread-profile";
 import { groupWorkbenchModels, selectFavouriteModels, type WorkbenchGroupedModel } from "../workbench-model-groups";
@@ -197,7 +197,7 @@ export default function ThreadProfileEditor ({
             <PressDragSlider presentation="inline" subgrid={true} key={`${settings.harness}:${settings.model}:context`} label="Context window" min={contextWindowFloor(capability)} max={capability.maximumTokens} step={1000} value={settings.contextWindowTokens ?? capability.defaultTokens} format={formatProfileContext} colour={sliderSpectrumColour} onChange={(contextWindowTokens) => update({ contextWindowTokens })} />
           </div> : null}
         </div> : null}
-        {block("agent", "Agent definition", agentValue, <ThreadAgentPicker
+        {selfPromptedProviderKeys.has(settings.harness) ? null : block("agent", "Agent definition", agentValue, <ThreadAgentPicker
           agents={state.agents} error={state.agentsError} isLoading={state.agentsLoading}
           selectedAgentPath={settings.agentPath}
           onSelectAgent={(agentPath) => update({ agentPath })}

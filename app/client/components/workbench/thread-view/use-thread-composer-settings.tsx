@@ -8,7 +8,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { installedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
+import { installedProviderKeys, selfPromptedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
 import { matchesWorkbenchModelOption } from "workbench-shared/workbench/provider/provider-model";
 import { areWorkbenchAgentPathsEqual, getWorkbenchAgentPathLabel } from "workbench-shared/workbench/agent-paths";
 import type {
@@ -195,7 +195,7 @@ export default function useThreadComposerSettings({
       <ThreadComposerRibbon
         targetControl={targetControl}
         modelId={source.model}
-        agentControl={<ThreadAgentQuickPicker
+        agentControl={selfPromptedProviderKeys.has(currentComposerSettings.harness) ? null : <ThreadAgentQuickPicker
           agents={availableAgents}
           label={agentButtonLabel}
           selectedAgentPath={currentComposerSettings.agentPath}

@@ -1,4 +1,5 @@
-/* Exports: none. Tests protect project AGENTS ownership, ordering, provenance, overrides, worktree additions, imports, freshness, and root bounds. */
+/* Exports: none. Tests protect project AGENTS ownership, ordering, provenance, overrides, worktree additions, imports, freshness, root bounds,
+ * and the supplement for harnesses that read AGENTS.md raw. */
 
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -11,6 +12,7 @@ import { withInstructionDrafts } from "./instruction-draft-test-fixtures";
 import {
   buildProjectInstructionContent,
   buildProjectInstructionContentWithSources,
+  buildProjectInstructionSupplement,
 } from "./project-instruction-files";
 
 async function write(rootPath: string, relativePath: string, content: string) {
@@ -173,6 +175,34 @@ test("local imports retain missing-file and root-boundary failures", async () =>
     await assert.rejects(buildProjectInstructionContent(context), /escapes project instructions/u);
     await write(rootPath, "AGENTS.local.md", " \n ");
     assert.equal(await buildProjectInstructionContent(context), null);
+  });
+});
+
+test("the supplement for a harness reading AGENTS.md raw holds only linked and worktree-local files", async () => {
+  await withProject(async (rootPath) => {
+    const cwd = path.join(rootPath, "nested");
+    const context = { cwd, roots: [root(rootPath)] };
+    await Promise.all([
+      write(rootPath, "AGENTS.md", `root own text\n${link("rules/a")}\nroot middle\n${link("rules/b")}`),
+      write(rootPath, "rules/a.md", `linked a\n${link("deep")}`),
+      write(rootPath, "rules/deep.md", "nested import"),
+      write(rootPath, "rules/b.md", "linked b"),
+      write(rootPath, "nested/AGENTS.md", "nested own text"),
+    ]);
+    const supplement = await buildProjectInstructionSupplement(context) ?? "";
+    for (const text of ["linked a", "nested import", "linked b"]) assert.match(supplement, new RegExp(text, "u"));
+    assert.doesNotMatch(supplement, /root own text|root middle|nested own text/u);
+    assert.ok(supplement.indexOf("linked a") < supplement.indexOf("linked b"));
+
+    await write(rootPath, "nested/AGENTS.local.md", "local only");
+    assert.match(await buildProjectInstructionSupplement(context) ?? "", /local only/u);
+  });
+});
+
+test("the supplement is empty when AGENTS.md links nothing and no local file exists", async () => {
+  await withProject(async (rootPath) => {
+    await write(rootPath, "AGENTS.md", "plain rules");
+    assert.equal(await buildProjectInstructionSupplement({ cwd: rootPath, roots: [root(rootPath)] }), null);
   });
 });
 

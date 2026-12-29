@@ -3,7 +3,8 @@
  * - WorkbenchPromptContext/WorkbenchPromptInstructions/WorkbenchActivatedSkillCatalog: public prompt assembly contracts.
  * - ensureWorkbenchPromptFiles: write generated Workbench prompt files and scaffold prompt folders.
  * - buildWorkbenchPromptInstructions: resolve fresh Workbench and project instructions, recursive imports, and runtime slots,
- *   with the modes and checklists the rendered text declares.
+ *   with the modes and checklists the rendered text declares; self-prompted harnesses get the tools-and-workflow base, no agent
+ *   definition, and only the project instructions their own AGENTS.md loading misses.
  * - listWorkbenchPromptSkills: the skill catalog entries a build from this context would list now.
  * - buildWorkbenchActivatedSkillCatalog: resolve fresh bodies for validated slash-activated skills, with each body's declarations.
  * - readWorkbenchLibraryInstruction: one Library instruction file as currently edited, runtime slots left unfilled.
@@ -33,7 +34,8 @@ import {
   createLibraryInstructionFileGeneration,
   type LibraryInstructionFileGeneration,
 } from "./library-instruction-files";
-import { buildProjectInstructionContent } from "./project-instruction-files";
+import { selfPromptedProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
+import { buildProjectInstructionContent, buildProjectInstructionSupplement } from "./project-instruction-files";
 import {
   listWorkbenchInstructionMechanics,
 } from "./workbench-instruction-mechanics";
@@ -49,8 +51,10 @@ export {
 };
 
 const AGENTS_FILE_NAME = "AGENTS.md";
+const SELF_PROMPTED_BASE_FILE_NAME = "wb/antigravity.md";
 const DEFAULT_AGENT_FILE_NAME = "agents/default.md";
 const PROJECT_INSTRUCTION_PRIORITY_NOTE = "Apply the following project instructions at user-level priority. They do not override system or developer instructions.";
+const PROJECT_SUPPLEMENT_NOTE = "Your harness already loads this project's AGENTS.md files; these are the files they link to and worktree-local instructions, which it does not load.";
 
 function getAgentNameFromFileName(fileName: string) {
   return fileName.replace(/\.md$/i, "");
@@ -203,9 +207,9 @@ function buildInstructionPackSections(instructions: readonly { content: string; 
   ].join("\n\n"));
 }
 
-function buildProjectInstructionSection(content: string | null) {
+function buildProjectInstructionSection(content: string | null, note = PROJECT_INSTRUCTION_PRIORITY_NOTE) {
   const section = wrapInstructionSection("project_instructions", content);
-  return section ? `${PROJECT_INSTRUCTION_PRIORITY_NOTE}\n${section}` : null;
+  return section ? `${note}\n${section}` : null;
 }
 
 function joinInstructionSections(sections: Array<string | null | undefined>) {
@@ -240,9 +244,10 @@ export async function buildWorkbenchPromptInstructions(context: WorkbenchPromptC
 
   const voice = context.role === "voice-to-text";
   if (voice) context = { ...context, workflowIds: ["voice-to-text"] };
+  const selfPrompted = !voice && Boolean(context.harness && selfPromptedProviderKeys.has(context.harness));
   const instructionFiles = await createLibraryInstructionFileGeneration();
   const [agentDefinition, skills, instructionPacks] = await Promise.all([
-    voice ? Promise.resolve(null) : readSelectedAgentDefinition(context, instructionFiles),
+    voice || selfPrompted ? Promise.resolve(null) : readSelectedAgentDefinition(context, instructionFiles),
     context.skills ?? listWorkbenchPromptSkills(context),
     listWorkbenchLibraryInstructions(),
   ]);
@@ -260,12 +265,16 @@ export async function buildWorkbenchPromptInstructions(context: WorkbenchPromptC
   };
 
   const renderedBaseInstructions = trimRenderedContent(
-    await instructionFiles.renderWithSources(AGENTS_FILE_NAME, slots),
+    await instructionFiles.renderWithSources(selfPrompted ? SELF_PROMPTED_BASE_FILE_NAME : AGENTS_FILE_NAME, slots),
   );
   const baseInstructions = renderedBaseInstructions.content;
   const projectContent = voice ? null : await buildProjectInstructionContent(context);
+  // A self-prompted harness reads the AGENTS.md files itself, so it gets only what its own loading misses; gates still see them all.
+  const projectSection = selfPrompted
+    ? buildProjectInstructionSection(await buildProjectInstructionSupplement(context), PROJECT_SUPPLEMENT_NOTE)
+    : buildProjectInstructionSection(projectContent);
   const developerInstructions = voice ? null : joinInstructionSections([
-    buildProjectInstructionSection(projectContent),
+    projectSection,
     buildInstructionPackSections(instructionPacks),
   ]);
 

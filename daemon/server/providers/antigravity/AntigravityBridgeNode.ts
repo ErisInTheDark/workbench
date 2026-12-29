@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - default AntigravityBridgeNode: own reloadable Antigravity turn logic, the reader of each live `agy acp` process, the Workbench
- *   view of the user's agy home, model and quota reads, the sign-in adapter, the wb tool guidance appended to agy's prompt, and the canonical transcript
+ *   view of the user's agy home, model and quota reads, the sign-in adapter, the Workbench instructions appended to agy's prompt, and the canonical transcript
  *   adapter, while preserving the harness's live processes.
  */
 import path from "node:path";
@@ -57,7 +57,11 @@ export default ReloadableNode.define<DaemonProcessContext, DaemonRuntimeObjects,
       signal: lifetime.signal,
       observe: facts => build.get("providerObservations").observe("antigravity", facts),
       broadcast: notification => context.broadcastProviderNotification("antigravity", notification),
-      buildAppend: input => build.get("threadInstructions").instruction({ ...input, harness: "antigravity" }, "wb/mechanics/tools.md"),
+      buildAppend: async input => {
+        const instructions = await build.get("threadInstructions").build({ ...input, harness: "antigravity" });
+        return [instructions.baseInstructions, instructions.developerInstructions]
+          .filter((part): part is string => Boolean(part?.trim())).join("\n\n");
+      },
     });
     const signIn = new AntigravitySignInController({
       sessions, resolveExecutable, prepareHome, logRoot, readUsage: () => configuration.readUsage(),

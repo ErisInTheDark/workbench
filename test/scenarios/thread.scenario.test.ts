@@ -804,7 +804,14 @@ test("selected providers complete the shared thread boundary journey in one clon
       const shellProofFile = `${PROVIDER_SHELL_PROOF_FILE}-${provider}`;
       const journey = createProviderBoundaryJourney(provider, providerRegistry[provider].tools, journeyGate.command, shellProofFile);
       if (provider !== "codex" && fakeModel) {
-        fakeModel.enqueue(journey.fake.active(prefixProof, activeProof, steerProof, liveProof));
+        const actions = journey.fake.active(prefixProof, activeProof, steerProof, liveProof);
+        // agy keeps Google's prompt: Workbench appends its tool mechanics and workflow, never its base prompt or an agent definition.
+        const systemText = {
+          required: ["## Workbench Tools", "Active Workbench workflows:"],
+          forbidden: ["<agent_definition>", "You are a collaborator working with the user"],
+        };
+        fakeModel.enqueue(provider === "antigravity"
+          ? actions.map((action, index) => index === 0 ? { ...action, systemText } : action) : actions);
       }
       threadId = await runtime.launchDraft(project.id, selection,
         providerRegistry[provider].initialPrompt ?? journey.active(prefixProof, activeProof));

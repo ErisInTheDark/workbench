@@ -31,6 +31,8 @@ export type FakeThreadAction = {
   contextTokens?: number;
   /** The request this answers must be the provider's own compaction asking for a summary (Gemini wire). */
   summaryRequest?: boolean;
+  /** Text the request's system prompt must carry, and text it must not. */
+  systemText?: { required?: readonly string[]; forbidden?: readonly string[] };
 };
 
 /** Responses, chat completions, Anthropic Messages, and Gemini streamGenerateContent respectively. */
@@ -364,6 +366,14 @@ export default class FakeThreadModelServer {
     if (missingRequired) throw new Error(`Scripted fake model step missing required prompt text: ${missingRequired}`);
     if (action.summaryRequest && !asksForSummary(body)) {
       throw new Error(`Scripted fake model step expected the provider's own compaction request (latest: ${JSON.stringify(conversation.at(-1) ?? null).slice(0, 400)}).`);
+    }
+    if (action.systemText) {
+      const prompt = typeof system === "string" ? system : JSON.stringify(system ?? "");
+      const missing = (action.systemText.required ?? []).filter(part => !prompt.includes(part));
+      const present = (action.systemText.forbidden ?? []).filter(part => prompt.includes(part));
+      if (missing.length || present.length) {
+        throw new Error(`Fake model step's system prompt is missing ${JSON.stringify(missing)} or carries ${JSON.stringify(present)}.`);
+      }
     }
     if (action.hold && (action.reasoning === undefined || action.tool || action.text !== undefined || provider === "codex")) {
       throw new Error("A held fake response streams reasoning only, on a chat, Anthropic, or Gemini wire.");

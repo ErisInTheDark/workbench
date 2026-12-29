@@ -72,8 +72,12 @@ export interface AntigravityThreadOperationsOptions {
   signal: AbortSignal;
   observe: (facts: WorkbenchProviderObservation) => Promise<unknown>;
   broadcast: (notification: WorkbenchTranscriptNotification) => void;
-  /** The wb tool guidance appended to agy's own system prompt; nothing else Workbench writes reaches it. */
-  buildAppend(input: { cwd: string; projectId: string; threadId: string; model: string | null; subagentName: string | null }): Promise<string>;
+  /** Workbench's self-prompted instructions (wb tool mechanics, workflow, packs, missing project pieces) appended to agy's own system prompt. */
+  buildAppend(input: {
+    cwd: string; projectId: string; threadId: string; model: string | null; subagentName: string | null;
+    /** The opening message's workflows; absent, the thread's own apply. */
+    workflowIds?: readonly string[];
+  }): Promise<string>;
 }
 
 /** agy 1.5.26 loads client MCP servers lazily unless `_meta` names them eager (t3code AntigravityAcpSupport.ts#L93). */
@@ -381,7 +385,7 @@ export default class AntigravityThreadOperations implements WorkbenchProviderThr
     mark: (phase: string) => void;
   }) {
     const settings = applied?.settings ?? null;
-    const process = await this.session(identity, settings?.model ?? null, subagentName);
+    const process = await this.session(identity, settings?.model ?? null, subagentName, input.context?.workflowIds);
     mark("session");
     const facts = process.facts!;
     const client = new AcpClient(process);
@@ -428,7 +432,9 @@ export default class AntigravityThreadOperations implements WorkbenchProviderThr
    * The thread's live process on its current session, or a new one: `session/resume` for a session that ran a turn, else
    * `session/new`, whose id becomes the thread's binding at the turn start.
    */
-  private async session(identity: AntigravityIdentity, model: string | null, subagentName: string | null) {
+  private async session(
+    identity: AntigravityIdentity, model: string | null, subagentName: string | null, workflowIds?: readonly string[],
+  ) {
     const opening = this.opening.get(identity.threadId);
     if (opening) await opening.catch(() => undefined);
     const binding = identity.bindings[0];
@@ -440,7 +446,7 @@ export default class AntigravityThreadOperations implements WorkbenchProviderThr
       return current;
     }
     if (current) await current.close();
-    const open = this.open(identity, binding, resumable, model, subagentName);
+    const open = this.open(identity, binding, resumable, model, subagentName, workflowIds);
     this.opening.set(identity.threadId, open);
     try { return await open; }
     finally { if (this.opening.get(identity.threadId) === open) this.opening.delete(identity.threadId); }
@@ -448,7 +454,7 @@ export default class AntigravityThreadOperations implements WorkbenchProviderThr
 
   private async open(
     identity: AntigravityIdentity, binding: AntigravityIdentity["bindings"][number], resumable: boolean,
-    model: string | null, subagentName: string | null,
+    model: string | null, subagentName: string | null, workflowIds?: readonly string[],
   ) {
     const cwd = binding.nativeLocation;
     const env = antigravityEnvironment({ geminiHome: await this.options.prepareHome(), threadId: identity.threadId });
@@ -469,7 +475,7 @@ export default class AntigravityThreadOperations implements WorkbenchProviderThr
       });
       const mcpServers: AcpMcpServer[] = [{ type: "http", name: "wb", url: endpoint.href, headers: [] }];
       const append = await this.options.buildAppend({
-        cwd, projectId: identity.projectId, threadId: identity.threadId, model, subagentName,
+        cwd, projectId: identity.projectId, threadId: identity.threadId, model, subagentName, ...workflowIds ? { workflowIds } : {},
       });
       const meta = sessionMeta(initialized, append);
       // Notifications sent while the session opens carry its commands and options.
