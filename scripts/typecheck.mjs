@@ -6,12 +6,14 @@
  * - summarizeTypecheckDiagnostics: retains bounded unique compiler diagnostics across project runs.
  * - runProjectTypechecks: runs selected compiler projects, through an arc tree overlay when one holds paths, rechecking a
  *   project once when other threads claimed paths during its check, and preserves failure after the complete sequence.
+ * Run directly, it first regenerates stale Codex app-server types.
  */
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import WorkbenchArcTree from "../package/WorkbenchArcTree.mjs";
+import { ensureCodexTypes } from "./codex-types.mjs";
 import { stripTerminalStyle } from "../shared/process/terminal-style.ts";
 
 const scriptPath = fileURLToPath(import.meta.url);
@@ -186,7 +188,7 @@ function selectCliConfigs() {
 if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
   const configPaths = selectCliConfigs();
   if (configPaths === null) process.exitCode = 1;
-  else void loadArcOverlay().then(async (overlay) => await runProjectTypechecks(configPaths, overlay)).then(
+  else void ensureCodexTypes().then(() => loadArcOverlay()).then(async (overlay) => await runProjectTypechecks(configPaths, overlay)).then(
     (exitCode) => { process.exitCode = exitCode; },
     (error) => {
       console.error(`Workbench typecheck runner failed unexpectedly: ${error instanceof Error ? error.message : String(error)}`);
