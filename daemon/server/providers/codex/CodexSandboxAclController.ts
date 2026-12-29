@@ -1,90 +1,39 @@
 /*
  * Exports:
- * - CodexSandboxAclCommandRunner: run one argv as an identity; the daemon runner ignores the root, the sandbox runner makes it writable.
- * - CodexSandboxAclRunner: daemon-identity ports for icacls reads and repair commands.
  * - CodexSandboxAclControllerOptions: platform, Codex capability file, runner and filesystem ports.
- * - parseIcaclsAcl: read one icacls object listing into inherited/explicit ACE facts.
- * - default CodexSandboxAclController: silently repair Codex Windows sandbox write ACEs that never reached existing objects,
- *   alternating daemon-user and sandbox-user passes because each can only rewrite ACLs on objects it owns.
+ * - default CodexSandboxAclController: silently repair Codex Windows sandbox ACL side effects: write ACEs that never reached
+ *   existing objects, alternating daemon-user and sandbox-user passes because each can only rewrite ACLs on objects it owns,
+ *   and stale deny ACEs Codex leaves on linked worktree git folders.
  */
-import { execFile } from "node:child_process";
-import fs from "node:fs/promises";
 import path from "node:path";
 
-import { z } from "workbench-shared/schema";
-
-import { resolveCodexHome } from "../../lib/codex/codex-home";
 import { logProcess } from "workbench-shared/process/process-log";
-
-export type CodexSandboxAclCommandRunner = (command: string[], root: string, signal: AbortSignal) => Promise<{ code: number; stdout: string }>;
-
-export interface CodexSandboxAclRunner {
-  /** Reads tolerate partial failures, so the caller interprets the exit code. */
-  icacls(args: string[], signal: AbortSignal): Promise<{ code: number; stdout: string }>;
-  daemon: CodexSandboxAclCommandRunner;
-}
+import CodexSandboxDenyPruner from "./CodexSandboxDenyPruner";
+import {
+  codexSandboxAclPowershellCommand, codexSandboxRootKey, defaultCodexSandboxAclRunner, parseCodexCapabilities, parseIcaclsAcl,
+  parseIcaclsObjects, pathExists, powershellLiteral, readCodexCapabilities, sanitizeAclError,
+  type CodexSandboxAclCommandRunner, type CodexSandboxAclRunner, type IcaclsAce,
+} from "./codex-sandbox-acl";
 
 export interface CodexSandboxAclControllerOptions {
   platform?: NodeJS.Platform;
   readCapabilities?: () => Promise<string | null>;
   runner?: CodexSandboxAclRunner;
   exists?: (target: string) => Promise<boolean>;
+  /** Reads a root's `.git` file to find a linked worktree's git folder; null when it is not a readable file. */
+  readGitFile?: (target: string) => Promise<string | null>;
 }
 
-type IcaclsAce = { sid: string | null; inherited: boolean; deny: boolean; flags: string };
 type SandboxRoot = { key: string; root: string; sids: string[] };
 /** `broken` counts objects found missing an ACE during the pass; `fixed` of those verified repaired afterwards. */
 type PassResult = { broken: number; fixed: number; failed: number };
 
-/** Codex keys capability SIDs by lowercase forward-slash root path. */
-const CapabilityFileSchema = z.object({
-  workspace_by_cwd: z.record(z.string(), z.string()).optional(),
-  writable_root_by_path: z.record(z.string(), z.string()).optional(),
-}).loose();
-
-const SID_PATTERN = /(?:^|\s)(S-1-[0-9-]+):\(/u;
 /** Alternating identities converge within depth; this bounds pathological ownership layering. */
 const MAX_PASSES = 4;
-
-export function parseIcaclsAcl(lines: readonly string[]): IcaclsAce[] {
-  return lines.flatMap((line) => {
-    const flags = /:((?:\([^()]*\))+)\s*$/u.exec(line)?.[1];
-    if (!flags) return [];
-    return [{
-      sid: SID_PATTERN.exec(line)?.[1] ?? null,
-      inherited: flags.includes("(I)"),
-      deny: flags.includes("(DENY)"),
-      flags,
-    }];
-  });
-}
-
-/** Split a multi-object icacls listing into per-object ACE lists; continuation lines are indented. */
-function parseIcaclsObjects(stdout: string) {
-  const objects: string[][] = [];
-  for (const line of stdout.split(/\r?\n/u)) {
-    if (!line.trim()) continue;
-    if (!/^\s/u.test(line)) objects.push([]);
-    objects.at(-1)?.push(line);
-  }
-  return objects.map(parseIcaclsAcl).filter((aces) => aces.length > 0);
-}
-
-function rootKey(target: string) {
-  return path.win32.resolve(target).replace(/\\/gu, "/").replace(/\/+$/u, "").toLowerCase();
-}
 
 function inheritsAll(aces: readonly IcaclsAce[], sids: readonly string[]) {
   const inherited = new Set(aces.filter((ace) => ace.inherited && !ace.deny && ace.sid).map((ace) => ace.sid));
   return sids.every((sid) => inherited.has(sid));
-}
-
-function sanitize(error: unknown) {
-  return (error instanceof Error ? error.message : String(error)).replace(/\p{Cc}/gu, " ").slice(0, 400);
-}
-
-function powershellLiteral(value: string) {
-  return `'${value.replace(/'/gu, "''")}'`;
 }
 
 /**
@@ -142,50 +91,10 @@ if ($targets.Count) {
 `;
 }
 
-export function codexSandboxAclPowershellCommand(script: string) {
-  return [
-    path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-    "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64"),
-  ];
-}
-
 function parsePass(stdout: string): PassResult {
   const match = /WBACL broken=(\d+) fixed=(\d+) failed=(\d+)/u.exec(stdout);
   if (!match) throw new Error("The ACL repair pass reported no result.");
   return { broken: Number(match[1]), fixed: Number(match[2]), failed: Number(match[3]) };
-}
-
-function runFile(command: string[], signal: AbortSignal) {
-  return new Promise<{ code: number; stdout: string }>((resolve, reject) => {
-    execFile(command[0], command.slice(1), { maxBuffer: 16 * 1024 * 1024, signal, windowsHide: true }, (error, stdout) => {
-      if (error && typeof error.code !== "number") return reject(error);
-      resolve({ code: typeof error?.code === "number" ? error.code : 0, stdout });
-    });
-  });
-}
-
-const defaultRunner: CodexSandboxAclRunner = {
-  icacls: (args, signal) => runFile([path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe"), ...args], signal),
-  daemon: (command, _root, signal) => runFile(command, signal),
-};
-
-async function readDefaultCapabilities() {
-  try {
-    return await fs.readFile(path.join(resolveCodexHome(), "cap_sid"), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-}
-
-async function pathExists(target: string) {
-  try {
-    await fs.lstat(target);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
-  }
 }
 
 export default class CodexSandboxAclController {
@@ -193,6 +102,7 @@ export default class CodexSandboxAclController {
   private readonly readCapabilities: NonNullable<CodexSandboxAclControllerOptions["readCapabilities"]>;
   private readonly runner: CodexSandboxAclRunner;
   private readonly exists: NonNullable<CodexSandboxAclControllerOptions["exists"]>;
+  private readonly denies: CodexSandboxDenyPruner;
   private readonly lifetime = new AbortController();
   /** Root+SID sets a verified full walk found clean; nothing else may mark a root healthy. */
   private readonly healthy = new Set<string>();
@@ -205,9 +115,13 @@ export default class CodexSandboxAclController {
 
   constructor(options: CodexSandboxAclControllerOptions = {}) {
     this.platform = options.platform ?? process.platform;
-    this.readCapabilities = options.readCapabilities ?? readDefaultCapabilities;
-    this.runner = options.runner ?? defaultRunner;
+    this.readCapabilities = options.readCapabilities ?? readCodexCapabilities;
+    this.runner = options.runner ?? defaultCodexSandboxAclRunner;
     this.exists = options.exists ?? pathExists;
+    this.denies = new CodexSandboxDenyPruner({
+      readCapabilities: this.readCapabilities, runner: this.runner, exists: this.exists,
+      ...options.readGitFile ? { readGitFile: options.readGitFile } : {},
+    });
   }
 
   /** Repair every target's ancestor chain before a sandboxed patch writes it. Never throws except on abort. */
@@ -228,18 +142,22 @@ export default class CodexSandboxAclController {
       }
     } catch (error) {
       signal.throwIfAborted();
-      if (!this.lifetime.signal.aborted) logProcess({ source: "CODEX", subject: "patch target ACL repair", status: "failed", error: sanitize(error) });
+      if (!this.lifetime.signal.aborted) logProcess({ source: "CODEX", subject: "patch target ACL repair", status: "failed", error: sanitizeAclError(error) });
     }
   }
 
-  /** Scan the sandbox root above a command cwd and repair the whole tree in the background when its children lost inheritance. */
+  /**
+   * Scan the sandbox root above a command cwd and repair the whole tree in the background when its children lost inheritance;
+   * also prune stale deny ACEs before they fill a linked worktree git folder's ACL.
+   */
   checkInBackground(cwd: string, sandbox?: CodexSandboxAclCommandRunner) {
     if (this.platform !== "win32" || this.lifetime.signal.aborted) return;
     void this.track(this.roots([cwd], this.lifetime.signal).then((roots) => {
       for (const root of roots) this.scheduleScan(root, sandbox);
     }, (error) => {
-      if (!this.lifetime.signal.aborted) logProcess({ source: "CODEX", subject: `sandbox root lookup for ${cwd}`, status: "failed", error: sanitize(error) });
+      if (!this.lifetime.signal.aborted) logProcess({ source: "CODEX", subject: `sandbox root lookup for ${cwd}`, status: "failed", error: sanitizeAclError(error) });
     }));
+    void this.track(this.denies.prune(this.lifetime.signal));
   }
 
   /** Resolve once no background repair remains, including work scheduled while waiting. */
@@ -263,7 +181,7 @@ export default class CodexSandboxAclController {
   }
 
   private contains(root: SandboxRoot, target: string) {
-    const key = rootKey(target);
+    const key = codexSandboxRootKey(target);
     return key !== root.key && key.startsWith(`${root.key}/`);
   }
 
@@ -272,19 +190,16 @@ export default class CodexSandboxAclController {
     const raw = await this.readCapabilities();
     signal.throwIfAborted();
     if (!raw) return [];
-    const capabilities = CapabilityFileSchema.parse(JSON.parse(raw) as unknown);
     const sidsByKey = new Map<string, Set<string>>();
-    for (const map of [capabilities.writable_root_by_path, capabilities.workspace_by_cwd]) {
-      for (const [key, sid] of Object.entries(map ?? {})) {
-        const normalized = rootKey(key);
-        sidsByKey.set(normalized, (sidsByKey.get(normalized) ?? new Set()).add(sid));
-      }
+    for (const { key, sid } of parseCodexCapabilities(raw)) {
+      const normalized = codexSandboxRootKey(key);
+      sidsByKey.set(normalized, (sidsByKey.get(normalized) ?? new Set()).add(sid));
     }
     const roots: SandboxRoot[] = [];
     for (const [key, sids] of sidsByKey) {
       const root = path.win32.normalize(key);
       // Shell cwds are usually the root itself; patch targets are always beneath it.
-      if (!paths.some((target) => rootKey(target) === key || this.contains({ key, root, sids: [] }, target))) continue;
+      if (!paths.some((target) => codexSandboxRootKey(target) === key || this.contains({ key, root, sids: [] }, target))) continue;
       const aces = await this.read(root, signal);
       const granted = aces.filter((ace) => !ace.inherited && !ace.deny && ace.sid && sids.has(ace.sid)
         && ace.flags.includes("(OI)") && ace.flags.includes("(CI)"));
@@ -370,7 +285,7 @@ export default class CodexSandboxAclController {
           this.scheduleWalk(root, sandbox);
         } else this.scanned.add(key);
       } catch (error) {
-        if (!this.lifetime.signal.aborted) logProcess({ source: "CODEX", subject: `sandbox ACL scan of ${root.root}`, status: "failed", error: sanitize(error) });
+        if (!this.lifetime.signal.aborted) logProcess({ source: "CODEX", subject: `sandbox ACL scan of ${root.root}`, status: "failed", error: sanitizeAclError(error) });
       } finally {
         this.scans.delete(key);
       }
@@ -394,7 +309,7 @@ export default class CodexSandboxAclController {
         if (result.failed) return;
         this.healthy.add(key);
       } catch (error) {
-        if (!this.lifetime.signal.aborted) logProcess({ source: "CODEX", subject, status: "failed", detail: identity.slice(2) || null, error: sanitize(error) });
+        if (!this.lifetime.signal.aborted) logProcess({ source: "CODEX", subject, status: "failed", detail: identity.slice(2) || null, error: sanitizeAclError(error) });
       } finally {
         this.walks.delete(key);
       }

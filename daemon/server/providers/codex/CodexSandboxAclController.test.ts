@@ -7,7 +7,8 @@ import { test, type TestContext } from "node:test";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { stripTerminalStyle } from "workbench-shared/process/terminal-style";
 import { captureTestOutput } from "../../../../test/capture-test-output.mts";
-import CodexSandboxAclController, { type CodexSandboxAclCommandRunner, type CodexSandboxAclRunner } from "./CodexSandboxAclController";
+import CodexSandboxAclController from "./CodexSandboxAclController";
+import type { CodexSandboxAclCommandRunner, CodexSandboxAclRunner } from "./codex-sandbox-acl";
 
 const SID = "S-1-5-21-1111111111-2222222222-3333333333-4444";
 // Codex keys roots in lowercase, so repairs address that spelling of the root.
@@ -72,6 +73,7 @@ function fakeWindows(objects: Record<string, FakeObject>) {
     exists: async (target: string) => state.has(target.toLowerCase()),
     controller: (options: { platform?: NodeJS.Platform } = {}) => new CodexSandboxAclController({
       platform: options.platform ?? "win32", readCapabilities: async () => capabilities, runner, exists: async (target) => state.has(target.toLowerCase()),
+      readGitFile: async () => null,
     }),
   };
 }
@@ -168,7 +170,9 @@ test("a patch from another thread during an in-flight walk repairs its target wi
       return daemon(command, root, signal);
     },
   };
-  const controller = new CodexSandboxAclController({ platform: "win32", readCapabilities: async () => capabilities, runner, exists: windows.exists });
+  const controller = new CodexSandboxAclController({
+    platform: "win32", readCapabilities: async () => capabilities, runner, exists: windows.exists, readGitFile: async () => null,
+  });
   controller.checkInBackground(ROOT);
   await walking;
   await controller.ensureWritable([`${ROOT}\\src\\lib.rs`], new AbortController().signal);

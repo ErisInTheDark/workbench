@@ -12,7 +12,7 @@ import { withPwshExitStatus } from "../../exec/host-shell-command";
 import type { WorkbenchAdmittedExecution, WorkbenchShellRun } from "../provider-execution";
 import type CodexExecServer from "./CodexExecServer";
 import type CodexSandboxAclController from "./CodexSandboxAclController";
-import type { CodexSandboxAclCommandRunner } from "./CodexSandboxAclController";
+import type { CodexSandboxAclCommandRunner } from "./codex-sandbox-acl";
 import type CodexWindowsSandbox from "./CodexWindowsSandbox";
 import type { CodexExecPermission } from "./codex-exec-protocol";
 

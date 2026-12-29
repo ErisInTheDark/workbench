@@ -6,10 +6,12 @@
  * - default CodexExecServer: retain one pinned native sandbox executor, isolate commands, stop them through the
  *   executor (an acknowledged terminate ends a command), replace a failed executor process on the next command
  *   without replaying, terminate live commands before retiring, carry what a failed or stopped command printed on
- *   its failure, and report each command's root process so a later generation can reap what a hard kill left behind.
+ *   its failure, point sandbox setup failures at Codex's sandbox log, and report each command's root process so a later
+ *   generation can reap what a hard kill left behind.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { pathToFileURL } from "node:url";
 import { z } from "workbench-shared/schema";
@@ -23,6 +25,7 @@ import type { SandboxRelayAdmission } from "../../exec/SandboxRelayBroker";
 import { withWorkbenchShellPartialOutput } from "../../exec/workbench-shell-partial-output";
 import { createSpawnOptions, killProcessTreeAsync, lowerAgentProcessPriority } from "../../process-helpers";
 import { logProcess } from "workbench-shared/process/process-log";
+import { resolveCodexHome } from "../../lib/codex/codex-home";
 
 const FRAME_BYTES = 4 * 1024 * 1024;
 const METHOD_NOT_FOUND = -32601;
@@ -193,6 +196,12 @@ export default class CodexExecServer {
     catch (error) { this.reportError(`Command output listener failed: ${String(error).slice(0, 300)}`); }
   }
 
+  /** Codex's sandbox setup reports only a summary over the protocol; its cause is in Codex's own sandbox log. */
+  private setupLogHint(error: string) {
+    if (!/setup (?:refresh )?(?:had errors|error)/iu.test(error)) return "";
+    return ` (details: ${path.join(resolveCodexHome(this.options.env), ".sandbox", "sandbox.*.log")})`;
+  }
+
   private receive(session: Session, line: string) {
     const frame = readCodexExecFrame(line);
     if (frame.kind === "response") {
@@ -200,7 +209,7 @@ export default class CodexExecServer {
       const request = session.requests.get(message.id);
       if (!request) return;
       session.requests.delete(message.id);
-      if ("error" in message) request.reject(new Error(`Codex executor: ${message.error.message.slice(0, 500)}`));
+      if ("error" in message) request.reject(new Error(`Codex executor: ${message.error.message.slice(0, 500)}${this.setupLogHint(message.error.message)}`));
       else request.resolve(message.result);
       return;
     }
@@ -422,7 +431,7 @@ export default class CodexExecServer {
     return this.retirement;
   }
 
-  private retireSession(session: Session) {
+  private retireSession(session: Session): Promise<void> {
     session.retirement ??= Promise.resolve()
       .then(() => this.retireTree(session))
       .finally(() => this.sessions.delete(session));
