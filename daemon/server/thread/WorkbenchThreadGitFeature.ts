@@ -1,7 +1,7 @@
 /*
  * Exports:
- * - WorkbenchThreadGitFeatureOptions: project resolution, thread Git construction, stable transition, integration claim,
- *   arc transfer, thread mirror, and submodule claim-check and rediscovery ports.
+ * - WorkbenchThreadGitFeatureOptions: project and nested-root resolution, thread Git construction, stable transition,
+ *   integration claim, arc transfer, thread mirror, and submodule claim-check and rediscovery ports.
  * - WorkbenchThreadGitArcSend: one exported arc transfer the agent command host asks the user about and relays.
  * - WorkbenchThreadGitMirrorApproval: one mirror start the agent command host asks the user about.
  * - WorkbenchThreadGitFolder: a folder `wb git submodule add --folder` names, and whether this daemon holds it.
@@ -13,7 +13,8 @@
  *   rewrite origins, `wb git history` and `wb git integrate` sessions (an applied one records submodule moves like any
  *   integration), `wb git transfer` sends, receives and
  *   staged-transfer housekeeping, `wb git mirror`, and `wb git submodule` adds, removals, pin updates and syncs; pushes,
- *   commits, history edits, mirrors and submodule changes happen only as the user approved.
+ *   commits, history edits, mirrors and submodule changes happen only as the user approved. A thread's commands also run
+ *   in its project's nested repository roots, though the catalogue names those as their own projects.
  */
 import type http from "node:http";
 import path from "node:path";
@@ -206,6 +207,8 @@ export interface WorkbenchThreadGitFeatureOptions {
   /** The thread's newest turn created by `time`, epoch milliseconds. */
   readTurnAt?(threadId: string, time: number): Promise<string | null>;
   resolveProjectFromCwd(cwd: string, ownerThreadId?: string): Promise<{ cwd: string; project?: { id: ProjectId } }>;
+  /** Whether `folder` lies in a nested repository root (populated submodule, registered worktree) of project `projectId`. */
+  inNestedRoot?(projectId: ProjectId, folder: string): Promise<boolean>;
   transitions: Pick<WorkbenchThreadTransitionCoordinator, "read" | "run" | "runMany">;
   /** `wb git integrate`: live claims per thread, and re-running a blocked check whenever claims change. */
   integrations?: {
@@ -413,10 +416,7 @@ export default class WorkbenchThreadGitFeature {
           });
         });
       }
-      const threadId = readString(body.threadId);
-      if (!threadId) throw new Error("A managed Workbench thread id is required.");
-      const identity = await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId), projectId: resolved.project?.id });
-      if (!identity) throw new Error("The managed thread has no Git storage identity.");
+      const identity = await this.resolveCaller(body, resolved);
       const threadGit = await this.createThreadGit({
         cwd: resolved.cwd, targetWorktree, threadId: identity.threadId,
       });
@@ -480,6 +480,22 @@ export default class WorkbenchThreadGitFeature {
   }
 
   /**
+   * The calling thread, acting in `resolved.cwd`. A nested repository root of its own project counts as that project,
+   * though the catalogue names the root's own; any other folder must belong to the thread's project.
+   */
+  private async resolveCaller(body: Record<string, unknown>, resolved: { cwd: string; project?: { id: ProjectId } }) {
+    const threadId = readString(body.threadId);
+    if (!threadId) throw new Error("A managed Workbench thread id is required.");
+    const reference = ThreadReferenceSchema.parse(threadId);
+    const own = await this.options.identities.resolve({ threadId: reference });
+    if (own && resolved.project && own.projectId !== resolved.project.id
+      && await this.options.inNestedRoot?.(own.projectId, resolved.cwd)) return own;
+    const identity = await this.options.identities.resolve({ threadId: reference, projectId: resolved.project?.id });
+    if (!identity) throw new Error("The managed thread has no Git storage identity.");
+    return identity;
+  }
+
+  /**
    * Asks the user about one gated Git action, which the caller previewed under the worktree transition's read side and
    * publishes under its exclusive side; asking holds neither, so a slow answer never stalls sibling threads. Returns the
    * denial to answer with, or null once allowed.
@@ -502,10 +518,7 @@ export default class WorkbenchThreadGitFeature {
   /** `wb git history`: builds under the worktree transition's read side; apply and undo ask the user, then hold it exclusively. */
   private async history(body: Record<string, unknown>, resolved: { cwd: string; project?: { id: ProjectId } }, ports: WorkbenchThreadGitRequestPorts) {
     const parsed = HistoryRequestSchema.parse(body);
-    const threadId = readString(body.threadId);
-    if (!threadId) throw new Error("A managed Workbench thread id is required.");
-    const identity = await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId), projectId: resolved.project?.id });
-    if (!identity) throw new Error("The managed thread has no Git storage identity.");
+    const identity = await this.resolveCaller(body, resolved);
     const repository = await WorkbenchGitRepository.open(resolved.cwd);
     const session = new GitCommitHistorySession(repository, identity.threadId);
     const format = (result: string | GitArcHistoryReport) => textResponse(typeof result === "string" ? result : formatGitArcHistoryText(result, COMMIT_HISTORY_SUBJECT));
@@ -537,10 +550,7 @@ export default class WorkbenchThreadGitFeature {
     const integrations = this.options.integrations;
     if (!integrations) throw new Error("Integration sessions are unavailable.");
     const operation = readIntegrateOperation(body.operation);
-    const threadId = readString(body.threadId);
-    if (!threadId) throw new Error("A managed Workbench thread id is required.");
-    const identity = await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId), projectId: resolved.project?.id });
-    if (!identity) throw new Error("The managed thread has no Git storage identity.");
+    const identity = await this.resolveCaller(body, resolved);
     const repository = await WorkbenchGitRepository.open(resolved.cwd);
     const session = new WorkbenchGitIntegrationSession({
       repository, threadId: identity.threadId, listClaims: () => integrations.listClaims(repository),
@@ -555,7 +565,10 @@ export default class WorkbenchThreadGitFeature {
         const carryOwn = body.carryOwn === true;
         if (from === "upstream") {
           const upstream = (await repository.run(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).catch(() => "")).trim();
-          if (!upstream) throw new Error("The checked-out branch has no upstream.");
+          if (!upstream) {
+            throw new Error(await repository.symbolicHead() ? "The checked-out branch has no upstream."
+              : "HEAD is detached, so it has no upstream; move a submodule with `wb git submodule update` run in its containing checkout.");
+          }
           // Fetching writes only remote-tracking refs, so it runs outside the worktree transition like the updater's.
           await whileGitSignInMayWait(this.signInReport(ports, identity.threadId),
             () => repository.run(["fetch", "--quiet"], { ...process.env, GIT_TERMINAL_PROMPT: "0" }, signal));
@@ -622,8 +635,8 @@ export default class WorkbenchThreadGitFeature {
   }
 
   /**
-   * `wb git submodule`: add, remove and populating sync write only claimed paths and ask the user first; update and sync
-   * move patch baselines through this thread's integration session in the submodule.
+   * `wb git submodule`: add, remove and populating sync write only claimed paths and ask the user first; update moves a
+   * pin and sync a patch baseline through this thread's integration session in the submodule.
    */
   private async submodule(body: Record<string, unknown>, resolved: { cwd: string; project?: { id: ProjectId } },
     ports: WorkbenchThreadGitRequestPorts) {
@@ -633,10 +646,7 @@ export default class WorkbenchThreadGitFeature {
     const parsed = SubmoduleRequestSchema.safeParse(body);
     if (!parsed.success) throw new Error(`Invalid submodule request: ${parsed.error.issues[0]?.message ?? "unknown"}.`);
     const request = parsed.data;
-    const threadId = readString(body.threadId);
-    if (!threadId) throw new Error("A managed Workbench thread id is required.");
-    const identity = await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId), projectId: resolved.project?.id });
-    if (!identity) throw new Error("The managed thread has no Git storage identity.");
+    const identity = await this.resolveCaller(body, resolved);
     const submodules = await WorkbenchGitSubmodules.open(resolved.cwd);
     const checkout = submodules.checkout.root;
     const signal = ports.signal ?? new AbortController().signal;
@@ -717,18 +727,21 @@ export default class WorkbenchThreadGitFeature {
       }
       case "update": {
         const { place, submodule } = await submodules.find(resolved.cwd, request.path);
-        if (!submodule.patch) {
-          throw new Error(`update moves patch-mode pins; move ${submodule.name} itself instead, for example with \`wb git integrate start --from upstream\` run in ${place.path}.`);
-        }
         const nested = await populatedRepository(place.absolute, submodule.name);
         if ((await nested.remotes()).includes("origin")) {
           await whileGitSignInMayWait(signIn, () => nested.run(["fetch", "--quiet", "--tags", "origin"], NETWORK_ENV, signal));
         }
         const pin = await resolveRevision(nested, request.to);
-        const plan = await planBaselineUpdate(nested, await nested.currentHead(), pin);
-        const text = await this.options.transitions.read(nested.root, () => session(nested).start({
-          incoming: plan.incoming, source: { kind: "baseline", name: submodule.name, pin }, mode: "replay", carryOwn: request.carryOwn, replay: plan.replay,
-        }));
+        const start = async () => {
+          if (!submodule.patch) {
+            return await session(nested).start({ incoming: pin, source: { kind: "revision", ref: request.to }, mode: "replay", carryOwn: request.carryOwn });
+          }
+          const plan = await planBaselineUpdate(nested, await nested.currentHead(), pin);
+          return await session(nested).start({
+            incoming: plan.incoming, source: { kind: "baseline", name: submodule.name, pin }, mode: "replay", carryOwn: request.carryOwn, replay: plan.replay,
+          });
+        };
+        const text = await this.options.transitions.read(nested.root, start);
         return textResponse(`${text}Continue with \`wb git integrate view\`, \`resolve\` and \`apply\` run in ${place.path}.\n`);
       }
       case "sync": return textResponse(await this.syncSubmodules(submodules, await submodules.select(resolved.cwd, request.paths), {

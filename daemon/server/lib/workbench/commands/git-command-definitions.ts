@@ -3,7 +3,7 @@
  * - WORKBENCH_GIT_COMMANDS: deferred commit-selection, commit, push and history amend definitions, commit-owner lookup,
  *   the resumable `wb git history` commit reshape and `wb git integrate` sessions, `wb git transfer` arc work sends
  *   and receives between folders, `wb git mirror` thread mirrors onto other devices, and `wb git submodule` adds,
- *   removals, patch pin updates and syncs; pushes, commits, history edits, mirror starts and submodule changes ask the
+ *   removals, pin updates and syncs; pushes, commits, history edits, mirror starts and submodule changes ask the
  *   user first.
  */
 import { z } from "workbench-shared/schema";
@@ -657,8 +657,9 @@ const submoduleRemove = defineWorkbenchAgentCommand({
 });
 
 const submoduleUpdate = defineWorkbenchAgentCommand({
-  description: "Start moving a patch-mode submodule's pin to `to` (a commit, branch or tag, fetched first), carrying its patch "
-    + "three-way as this thread's integration in that submodule; continue with `wb git integrate` run there.",
+  description: "Start moving a submodule's pin to `to` (a commit, branch or tag, fetched first) as this thread's integration "
+    + "in that submodule: patch-mode ones carry their patch three-way, others replay their branch's local commits or "
+    + "fast-forward a detached HEAD; continue with `wb git integrate` run there.",
   helpGroups: ["git"],
   mcpDeferred: true,
   mcpWorkdir: true,

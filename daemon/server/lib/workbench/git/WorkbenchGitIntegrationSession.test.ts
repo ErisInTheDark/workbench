@@ -1,8 +1,8 @@
 /*
  * Exports: none; real Git tests protect scratch conflict resolution, stale-HEAD rejection, resolved accepted-proposal
  * remapping, sealed stacks and loose pending proposals pausing on conflicts and landing resolved under replay,
- * fast-forward and merge, claim-aware carrying and merge mode, and patch baselines syncing onto a recorded baseline or
- * carrying their patch onto a new pin.
+ * fast-forward and merge, claim-aware carrying and merge mode, detached HEADs fast-forwarding only, and patch baselines
+ * syncing onto a recorded baseline or carrying their patch onto a new pin.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -77,6 +77,17 @@ test("apply refuses once HEAD moved after start", async t => {
   await f.git("commit", "-m", "late");
   await assert.rejects(f.session.apply(), /HEAD moved/u);
   assert.doesNotMatch(await f.session.view(), /Run `wb git integrate apply`/u);
+});
+
+test("a detached HEAD only fast-forwards, so commits only it holds are never left behind", async t => {
+  const f = await fixture(t, { incoming: { "shared.txt": "theirs\n" }, local: { "notes.txt": "mine\n" } });
+  await f.git("checkout", "-q", "--detach");
+  await assert.rejects(f.session.start({ incoming: f.incoming, source, mode: "replay", carryOwn: false }), /Detached HEAD can only fast-forward/u);
+  await f.git("checkout", "-q", "--detach", `${f.local}~1`);
+  assert.match(await f.session.start({ incoming: f.incoming, source, mode: "replay", carryOwn: false }), /Ready: detached HEAD moves/u);
+  await f.session.apply();
+  assert.equal(await f.git("rev-parse", "HEAD"), f.incoming);
+  await assert.rejects(f.git("symbolic-ref", "-q", "HEAD"));
 });
 
 test("a resolved replay of accepted proposals applies and carries the resolution into their proposals", async t => {

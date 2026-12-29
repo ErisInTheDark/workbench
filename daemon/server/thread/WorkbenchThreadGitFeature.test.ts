@@ -1,6 +1,7 @@
 /*
  * No production exports. Tests protect thread Git validation, response compatibility, the user's approval gate on commits,
- * amends and submodule changes, worktree-wide transition serialization, and `wb git submodule` against real repositories.
+ * amends and submodule changes, worktree-wide transition serialization, and `wb git submodule` against real repositories,
+ * including a thread acting in its project's nested submodule while other projects' folders stay refused.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -11,6 +12,7 @@ import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import test, { type TestContext } from "node:test";
 
+import { isPathWithinRoot } from "../lib/project-paths";
 import { deriveBaseline } from "../lib/workbench/git/git-patch-baseline";
 import WorkbenchGitRepository from "../lib/workbench/git/WorkbenchGitRepository";
 import type { WorkbenchThreadGitAmendRequest } from "../lib/workbench/git/WorkbenchThreadGit";
@@ -309,9 +311,15 @@ async function submoduleWorld(context: TestContext) {
   await init(wrapper);
   await git(wrapper, "commit", "-q", "--allow-empty", "-m", "start");
   const claimed: string[] = [];
+  /** Folders the catalogue names as another project, and which of those are nested roots of the wrapper's project. */
+  const foreign: string[] = [];
+  const nestedRoots: string[] = [];
   const feature = new WorkbenchThreadGitFeature({
     identities: threadGitIdentities(),
-    resolveProjectFromCwd: async cwd => ({ cwd, project: { id: testProjectIds.project } }),
+    resolveProjectFromCwd: async cwd => ({
+      cwd, project: { id: foreign.some(folder => isPathWithinRoot(cwd, folder)) ? testProjectIds.other : testProjectIds.project },
+    }),
+    inNestedRoot: async (projectId, folder) => projectId === testProjectIds.project && nestedRoots.some(root => isPathWithinRoot(folder, root)),
     transitions: new WorkbenchThreadTransitionCoordinator(),
     integrations: { listClaims: async () => [], waitForClaims: async () => assert.fail("no claim waits here") },
     submodules: {
@@ -335,7 +343,19 @@ async function submoduleWorld(context: TestContext) {
     await git(wrapper, "commit", "-q", "-m", "add blitz");
     return { nested, pin };
   };
-  return { git, init, upstream, wrapper, claimed, run, recordBlitz };
+  /** Registers `vendor/dom` in the wrapper as a commits-mode submodule of upstream, detached at its pin like Git leaves one. */
+  const recordDom = async () => {
+    const nested = path.join(wrapper, "vendor", "dom");
+    await git(root, "clone", "-q", upstream, nested);
+    await configure(nested);
+    await git(nested, "checkout", "-q", "--detach");
+    await writeFile(path.join(wrapper, ".gitmodules"), `[submodule "dom"]\n\tpath = vendor/dom\n\turl = ${upstream.replace(/\\/gu, "/")}\n`, "utf8");
+    await git(wrapper, "add", ".gitmodules");
+    await git(wrapper, "update-index", "--add", "--cacheinfo", `160000,${await git(nested, "rev-parse", "HEAD")},vendor/dom`);
+    await git(wrapper, "commit", "-q", "-m", "add dom");
+    return nested;
+  };
+  return { git, init, upstream, wrapper, claimed, foreign, nestedRoots, run, recordBlitz, recordDom };
 }
 
 const PATCHED_DOM = "diff --git a/dom.rs b/dom.rs\n--- a/dom.rs\n+++ b/dom.rs\n@@ -1 +1 @@\n-upstream\n+patched\n";
@@ -400,6 +420,28 @@ test("updating a patch-mode pin carries the patch onto the new upstream commit a
   const patch = Buffer.from(await world.git(world.wrapper, "show", "HEAD:vendor/patches/blitz.patch") + "\n");
   assert.equal(await world.git(nested, "rev-parse", "HEAD"), await deriveBaseline(new WorkbenchGitRepository(nested), next, patch));
   assert.deepEqual([await checkedOut(path.join(nested, "dom.rs")), await checkedOut(path.join(nested, "readme.md"))], ["patched\n", "two\n"]);
+});
+
+test("a thread re-pins a commits-mode submodule from its containing checkout and finishes inside it, while other projects' folders stay refused", async (context) => {
+  const world = await submoduleWorld(context);
+  const nested = await world.recordDom();
+  world.foreign.push(nested, world.upstream);
+  world.nestedRoots.push(nested);
+  await writeFile(path.join(world.upstream, "readme.md"), "two\n", "utf8");
+  await world.git(world.upstream, "add", "readme.md");
+  await world.git(world.upstream, "commit", "-q", "-m", "release two");
+  const next = await world.git(world.upstream, "rev-parse", "HEAD");
+  const caller = { threadId: "wb:thread-one" };
+
+  const started = await (await world.run(world.wrapper, { ...caller, action: "submodule", operation: "update", path: "vendor/dom", to: "origin/main" })).text();
+  assert.match(started, /Ready: detached HEAD moves/u);
+  const applied = await (await world.run(nested, { ...caller, action: "integrate", operation: "apply" })).text();
+  assert.doesNotMatch(applied, /Warning/u);
+  assert.equal(await world.git(nested, "rev-parse", "HEAD"), next);
+  assert.equal(await world.git(world.wrapper, "rev-parse", "HEAD:vendor/dom"), next);
+
+  const refused = await world.run(world.upstream, { ...caller, action: "integrate", operation: "view" });
+  assert.match(JSON.stringify(await refused.json()), /does not belong to the requested project/u);
 });
 
 test("removing a submodule refuses while it holds uncommitted work, then takes its checkout and section", async (context) => {

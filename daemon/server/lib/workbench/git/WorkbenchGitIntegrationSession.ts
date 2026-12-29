@@ -1,10 +1,11 @@
 /*
  * Exports:
  * - default WorkbenchGitIntegrationSession: one thread's resumable integration of incoming commits into the checked-out
- *   branch: replay or merge built in memory, conflicts in local commits and the arc work rewritten with them resolved
- *   through gitignored scratch files, claim-aware worktree blockers, and one atomic apply that carries the caller's own
- *   dirty claimed files three-way; it reports where its commits come from.
- * - WorkbenchGitIntegrationSource: where the incoming commits came from: upstream, a peer, or a patch-mode baseline.
+ *   branch, or a detached HEAD's fast-forward: replay or merge built in memory, conflicts in local commits and the arc
+ *   work rewritten with them resolved through gitignored scratch files, claim-aware worktree blockers, and one atomic
+ *   apply that carries the caller's own dirty claimed files three-way; it reports where its commits come from.
+ * - WorkbenchGitIntegrationSource: where the incoming commits came from: upstream, a peer, a patch-mode baseline, or a
+ *   revision a commits-mode submodule's new pin names.
  * - WorkbenchGitIntegrationClaim: one thread's live claimed paths and stack tip.
  */
 import { execFile } from "node:child_process";
@@ -31,13 +32,20 @@ const SourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("peer"), hostname: z.string(), rootPath: z.string() }).strict(),
   /** A patch-mode submodule moving onto the baseline its containing repository records, or onto a new pin. */
   z.object({ kind: z.literal("baseline"), name: z.string().min(1), pin: sha }).strict(),
+  /** A commits-mode submodule moving onto the revision its new pin names. */
+  z.object({ kind: z.literal("revision"), ref: z.string().min(1) }).strict(),
 ]);
 export type WorkbenchGitIntegrationSource = z.infer<typeof SourceSchema>;
 
 function sourceLabel(source: WorkbenchGitIntegrationSource) {
-  if (source.kind === "upstream") return source.ref;
+  if (source.kind === "upstream" || source.kind === "revision") return source.ref;
   if (source.kind === "peer") return `${source.hostname} (${source.rootPath})`;
   return `${source.name} patch baseline at ${source.pin.slice(0, 12)}`;
+}
+
+/** `refs/heads/main` as `main`; a detached HEAD (`HEAD`) as `detached HEAD`. */
+function headLabel(headRef: string) {
+  return headRef === "HEAD" ? "detached HEAD" : headRef.slice("refs/heads/".length);
 }
 const SessionSchema = z.object({
   version: z.literal(1),
@@ -154,11 +162,15 @@ export default class WorkbenchGitIntegrationSession {
   }) {
     if (await this.read()) throw new Error("This thread already has an integration in progress. Run `wb git integrate view`, or `end` it first.");
     const repository = this.repository;
-    const headRef = await repository.symbolicHead() ?? "";
-    if (!headRef.startsWith("refs/heads/")) throw new Error("Detached HEAD cannot integrate incoming commits.");
+    const headRef = await repository.symbolicHead() ?? "HEAD";
+    if (headRef !== "HEAD" && !headRef.startsWith("refs/heads/")) throw new Error(`HEAD names ${headRef}, which is not a branch.`);
     const oldHead = await repository.currentHead();
     const incoming = await repository.resolveCommit(input.incoming);
-    if (await repository.isAncestor(incoming, oldHead)) return `Already up to date: ${headRef.slice("refs/heads/".length)} contains ${incoming.slice(0, 12)}.`;
+    if (await repository.isAncestor(incoming, oldHead)) return `Already up to date: ${headLabel(headRef)} contains ${incoming.slice(0, 12)}.`;
+    // Commits only a detached HEAD holds would be lost once it moves, so it may only fast-forward.
+    if (headRef === "HEAD" && (input.mode === "merge" || !await repository.isAncestor(oldHead, incoming))) {
+      throw new Error("Detached HEAD can only fast-forward; switch to a branch to integrate the commits it holds.");
+    }
     let base: string;
     let local: string[] = [];
     const rewritten: Record<string, string> = {};
@@ -263,7 +275,7 @@ export default class WorkbenchGitIntegrationSession {
   private async mergeCommit(session: Session, tree: string) {
     const label = session.source.kind === "peer" ? `${session.source.hostname}:${session.source.rootPath}` : sourceLabel(session.source);
     return await this.repository.createCommitFromTree(tree, [session.oldHead, session.incoming],
-      `merge ${session.headRef.slice("refs/heads/".length)} from ${label}`);
+      `merge ${headLabel(session.headRef)} from ${label}`);
   }
 
   /** Writes each conflicted file, markers included, to scratch; a file the merged tree lacks is left absent. */
@@ -344,7 +356,7 @@ export default class WorkbenchGitIntegrationSession {
 
   async view() {
     const session = await this.require();
-    const branch = session.headRef.slice("refs/heads/".length);
+    const branch = headLabel(session.headRef);
     const replaying = session.local.length ? `replaying ${session.local.length} local commits` : null;
     const how = session.mode === "merge" ? "merge commit"
       : session.source.kind === "baseline" ? ["moving onto it", replaying].filter(Boolean).join(" and ")
@@ -397,7 +409,7 @@ export default class WorkbenchGitIntegrationSession {
     if (session.mode !== "replay" || !session.local.length) return null;
     const source = session.source.kind === "peer" ? session.source.hostname : sourceLabel(session.source);
     return {
-      branch: session.headRef.slice("refs/heads/".length), source, newHead: session.newHead,
+      branch: headLabel(session.headRef), source, newHead: session.newHead,
       replaced: session.local, commits: session.local.map(commit => session.rewritten[commit] ?? commit),
     };
   }
@@ -469,7 +481,7 @@ export default class WorkbenchGitIntegrationSession {
     await this.end();
     const rewritten = session.local.length;
     return [
-      `Moved ${session.headRef.slice("refs/heads/".length)} ${applied.fromSha.slice(0, 12)} -> ${applied.toSha.slice(0, 12)}.`,
+      `Moved ${headLabel(session.headRef)} ${applied.fromSha.slice(0, 12)} -> ${applied.toSha.slice(0, 12)}.`,
       ...rewritten ? [`Rewrote ${rewritten} local commits.`] : [],
       ...carried.length ? [`Carried ${carried.length} dirty files.`] : [],
       ...conflicted.length ? ["Carried files with conflict markers to resolve in place:", ...conflicted.map(file => `  ${file}`)] : [],
