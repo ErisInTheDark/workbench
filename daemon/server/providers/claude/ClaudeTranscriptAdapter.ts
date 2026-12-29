@@ -25,7 +25,7 @@ import externalizeCodexTranscriptInlineImages from "../../transcript/codex-trans
 import type WorkbenchDatabaseController from "../../database/WorkbenchDatabaseController";
 import type { WorkbenchToolTranscriptReference, ProviderToolResult } from "../provider-execution";
 import { ProviderToolMetadataSchema, type ProviderToolMetadata } from "../provider-execution";
-import type { ClaudeFileChangeMetadata } from "workbench-shared/workbench/provider/claude-file-change-metadata";
+import type { NativeFileChangeMetadata } from "workbench-shared/workbench/provider/native-file-change-metadata";
 import type WorkbenchThreadIdentityController from "../../thread/WorkbenchThreadIdentityController";
 import type WorkbenchTranscriptIdentityController from "../../transcript/WorkbenchTranscriptIdentityController";
 import type { DaemonTranscriptRegistration } from "../../daemon-runtime-objects";
@@ -136,7 +136,7 @@ function unifiedHunks(value: unknown) {
 }
 
 /** Effective change from Claude's Edit/Write result, matched to the call's own target path. */
-function claudeFileChange(tool: string, args: ProviderToolMetadata, result: unknown): ClaudeFileChangeMetadata["fileChange"] | null {
+function claudeFileChange(tool: string, args: ProviderToolMetadata, result: unknown): NativeFileChangeMetadata["fileChange"] | null {
   const output = record(result);
   if ((tool !== "Edit" && tool !== "Write") || !output || typeof args.file_path !== "string"
     || typeof output.filePath !== "string" || path.resolve(output.filePath) !== path.resolve(args.file_path)) return null;
@@ -476,7 +476,7 @@ export default class ClaudeTranscriptAdapter {
       if (!pending) continue;
       const denied = this.nativeToolDenials.delete(block.tool_use_id);
       const fileChange = block.is_error ? null : claudeFileChange(pending.tool, pending.arguments, message.tool_use_result);
-      const metadata: ClaudeFileChangeMetadata = {
+      const metadata: NativeFileChangeMetadata = {
         ...(fileChange ? { fileChange } : {}),
         ...(denied && block.is_error ? { workbenchFailureKind: "unclaimed" as const } : {}),
       };
@@ -650,7 +650,7 @@ export default class ClaudeTranscriptAdapter {
             const fileChange = failed ? null : claudeFileChange(item.tool, item.arguments as ProviderToolMetadata, line.toolUseResult);
             pending.item = {
               ...item, durationMs, status: failed ? "failed" : "completed", contentItems: text ? [{ type: "inputText", text }] : null,
-              success: !failed, ...(fileChange ? { metadata: { fileChange } satisfies ClaudeFileChangeMetadata } : {}),
+              success: !failed, ...(fileChange ? { metadata: { fileChange } satisfies NativeFileChangeMetadata } : {}),
             };
           }
         }

@@ -1,11 +1,16 @@
 /*
  * No production exports. Tests protect how ACP session updates land in canonical history: message and thought chunks stream into
  * one item per block, a kind change closes the open block, native tool calls become provider tool items while wb calls are left to
- * Workbench's own record, a turn ending fails the native calls agy never finished, and checklist updates record per turn with
- * links to each step's last change.
+ * Workbench's own record, a turn ending fails the native calls agy never finished, finished file edits record where they landed
+ * or that the claim hook refused them, and checklist updates record per turn with links to each step's last change.
  */
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { readNativeFileChangeMetadata } from "workbench-shared/workbench/provider/native-file-change-metadata";
+import { WORKBENCH_UNCLAIMED_FILE_CHANGE_REASON_PREFIX } from "workbench-shared/workbench/thread/workbench-file-change";
 import { WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from "workbench-shared/workbench/identity";
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { readAgentSteps } from "workbench-shared/workbench/thread/agent-steps";
@@ -74,7 +79,33 @@ test("native tool calls become provider tool items, wb calls are skipped, and un
   assert.ok(edit?.type === "dynamicToolCall" && edit.status === "failed");
 });
 
-const stepsOf = (item: ThreadItem | undefined) => item?.type === "dynamicToolCall" && item.tool === "update_steps" ? item.arguments : null;
+test("a finished edit_file records where each replacement landed, and a claim denial records as unclaimed", async () => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), "wb-agy-edit-"));
+  try {
+    const file = path.join(base, "a.ts");
+    await fs.writeFile(file, "one\r\ntwo\r\nTHREE\r\nfour\r\nFIVE\r\n");
+    const f = await fixture();
+    const Edits = [{ Target: "five", Replacement: "FIVE" }, { Target: "three", Replacement: "THREE" }, { Target: "x", Replacement: "gone" }];
+    await f.adapter.apply(f.turnId, { sessionUpdate: "tool_call", toolCallId: "edit", name: "edit_file", title: "Edit a.ts", status: "in_progress", rawInput: { Path: file, Edits } });
+    await f.adapter.apply(f.turnId, { sessionUpdate: "tool_call_update", toolCallId: "edit", status: "completed" });
+    const edit = f.items.get("tool:edit");
+    assert.ok(edit?.type === "dynamicToolCall");
+    assert.deepEqual(readNativeFileChangeMetadata(edit.metadata).editLineStarts, [5, 3, null], "found or not, in edit order");
+
+    await f.adapter.apply(f.turnId, { sessionUpdate: "tool_call", toolCallId: "write", name: "write_file", title: "Write b.ts", status: "in_progress", rawInput: { Path: file, Content: "x" } });
+    await f.adapter.apply(f.turnId, {
+      sessionUpdate: "tool_call_update", toolCallId: "write", status: "failed",
+      content: [{ type: "content", content: { type: "text", text: `${WORKBENCH_UNCLAIMED_FILE_CHANGE_REASON_PREFIX}${file}.` } }],
+    });
+    const write = f.items.get("tool:write");
+    assert.ok(write?.type === "dynamicToolCall");
+    assert.equal(readNativeFileChangeMetadata(write.metadata).workbenchFailureKind, "unclaimed");
+  } finally {
+    await fs.rm(base, { recursive: true, force: true });
+  }
+});
+
+const stepsOf =(item: ThreadItem | undefined) => item?.type === "dynamicToolCall" && item.tool === "update_steps" ? item.arguments : null;
 
 test("update_steps calls record the turn's checklist with links to each step's last change", async () => {
   const f = await fixture();

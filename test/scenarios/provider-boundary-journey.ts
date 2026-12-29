@@ -3,6 +3,7 @@
  * - ProviderBoundaryToolNames: provider-native names for shared Workbench capabilities.
  * - PROVIDER_SEARCH_PROOF/PROVIDER_SEARCH_PROOF_FILE: isolated project fixture read through WB search.
  * - PROVIDER_SHELL_PROOF_FILE: isolated project file written through the provider shell boundary.
+ * - PROVIDER_NATIVE_WRITE_FILE: the file Antigravity's own write tool writes.
  * - PROVIDER_STEPS_PROOF: the checklist Antigravity's final turn reports through its own steps tool.
  * - SCENARIO_HOLD_TIMEOUT_MS: the timeout shells the scenario holds open pass, beyond the 5 s default.
  * - SCENARIO_NAMES/SCENARIO_READ: the candidates every top-level thread_state call names itself from, and a read carrying them.
@@ -19,6 +20,7 @@
  * - createProviderBoundaryJourney: build one ordered behavioural journey for every real provider, including agent-driven compaction
  *   between turns and inside a live turn, or, for providers compacting their own sessions, their own compaction at a full context.
  */
+import path from "node:path";
 import { WORKBENCH_TURN_END_MARKER } from "../../shared/workbench/thread/thread-turn-end-marker";
 import { CLAUDE_COMMENTARY_HINT } from "../../daemon/server/providers/claude/ClaudeCommentaryNudge";
 import type { ProofOfWorkChecklist } from "../../shared/workbench/thread/proof-of-work";
@@ -28,6 +30,8 @@ import type { FakeThreadAction } from "./FakeThreadModelServer";
 export const PROVIDER_SEARCH_PROOF = "workbench-provider-search-proof";
 export const PROVIDER_SEARCH_PROOF_FILE = ".workbench-provider-search-proof";
 export const PROVIDER_SHELL_PROOF_FILE = ".workbench-provider-shell-proof";
+/** The file Antigravity's final turn writes through agy's own `write_file`. */
+export const PROVIDER_NATIVE_WRITE_FILE = "workbench-provider-native-write";
 /** The checklist Antigravity's final turn reports through agy's own `update_steps`, in agy's status words. */
 export const PROVIDER_STEPS_PROOF = [{ title: "Search the proof", status: "done" }, { title: "Write the proof file", status: "in_progress" }];
 /** Shells without a timeout stop after 5 s where shells yield, so commands the scenario holds open carry this cap. */
@@ -155,11 +159,13 @@ export function fakeNativeCompactionTurn(summaryProof: string): FakeThreadAction
 /** Far past any window agy reports, so the step reporting it fills the context. */
 const FULL_CONTEXT_TOKENS = 2_000_000;
 
+/** `projectRoot`: where agy's own file tools aim, since they take absolute paths. */
 export function createProviderBoundaryJourney(
   provider: Provider,
   tools: ProviderBoundaryToolNames,
   holdCommand: (proof: string) => string,
   shellProofFile = PROVIDER_SHELL_PROOF_FILE,
+  projectRoot = ".",
 ) {
   const compactedCompletion = {
     ...SCENARIO_COMPLETION,
@@ -243,7 +249,12 @@ export function createProviderBoundaryJourney(
           ...(provider === "claude" ? { requiredPromptText: [CLAUDE_COMMENTARY_HINT] } : {}),
         },
         // agy's own checklist tool, which Workbench records as a steps update.
-        ...(provider === "antigravity" ? [call(AGENT_STEPS_TOOL.tool, { steps: PROVIDER_STEPS_PROOF })] : []),
+        ...(provider === "antigravity" ? [
+          call(AGENT_STEPS_TOOL.tool, { steps: PROVIDER_STEPS_PROOF }),
+          // agy's own file tools, which Workbench records under their own names.
+          call("read_file", { Path: path.join(projectRoot, PROVIDER_SEARCH_PROOF_FILE) }),
+          call("write_file", { Path: path.join(projectRoot, PROVIDER_NATIVE_WRITE_FILE), Content: PROVIDER_SEARCH_PROOF }),
+        ] : []),
         call("shell", { command: `node -e "require('fs').writeFileSync('${shellProofFile}','${finalProof}')"` }),
         call("thread_state", compactedCompletion, provider !== "codex" ? `${finalProof} ${prefixProof} ${title}` : undefined),
         // Review denies shell; leaving it keeps the completed status for the turn's end.

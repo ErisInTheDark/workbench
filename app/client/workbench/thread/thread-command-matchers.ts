@@ -36,6 +36,7 @@ export {
 
 import type { CommandAction, CommandExecutionStatus, ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { readGitArcMcpResult } from "workbench-shared/workbench/git/git-arc-mcp-result";
+import { getAntigravityToolDisplay } from "./command-matchers/antigravity";
 import { getClaudeToolDisplay } from "./command-matchers/claude";
 import { getCodexToolDisplay } from "./command-matchers/codex";
 import { getOpenCodeToolDisplay } from "./command-matchers/opencode";
@@ -216,6 +217,7 @@ const nativeToolDisplays: Record<string, (item: NativeToolItem, context?: Parame
     opencode: getOpenCodeToolDisplay,
     claude: getClaudeToolDisplay,
     codex: getCodexToolDisplay,
+    antigravity: getAntigravityToolDisplay,
 };
 
 export function getNativeToolDisplay(item: NativeToolItem, context?: Parameters<typeof getOpenCodeToolDisplay>[1]) {

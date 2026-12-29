@@ -8,6 +8,7 @@
  */
 import type { ThreadItem, FileUpdateChange } from "workbench-shared/workbench/thread/workbench-thread-items";
 import type { WorkbenchFileChangeFailureKind } from "workbench-shared/workbench/thread/workbench-file-change";
+import { getAntigravityFileChanges, isAntigravityFileOperation } from "./antigravity";
 import { getClaudeFileChanges, isClaudeFileOperation } from "./claude";
 import { getOpenCodeFileChanges, isOpenCodeFileOperation } from "./opencode";
 import { getWorkbenchFileRemovalChanges, isWorkbenchFileRemoval } from "./workbench-mcp";
@@ -27,12 +28,13 @@ export interface NativeFileChange {
 const providers: Array<{ is(item: ThreadItem): boolean; changes(item: NativeFileOperationItem): NativeFileChange[] }> = [
   { is: isOpenCodeFileOperation, changes: getOpenCodeFileChanges },
   { is: isClaudeFileOperation, changes: getClaudeFileChanges },
+  { is: isAntigravityFileOperation, changes: getAntigravityFileChanges },
   { is: isWorkbenchFileRemoval, changes: getWorkbenchFileRemovalChanges },
 ];
 
 // Narrow intersections keep other dynamic and MCP calls in the guard's false branch.
 type RecognisedFileOperationItem =
-  | (Extract<ThreadItem, { type: "dynamicToolCall" }> & { namespace: "opencode" | "claude" })
+  | (Extract<ThreadItem, { type: "dynamicToolCall" }> & { namespace: "opencode" | "claude" | "antigravity" })
   | (Extract<ThreadItem, { type: "mcpToolCall" }> & { tool: "rm" });
 
 export function isNativeFileOperation(item: ThreadItem): item is RecognisedFileOperationItem {

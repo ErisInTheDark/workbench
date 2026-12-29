@@ -5,7 +5,7 @@
  * - getClaudeFileChanges: present Edit as an edit and Write as a create, with the effective diff once Claude applied it.
  */
 import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
-import { readClaudeFileChangeMetadata } from "workbench-shared/workbench/provider/claude-file-change-metadata";
+import { readNativeFileChangeMetadata } from "workbench-shared/workbench/provider/native-file-change-metadata";
 import { nativePathToolSummary, nativeReadSummary } from "./native-tools";
 import type { NativeFileChange } from "./native-file-changes";
 import type { ThreadCommandSummaryDisplay } from "./types";
@@ -71,7 +71,7 @@ export function getClaudeFileChanges(item: ThreadItem): NativeFileChange[] {
   const path = text(record(item.arguments)?.file_path);
   if (!path) return [];
   const failed = item.status === "failed" || item.success === false;
-  const metadata = readClaudeFileChangeMetadata(item.metadata);
+  const metadata = readNativeFileChangeMetadata(item.metadata);
   // Only a completed result carries what Claude applied; until then the tool decides the intent.
   const applied = !failed && item.status === "completed" ? metadata.fileChange : undefined;
   const kind = applied?.kind ?? (item.tool === "Write" ? "add" : "update");

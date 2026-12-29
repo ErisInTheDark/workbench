@@ -9,7 +9,7 @@ import { useContext, useMemo } from "react";
 
 import type { WorkbenchSkillSummary } from "workbench-shared/types";
 import type { WorkbenchThreadRouteTarget } from "workbench-shared/workbench/thread/thread-state";
-import { readAgentSteps } from "workbench-shared/workbench/thread/agent-steps";
+import { readAgentFocus, readAgentSteps } from "workbench-shared/workbench/thread/agent-steps";
 import type { WorkspaceFileLinkRoot } from "../../../workbench/markdown/markdown-links";
 import { useProject } from "../use-projects";
 import { useThread } from "../use-thread";
@@ -85,6 +85,13 @@ export default function ThreadViewStatus ({
     }
     return null;
   }, [liveTurn]);
+  const focus = useMemo(() => {
+    for (const item of liveTurn?.items.toReversed() ?? []) {
+      const text = readAgentFocus(item);
+      if (text) return text;
+    }
+    return null;
+  }, [liveTurn]);
 
   const entry = active.entry;
   const gitCommitHistory = entry?.gitCommitHistory;
@@ -110,6 +117,7 @@ export default function ThreadViewStatus ({
         key={activeThread.id}
         liveVerb={liveVerb}
         skills={entry && !isDraftThreadView ? { onDeactivate: active.actions.deactivateSkill, skills: active.head?.skills ?? [] } : null}
+        focus={focus}
         steps={steps}
         threadId={activeThread.id}
         threadLifecycle={entry?.lifecycle ?? null}

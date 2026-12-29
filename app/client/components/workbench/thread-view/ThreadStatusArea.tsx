@@ -135,6 +135,7 @@ export default function ThreadStatusArea({
   network = null,
   grants = null,
   events = null,
+  focus = null,
   skills,
   steps = null,
   threadId,
@@ -147,6 +148,8 @@ export default function ThreadStatusArea({
    * that last changed each step so the checklist can jump there; absent when it keeps none.
    */
   steps?: AgentStepsState | null;
+  /** The live turn's latest one-line focus the agent reported (Antigravity's `update_focus`); absent when it reports none. */
+  focus?: string | null;
   /** Remote targets the user let this thread reach; absent for drafts. */
   network?: { history: readonly NetworkHistoryEntry[]; onRevoke: (entry: NetworkHistoryEntry) => Promise<void> } | null;
   /** Standing permissions the thread holds from the user's Always answers; absent for drafts. */
@@ -266,7 +269,8 @@ export default function ThreadStatusArea({
   const stepsList = steps && stepSummary ? <div className="min-w-0 max-w-[min(28rem,calc(100vw-2rem))] text-text">
     <AgentStepList live={liveVerb !== null} onPick={pickStep} steps={steps.steps} />
   </div> : null;
-  const currentStep = liveVerb ? stepSummary?.current?.title : null;
+  // The agent's own focus line is fresher than its checklist, so it names what the agent is on when both exist.
+  const currentStep = liveVerb ? focus ?? stepSummary?.current?.title : null;
   const shownVerb = currentStep ? `${liveVerb} · ${currentStep}` : liveVerb;
 
   const activeNetworkCount = network?.history.filter(entry => entry.revokedAt === null).length ?? 0;

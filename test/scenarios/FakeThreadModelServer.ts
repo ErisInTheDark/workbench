@@ -178,7 +178,12 @@ export default class FakeThreadModelServer {
     // Providers retry some rejected requests silently; report each rejection when it happens.
     console.error(`[fake model] rejected request: ${(error instanceof Error ? error.message : String(error)).slice(0, 300)}`);
     this.failure ??= error instanceof Error ? error : new Error("Fake model request failed.");
+    this.failures.abort(this.failure);
   }
+
+  private readonly failures = new AbortController();
+  /** Aborts with the first rejected request, so waits on a provider that silently retries it fail at once instead of timing out. */
+  get failed() { return this.failures.signal; }
 
   /** `commentaryTool` names the tool a compliant model speaks through instead of bare text, on non-Codex wires. */
   static async start(options: { commentaryTool?: string } = {}) {

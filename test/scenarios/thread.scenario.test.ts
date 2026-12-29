@@ -29,7 +29,7 @@ import { withCleanup } from "../../shared/process/with-cleanup.mjs";
 import { runProviderSwitch } from "./provider-switch-journey";
 import { parseThreadTestArguments, type ThreadTestMode } from "../thread-test-arguments";
 import {
-  createProviderBoundaryJourney, PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE, PROVIDER_SHELL_PROOF_FILE, PROVIDER_STEPS_PROOF,
+  createProviderBoundaryJourney, PROVIDER_SEARCH_PROOF, PROVIDER_SEARCH_PROOF_FILE, PROVIDER_SHELL_PROOF_FILE, PROVIDER_STEPS_PROOF, PROVIDER_NATIVE_WRITE_FILE,
   SCENARIO_HOLD_TIMEOUT_MS,
   fakeCodexTool, fakeOpenCodeDirectTool, SCENARIO_COMPLETION, SCENARIO_READ, scenarioImplement, type ProviderBoundaryToolNames,
   type ScenarioProvider,
@@ -804,7 +804,7 @@ test("selected providers complete the shared thread boundary journey in one clon
         assert.ok(available.includes(profile.model), `Fake Codex model ${profile.model} is not in the clone catalog: ${available.join(", ")}`);
       }
       const shellProofFile = `${PROVIDER_SHELL_PROOF_FILE}-${provider}`;
-      const journey = createProviderBoundaryJourney(provider, providerRegistry[provider].tools, journeyGate.command, shellProofFile);
+      const journey = createProviderBoundaryJourney(provider, providerRegistry[provider].tools, journeyGate.command, shellProofFile, runtime.project);
       if (provider !== "codex" && fakeModel) {
         const actions = journey.fake.active(prefixProof, activeProof, steerProof, liveProof);
         // agy keeps Google's prompt: Workbench appends its tool mechanics and workflow, never its base prompt or an agent definition.
@@ -824,7 +824,8 @@ test("selected providers complete the shared thread boundary journey in one clon
       assert.equal(path.resolve(thread.cwd), runtime.project);
       const firstTurn = thread.turns.at(-1);
       assert.ok(firstTurn, "App draft launch must admit the first provider turn");
-      const owner = new ProviderThreadJourney(runtime, provider, project.id, threadId, scenarioSignal);
+      const owner = new ProviderThreadJourney(runtime, provider, project.id, threadId,
+        fakeModel ? AbortSignal.any([scenarioSignal, fakeModel.failed]) : scenarioSignal);
       // Live journey markers, so a step that stalls until the runner budget is identifiable from the output.
       const step = (label: string) => runtime.markPhase(`${provider}: ${label}`);
       const subscribe = () => owner.subscribe();
@@ -1137,6 +1138,13 @@ test("selected providers complete the shared thread boundary journey in one clon
         assert.ok(approval.itemId, "The approval must name the tool item it gates");
         assert.equal((await answer(approval, "decision", "Allow once")).route, "live");
         console.log(`[${provider} live] outside-sandbox approval answered at ${new Date().toISOString()}`);
+        if (provider === "antigravity") {
+          // agy asks before its own write.
+          const write = await pending("decision");
+          assert.ok(JSON.stringify(write.request).includes(PROVIDER_NATIVE_WRITE_FILE), JSON.stringify(write.request).slice(0, 1500));
+          await answer(write, "decision", "Allow once");
+          console.log(`[${provider} live] native write approval answered at ${new Date().toISOString()}`);
+        }
       }
       await waitHeldTool(finalTurn, completionProof);
       const pendingCompletion = await runtime.threadSummary(threadId, scenarioSignal);
@@ -1170,6 +1178,14 @@ test("selected providers complete the shared thread boundary journey in one clon
           steps: PROVIDER_STEPS_PROOF.map((step, index) => ({ title: step.title, status: index ? "inProgress" : "completed" })),
           linked: PROVIDER_STEPS_PROOF.map(step => step.title).sort(),
         }, `agy's update_steps must record as a steps update: ${JSON.stringify(finalItems.filter(item => item.type === "dynamicToolCall")).slice(0, 1500)}`);
+        const native = (tool: string) => finalItems.find(item => item.type === "dynamicToolCall" && item.namespace === "antigravity" && item.tool === tool);
+        const nativeItems = JSON.stringify(finalItems.filter(item => item.type === "dynamicToolCall")).slice(0, 3000);
+        const read = native("read_file");
+        assert.ok(read?.type === "dynamicToolCall" && read.status === "completed"
+          && JSON.stringify(read.arguments).includes(PROVIDER_SEARCH_PROOF_FILE), `agy's read_file must record under its own name: ${nativeItems}`);
+        const write = native("write_file");
+        assert.ok(write?.type === "dynamicToolCall" && write.status !== "inProgress"
+          && JSON.stringify(write.arguments).includes(PROVIDER_NATIVE_WRITE_FILE), `agy's write_file must record under its own name: ${nativeItems}`);
       }
       const finalPage = await runtime.daemon.threads.page({ threadId, cursor: null });
       assert.equal(finalPage.thread.model, profile.model);

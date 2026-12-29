@@ -3,10 +3,11 @@
  * - isAntigravityWorkbenchCall: whether an agy tool call is a wb MCP call, which Workbench records itself.
  * - AntigravityTranscriptTurnState: plain in-flight transcript state of one live turn, handed across bridge reloads.
  * - default AntigravityTranscriptAdapter: admit Antigravity threads, turns, ACP session updates (streamed messages and thoughts,
- *   native tool calls, step checklist updates, compaction summaries), steers, questionnaires, wb calls and context usage into
+ *   native tool calls with their file edit evidence, step checklist updates, compaction summaries), steers, questionnaires, wb calls and context usage into
  *   canonical history, and expose which turns this daemon still owns.
  */
 import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
 import {
   NativeThreadIdSchema, NativeTurnIdSchema, ProjectIdSchema, WorkbenchItemIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema,
   type WorkbenchThreadId, type WorkbenchTurnId,
@@ -18,6 +19,10 @@ import type { ThreadTokenUsage } from "workbench-shared/workbench/thread/thread-
 import {
   AGENT_STEPS_TOOL, advanceAgentSteps, type AgentStep, type AgentStepsArguments, type AgentStepsState, type AgentStepStatus,
 } from "workbench-shared/workbench/thread/agent-steps";
+import {
+  readAntigravityEdits, type NativeFileChangeMetadata,
+} from "workbench-shared/workbench/provider/native-file-change-metadata";
+import { WORKBENCH_UNCLAIMED_FILE_CHANGE_REASON_PREFIX } from "workbench-shared/workbench/thread/workbench-file-change";
 import type WorkbenchThreadIdentityController from "../../thread/WorkbenchThreadIdentityController";
 import type WorkbenchTranscriptIdentityController from "../../transcript/WorkbenchTranscriptIdentityController";
 import type { DaemonTranscriptRegistration } from "../../daemon-runtime-objects";
@@ -110,6 +115,25 @@ function toolArguments(update: AcpToolCallFields): ProviderToolMetadata {
   const parsed = ProviderToolMetadataSchema.safeParse(update.rawInput ?? {});
   const args = parsed.success ? parsed.data : {};
   return update.title ? { title: update.title, ...args } : args;
+}
+
+/**
+ * Evidence for a finished `edit_file`/`write_file`: the claim hook's denial, or where each edit's replacement now starts.
+ * agy reports an edit's arguments but no hunk positions, so the edited file is read once to place them.
+ */
+async function fileChangeMetadata(tool: string, args: ProviderToolMetadata, completed: boolean, output: string) {
+  if (tool !== "edit_file" && tool !== "write_file") return null;
+  if (output.includes(WORKBENCH_UNCLAIMED_FILE_CHANGE_REASON_PREFIX)) return { workbenchFailureKind: "unclaimed" } satisfies NativeFileChangeMetadata;
+  if (tool !== "edit_file" || !completed || typeof args.Path !== "string") return null;
+  const edits = readAntigravityEdits(args);
+  if (!edits.length) return null;
+  let content: string;
+  try { content = (await fs.readFile(args.Path, "utf8")).replaceAll("\r\n", "\n"); } catch { return null; }
+  const editLineStarts = edits.map(({ replacement }) => {
+    const index = replacement ? content.indexOf(replacement.replaceAll("\r\n", "\n")) : -1;
+    return index < 0 ? null : content.slice(0, index).split("\n").length;
+  });
+  return { editLineStarts } satisfies NativeFileChangeMetadata;
 }
 
 export default class AntigravityTranscriptAdapter {
@@ -320,12 +344,14 @@ export default class AntigravityTranscriptAdapter {
     if (steps?.length) state.arguments = await this.advanceSteps(scope, state.reference, state.stepsBefore ?? null, steps);
     const done = update.status === "completed" || update.status === "failed";
     const text = toolOutput(update.content);
+    const metadata = done ? await fileChangeMetadata(state.tool, state.arguments, update.status === "completed", text) : null;
     await this.recordItem(scope.threadId, scope.turnId, state.reference, {
       type: "dynamicToolCall", id: "pending", namespace: "antigravity", tool: state.tool, arguments: state.arguments,
       status: update.status === "failed" ? "failed" : done ? "completed" : "inProgress",
       contentItems: text ? [{ type: "inputText", text }] : null,
       success: done ? update.status === "completed" : null,
       durationMs: done ? Math.max(0, Date.now() - state.startedAt) : null,
+      ...(metadata ? { metadata: { ...metadata } } : {}),
     });
     if (done) tools.delete(update.toolCallId);
   }

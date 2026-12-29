@@ -530,6 +530,7 @@ export function buildRenderableBlocks(
       continue;
     }
     if (item.type === "dynamicToolCall" && isNativeCommandToolCall(item)) {
+      if (getNativeToolDisplay(item)?.omitFromDisplay) continue;
       commands(item);
       continue;
     }
