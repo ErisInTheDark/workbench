@@ -65,15 +65,39 @@ async function nestedCheckout(context: TestContext) {
     await execFileAsync("git", ["init", "-q"], { cwd: repository });
   }
   await fs.writeFile(path.join(checkout, ".gitmodules"), "[submodule \"lib\"]\n\tpath = vendor/lib\n\turl = https://example.com/lib.git\n", "utf8");
+  // Linked worktrees of the submodule inside the checkout: `lab` catalogued as its own project, `stray` not.
+  const identity = ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
+  await execFileAsync("git", [...identity, "commit", "-q", "--allow-empty", "-m", "start"], { cwd: submodule });
+  const lab = path.join(checkout, "vendor", "lib+lab");
+  const stray = path.join(checkout, "vendor", "lib+stray");
+  for (const worktree of [lab, stray]) {
+    await execFileAsync("git", ["worktree", "add", "-q", "-b", path.basename(worktree).slice(4), worktree], { cwd: submodule });
+    await fs.mkdir(path.join(worktree, "src"));
+  }
   const option = (id: WorkbenchProjectOption["id"], rootPath: string): WorkbenchProjectOption => ({
     id, kind: "git", lastCommitTimeMs: null, name: id, relativePath: id, rootPath,
     roots: [{ id: path.basename(rootPath), isPrimary: true, name: path.basename(rootPath), relativePath: ".", rootPath }],
   });
   return {
-    submodule, clone,
-    projects: [option(testProjectIds.first, checkout), option(testProjectIds.second, submodule), option(testProjectIds.repo, clone)],
+    submodule, clone, lab, stray,
+    projects: [
+      option(testProjectIds.first, checkout), option(testProjectIds.second, submodule), option(testProjectIds.repo, clone),
+      option(testProjectIds.fixture, lab),
+    ],
   };
 }
+
+test("a thread acting in a catalogued worktree of its own checkout's submodule acts as its own project", async context => {
+  const { lab, projects } = await nestedCheckout(context);
+  const resolution = await resolveAgentEndpointProjectFromProjects(projects, path.join(lab, "src"), { ownerProjectId: async () => testProjectIds.first });
+  assert.equal(resolution.project.id, testProjectIds.first);
+});
+
+test("an uncatalogued linked worktree stays refused, even for the checkout's threads", async context => {
+  const { stray, projects } = await nestedCheckout(context);
+  await assert.rejects(resolveAgentEndpointProjectFromProjects(projects, path.join(stray, "src"), { ownerProjectId: async () => testProjectIds.first }),
+    /unregistered project location/u);
+});
 
 test("a thread acting in a nested repository of its own checkout acts as its own project", async context => {
   const { submodule, projects } = await nestedCheckout(context);

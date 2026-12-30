@@ -99,7 +99,9 @@ async function findProjectMatchForCwd(
     ? own : deepest;
   const shared = new Set(matches.filter(match => match.rootPath.length === chosen.rootPath.length).map(match => match.project.id));
   shared.delete(chosen.project.id);
-  return { match: chosen, sharedRootProjectIds: Array.from(shared) };
+  // The catalogue entry at cwd's own root: the chosen project, or the nested repository it owns there.
+  const location = chosen.rootPath.length === deepest.rootPath.length ? chosen.project : deepest.project;
+  return { match: chosen, location, sharedRootProjectIds: Array.from(shared) };
 }
 
 async function findOwningResolvedRoot(project: ResolvedProject, cwd: string) {
@@ -147,7 +149,7 @@ export async function resolveAgentEndpointProjectFromProjects(
     throw new Error(`${endpointName} cwd must be inside a discovered Workbench project.`);
   }
   const projectMatch = found.match;
-  if (linkedRoot && !projectMatch.project.roots.some(root =>
+  if (linkedRoot && !found.location.roots.some(root =>
     normalizeComparablePath(root.rootPath) === normalizeComparablePath(linkedRoot))) {
     throw new Error(`${endpointName} cwd belongs to an unregistered project location.`);
   }
