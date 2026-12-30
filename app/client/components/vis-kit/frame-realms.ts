@@ -62,8 +62,10 @@ function followFocusedFrame() {
     Object.defineProperty(document, name, {
       configurable: true,
       value: (...args: unknown[]) => {
-        const target = focusedFrame()?.document ?? document;
-        return (target as unknown as Record<string, (...rest: unknown[]) => unknown>)[name](...args);
+        const frame = focusedFrame();
+        return frame
+          ? (frame.document as unknown as Record<string, (...rest: unknown[]) => unknown>)[name](...args)
+          : own.apply(document, args);
       },
     });
   }
