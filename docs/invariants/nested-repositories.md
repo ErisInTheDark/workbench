@@ -10,3 +10,5 @@
 - Acceptance rejects a detached submodule HEAD. Containing-repository pushes refuse while HEAD pins a commit no remote-tracking ref of that submodule holds.
 - Agents add, remove, populate and re-pin submodules only through `wb git submodule`; adds, removals and populates ask the user first. A copied folder keeps its project identity (network origin, else a shared portable identity), so it syncs with its source. Removal refuses uncommitted, unpushed, unrecorded or arc-held work.
 - Device copies carry each populated submodule after the containing folder; one that fails stays unpopulated for `wb git submodule sync` there.
+- Agents add and remove linked worktrees only through `wb git worktree`; both ask first. Removal refuses uncommitted, untracked, arc-held or branchless work and keeps the branch. A worktree inside a checkout sits in that checkout's `info/exclude` block.
+- Commits-mode submodules' worktrees inside the containing checkout are catalogued and nested like the submodule; explorer reads every nested worktree with its own repository.

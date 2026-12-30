@@ -157,6 +157,19 @@ test("populated submodules join whether catalogued or not, each with its keep mo
   assert.equal(await isNestedGitRootOf(main, path.join(main, "unpopulated")), false);
 });
 
+test("catalogued worktrees a populated submodule registers inside the root join as nested worktrees", async (context) => {
+  const main = await createWrapper(context);
+  const publicRoot = path.join(main, "public");
+  await git(publicRoot, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "init");
+  const lab = path.join(main, "public+lab");
+  await git(publicRoot, "worktree", "add", "-q", "-b", "lab", lab);
+  const resolved = await withNestedGitRoots(resolution(main), [catalogProject("public-lab", lab)]);
+  assert.deepEqual(resolved.project.roots.filter(isNestedGitWorktreeRoot).map(({ id, nested: facts }) => ({ id, facts })), [
+    { id: "public+lab", facts: { kind: "worktree", containingRootId: "main", projectId: "public-lab", rootId: "public-lab-root" } },
+  ]);
+  assert.equal(await isNestedGitRootOf(main, lab), true);
+});
+
 test("claim stats count catalogued nested paths for the nested folder and the rest for their containing root", async (context) => {
   const main = await createWrapper(context);
   const project = await withNestedGitRoots(resolution(main), [catalogProject("public-project", path.join(main, "public"))]);

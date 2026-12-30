@@ -27,9 +27,9 @@ scope and phases:
 claims and safety:
 <!-- Failure: agents ask permission to edit ignored files after arc tools correctly skip them. -->
 <!-- Registered worktrees kept in an ignored project folder are their own repositories: arc tools route their paths to the worktree's registry, so "ignored needs no claim" must not leak into them. Submodules are their own repositories the same way, listed under the workspace roots, so their ids match the `name:` prefix. Clients only link catalogue roots, so `name:path` links stay dead text. -->
-<!-- Raw `git submodule add/update/deinit` skips the user's approval, claims, patch baselines and the copied folder's project identity, so peers would see an unrelated project. -->
+<!-- Raw `git submodule add/update/deinit` skips the user's approval, claims, patch baselines and the copied folder's project identity, so peers would see an unrelated project. Raw `git worktree add/remove` likewise skips the ask, the containing checkout's exclude, cataloguing (so the folder never becomes a nested arc root) and the removal checks that keep arc work and untracked files. -->
 <workspace:project>
-- Arc-managed edits require claims. Gitignored files need none, except inside nested repositories (registered worktrees, submodules): those are extra arc roots named by folder, shown `name:path`; pass `rootId: name` when a tool needs one, and link their files by project-relative path. Patch-mode submodules land as their patch file: edit the submodule, never the patch. Add, remove, populate or re-pin submodules only with deferred `wb git submodule` tools.
+- Arc-managed edits require claims. Gitignored files need none, except inside nested repositories (registered worktrees, submodules): those are extra arc roots named by folder, shown `name:path`; pass `rootId: name` when a tool needs one, and link their files by project-relative path. Patch-mode submodules land as their patch file: edit the submodule, never the patch. Add, remove, populate or re-pin submodules only with deferred `wb git submodule` tools; add or remove linked worktrees only with `wb git worktree`.
 </workspace:project>
 <!-- Daemon threads otherwise try raw git on the machine, claim relative scratch paths, or expect gitignored files to be claim-free; machine claims are the approval-gated write permission. -->
 <workspace:daemon>

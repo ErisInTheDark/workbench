@@ -11,6 +11,7 @@
  * - readRegisteredGitWorktrees: list concrete worktrees registered by one repository, from Git's metadata files.
  * - readGitProjectMetadata: read origin, portable `workbench.identity` and worktree classification without network access or a subprocess.
  * - readPopulatedGitSubmodules: populated submodules below a checkout, recursing through commits-mode ones.
+ * - readNestedGitWorktrees: linked worktrees a checkout or its commits-mode submodules register, those checkouts excluded.
  * - initGitRepository: create an empty Git repository in an existing folder.
  * - syncGitInfoExclude: replace one owner's block of exact root-anchored paths in the repository's `info/exclude`, keeping other lines.
  */
@@ -19,6 +20,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type { ChangeSummary } from "workbench-shared/types";
+import { comparablePath } from "./comparable-path";
 import { readGitConfigValue, readGitSubmodules, type GitSubmodule } from "./git-config-text";
 import createKeyedExclusive from "./keyed-exclusive";
 import { gitProcesses } from "./workbench/git/GitProcessHost";
@@ -245,14 +247,18 @@ export async function readRegisteredGitWorktrees(rootDir: string, signal?: Abort
   const gitDirectory = await resolveGitDirectory(rootDir);
   const shared = gitDirectory ? await commonGitDirectory(gitDirectory) : null;
   const config = shared ? await readOptionalFile(path.join(shared, "config")) : null;
-  if (!shared || path.basename(shared).toLowerCase() !== ".git" || config === null
-    || readGitConfigValue(config, "core", null, "bare") === "true" || readGitConfigValue(config, "core", null, "worktree") !== null) {
+  // Absorbed submodules keep their main worktree in `core.worktree`, relative to their Git directory.
+  const configuredMain = config === null ? null : readGitConfigValue(config, "core", null, "worktree");
+  const main = !shared || config === null || readGitConfigValue(config, "core", null, "bare") === "true" ? null
+    : configuredMain !== null ? path.resolve(shared, configuredMain)
+      : path.basename(shared).toLowerCase() === ".git" ? path.dirname(shared) : null;
+  if (!shared || !main) {
     const { stdout } = await runGit(rootDir, ["worktree", "list", "--porcelain", "-z"], signal);
     return stdout.split("\0")
       .filter(item => item.startsWith("worktree "))
       .map(item => path.resolve(item.slice("worktree ".length)));
   }
-  const worktrees = [path.dirname(shared)];
+  const worktrees = [main];
   let names: string[];
   try {
     names = await fs.readdir(path.join(shared, "worktrees"));
@@ -285,6 +291,19 @@ export async function readPopulatedGitSubmodules(checkout: string) {
     }
   }
   return found;
+}
+
+/**
+ * Worktrees a checkout registers, plus those its populated commits-mode submodules register, without those checkouts
+ * themselves; patch-mode submodules' worktrees are upstream's business.
+ */
+export async function readNestedGitWorktrees(checkout: string) {
+  const root = path.resolve(checkout);
+  const submodules = (await readPopulatedGitSubmodules(root)).filter(({ submodule }) => !submodule.patch).map(({ absolute }) => absolute);
+  const checkouts = new Set([root, ...submodules].map(checkout => comparablePath(checkout)));
+  const registered = await resolveGitDirectory(root) ? await readRegisteredGitWorktrees(root) : [];
+  for (const submodule of submodules) registered.push(...await readRegisteredGitWorktrees(submodule));
+  return registered.filter(candidate => !checkouts.has(comparablePath(candidate)));
 }
 
 export async function isLinkedGitWorktree(rootDir: string) {

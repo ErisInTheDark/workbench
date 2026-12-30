@@ -270,7 +270,11 @@ export default class WorkbenchAgentRelay {
     if (otherMatches.length > 1) {
       return { failure: `Several folders of other projects match ${address}; name one by a longer path. Folders: ${listed(otherMatches)}.` };
     }
-    return { failure: `No folder matches ${address}. Folders of this project: ${listed(ownFolders)}. Name another project's folder as <host>:<path>.` };
+    const devices = this.options.sources.all().filter(source => source.getSnapshot().connection !== "revoked")
+      .map(source => `${source.getSnapshot().hostname}${source.id === originId ? " (this device)" : ""}`).join(", ");
+    return {
+      failure: `No folder matches ${address}. Folders of this project: ${listed(ownFolders)}. Name another project's folder as <host>:<path>; hosts: ${devices}.`,
+    };
   }
 
   private logicalProject(daemonId: DaemonId, projectId: string) {

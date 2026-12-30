@@ -26,6 +26,7 @@ const ACTIONS: Record<GitGatedAction, string> = {
   history: "edit unpushed history",
   clone: "copy this project to another device",
   submodule: "change submodules",
+  worktree: "change worktrees",
 };
 
 /** `summary` already says where and how much, so the question only adds the action and what a push changes beyond commits. */

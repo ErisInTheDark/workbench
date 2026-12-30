@@ -1,9 +1,11 @@
 /*
  * Exports:
  * - NestedGitCatalogProject: catalogue fields nested root discovery reads.
- * - NestedGitRootFacts/NestedGitRoot: Git arc root for a linked worktree or populated submodule inside a project root, with
- *   its kind, its keep mode (submodules), the containing root, and its own catalogue owner when it has one.
- * - isNestedGitRootOf: whether a path is a linked worktree or populated submodule inside, and registered by, a checkout.
+ * - NestedGitRootFacts/NestedGitRoot: Git arc root for a linked worktree (of the root or a submodule in it) or populated
+ *   submodule inside a project root, with its kind, its keep mode (submodules), the containing root, and its own catalogue
+ *   owner when it has one.
+ * - isNestedGitRootOf: whether a path is a linked worktree or populated submodule inside, and registered by, a checkout
+ *   or one of its commits-mode submodules.
  * - isNestedGitRoot: narrow a workspace root to a nested root.
  * - isNestedGitWorktreeRoot/isNestedGitSubmoduleRoot: narrow a workspace root to one nested kind.
  * - listNestedGitRoots: a project's nested roots, beside its configured ones.
@@ -18,7 +20,7 @@ import { isSamePath } from "workbench-shared/same-path";
 import { logProcess } from "workbench-shared/process/process-log";
 import type { WorkbenchProjectOption } from "workbench-shared/types";
 
-import { readPopulatedGitSubmodules, readRegisteredGitWorktrees, resolveGitDirectory } from "../lib/git";
+import { readNestedGitWorktrees, readPopulatedGitSubmodules, resolveGitDirectory } from "../lib/git";
 import { GitSubmodule } from "../lib/git-config-text";
 import { isPathWithinRoot, normalizeRelativePath } from "../lib/project-paths";
 import type { ResolvedProjectRoot } from "../lib/project";
@@ -57,10 +59,6 @@ function isStrictlyInside(candidate: string, root: string) {
   return !isSamePath(candidate, root) && isPathWithinRoot(candidate, root);
 }
 
-async function readRegisteredWorktrees(checkout: string) {
-  return await resolveGitDirectory(checkout) ? await readRegisteredGitWorktrees(checkout) : [];
-}
-
 async function readPopulatedSubmodules(checkout: string) {
   return (await readPopulatedGitSubmodules(checkout)).map(({ absolute, registeredBy, submodule }) => ({
     absolute,
@@ -83,8 +81,8 @@ function submoduleFacts(
 
 export async function isNestedGitRootOf(location: string, candidate: string) {
   if (!isStrictlyInside(candidate, location)) return false;
-  if ((await readRegisteredWorktrees(location)).some(registered => isSamePath(registered, candidate))) return true;
-  return (await readPopulatedSubmodules(location)).some(({ absolute }) => isSamePath(absolute, candidate));
+  if ((await readPopulatedSubmodules(location)).some(({ absolute }) => isSamePath(absolute, candidate))) return true;
+  return (await readNestedGitWorktrees(location)).some(registered => isSamePath(registered, candidate));
 }
 
 export function isNestedGitRoot(root: ResolvedProjectRoot): root is NestedGitRoot {
@@ -122,7 +120,7 @@ export async function listNestedGitRoots(
     if (isMachineGitArcRoot(root)) continue;
     const inside = catalogProjects.filter(candidate => candidate.kind === "git"
       && candidate.roots.length > 0 && isStrictlyInside(candidate.rootPath, root.root));
-    const registered = inside.length ? await readRegisteredWorktrees(root.root) : [];
+    const registered = inside.length ? await readNestedGitWorktrees(root.root) : [];
     for (const owner of inside) {
       const absolute = path.resolve(owner.rootPath);
       if (known(absolute) || !registered.some(candidate => isSamePath(candidate, absolute))) continue;

@@ -74,6 +74,7 @@ const GIT_PROMPTS: Record<GitGatedAction, { full: string; short: string }> = {
   history: { full: "edit history", short: "edit history" },
   clone: { full: "copy this project to another device", short: "copy projects" },
   submodule: { full: "change submodules", short: "change submodules" },
+  worktree: { full: "change worktrees", short: "change worktrees" },
 };
 const NETWORK_TITLES: Record<NetworkTarget["kind"], string> = {
   thread: "network with a thread on", folder: "create subagents in a folder on", feedback: "read feedback on",
@@ -218,6 +219,7 @@ function DelegationCard({ delegation, rounded = true }: { delegation: Subject<"d
 
 const GIT_ICONS: Record<GitGatedAction, ComponentType<IconProps>> = {
   push: ArrowUpIcon, commit: GitCommitIcon, history: GitRebaseIcon, clone: CopyIcon, submodule: FolderInputIcon,
+  worktree: GitBranchIcon,
 };
 
 function count(value: number, noun: string) {

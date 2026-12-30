@@ -185,8 +185,8 @@ export default class WorkbenchCoreGitFeature {
       mirrors: () => this.mirrors,
       submodules: {
         checkClaims: async (cwd, threadId, paths) => ({ claimedPaths: (await gitArc.checkActiveClaimPaths(cwd, threadId, paths)).claimedPaths ?? [] }),
-        rediscover: async rootPath => await projectCatalog.discoverCreatedProject(rootPath),
       },
+      rediscover: async rootPath => await projectCatalog.discoverCreatedProject(rootPath),
     });
     const readOwner = async (threadId: string) => {
       const identity = await identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId) });

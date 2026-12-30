@@ -217,11 +217,11 @@ test("an integration changing a patch record moves a clean submodule onto its ba
   assert.equal(await head(blitz), local);
 });
 
-test("a pin record lands the replayed baseline as a bump, folding later pin records unless a patch landing builds on it", async (context) => {
+/** A patch wrapper with one landed patch commit, and `update`: a new upstream release with the baseline replayed onto it as an update session leaves it, then recorded. */
+async function createPinUpdates(context: TestContext) {
   const { blitz, head, nested, record, subjects, wrapper } = await createPatchWrapper(context);
   await commit(blitz, "paint.rs", "add paint");
   await landing.recordHeadMoves([blitz]);
-  /** A new upstream release, then the baseline replayed onto it the way an update session leaves it. */
   const update = async (release: string) => {
     const baseline = (await findDerivedBaseline(nested, await head(blitz)))!.baseline;
     await git(blitz, "checkout", "-q", "main");
@@ -232,17 +232,25 @@ test("a pin record lands the replayed baseline as a bump, folding later pin reco
     assert.equal((await record()).pin, pin);
     assert.equal(await patchTree(nested, pin, (await record()).patch), await git(blitz, "rev-parse", "HEAD^{tree}"));
   };
+  return { blitz, subjects, update, wrapper };
+}
+
+test("a pin record lands the replayed baseline as a bump, and later pin records fold into it while unpushed", async (context) => {
+  const { subjects, update, wrapper } = await createPinUpdates(context);
   await update("release 2");
   assert.deepEqual(await subjects(), ["bump blitz", "add paint", "add blitz"]);
   await update("release 3");
   assert.deepEqual(await subjects(), ["bump blitz", "add paint", "add blitz"], "a later pin record folds into the unpushed bump");
   assert.match(await git(wrapper, "log", "-1", "--format=%b"), /- blitz: release 2\n- blitz: release 3/u);
+});
 
+test("a pin record after a patch landing that builds on the newest bump lands fresh", async (context) => {
+  const { blitz, subjects, update } = await createPinUpdates(context);
+  await update("release 2");
   await commit(blitz, "dom.rs", "fix dom");
   await landing.recordHeadMoves([blitz]);
-  await update("release 4");
-  assert.deepEqual(await subjects(), ["bump blitz", "fix dom", "bump blitz", "add paint", "add blitz"],
-    "a patch landing after the bump builds on its patch, so the next pin record lands fresh");
+  await update("release 3");
+  assert.deepEqual(await subjects(), ["bump blitz", "fix dom", "bump blitz", "add paint", "add blitz"]);
 });
 
 test("a detached checkout reports why the pin was not recorded and stays where it was", async (context) => {

@@ -1,7 +1,8 @@
 /*
  * No production exports. Tests protect thread Git validation, response compatibility, the user's approval gate on commits,
- * amends and submodule changes, worktree-wide transition serialization, and `wb git submodule` against real repositories,
- * including a thread acting in its project's nested submodule while other projects' folders stay refused.
+ * amends, submodule and worktree changes, worktree-wide transition serialization, and `wb git submodule` and
+ * `wb git worktree` against real repositories, including a thread acting in its project's nested submodule while other
+ * projects' folders stay refused.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -314,6 +315,7 @@ async function submoduleWorld(context: TestContext) {
   /** Folders the catalogue names as another project, and which of those are nested roots of the wrapper's project. */
   const foreign: string[] = [];
   const nestedRoots: string[] = [];
+  const rediscovered: string[] = [];
   const feature = new WorkbenchThreadGitFeature({
     identities: threadGitIdentities(),
     resolveProjectFromCwd: async cwd => ({
@@ -324,8 +326,8 @@ async function submoduleWorld(context: TestContext) {
     integrations: { listClaims: async () => [], waitForClaims: async () => assert.fail("no claim waits here") },
     submodules: {
       checkClaims: async (_cwd, _threadId, paths) => ({ claimedPaths: paths.filter(candidate => claimed.some(held => path.resolve(held) === path.resolve(candidate))) }),
-      rediscover: async () => null,
     },
+    rediscover: async (rootPath: string) => { rediscovered.push(rootPath); },
   });
   const run = async (cwd: string, body: Record<string, unknown>, ports = gitApprovals().ports) =>
     await feature.executeRequest({ cwd, threadId: "thread-one", ...body }, ports);
@@ -355,7 +357,7 @@ async function submoduleWorld(context: TestContext) {
     await git(wrapper, "commit", "-q", "-m", "add dom");
     return nested;
   };
-  return { git, init, upstream, wrapper, claimed, foreign, nestedRoots, run, recordBlitz, recordDom };
+  return { git, init, upstream, wrapper, claimed, foreign, nestedRoots, rediscovered, run, recordBlitz, recordDom };
 }
 
 const PATCHED_DOM = "diff --git a/dom.rs b/dom.rs\n--- a/dom.rs\n+++ b/dom.rs\n@@ -1 +1 @@\n-upstream\n+patched\n";
@@ -457,6 +459,27 @@ test("removing a submodule refuses while it holds uncommitted work, then takes i
   assert.match(removed, /vendor\/patches\/blitz\.patch is an ordinary file now/u);
   await assert.rejects(readFile(path.join(nested, "dom.rs"), "utf8"));
   await assert.rejects(readFile(path.join(world.wrapper, ".gitmodules"), "utf8"));
+});
+
+test("worktree adds and removals wait for the user's yes, refuse removing the folder the command runs in, and re-catalogue both", async (context) => {
+  const world = await submoduleWorld(context);
+  const target = path.join(world.wrapper, "wrapper+lab");
+  const add = { action: "worktree", operation: "add", path: target, branch: "lab", create: true };
+  const denied = gitApprovals("deny");
+  assert.equal(await (await world.run(world.wrapper, add, denied.ports)).text(), "The user did not let this thread change worktrees.\n");
+  assert.equal(denied.asked[0]?.action, "worktree");
+  await assert.rejects(readFile(path.join(target, ".git"), "utf8"));
+
+  assert.match(await (await world.run(world.wrapper, add)).text(), /^Opened lab at /u);
+  assert.equal(await world.git(target, "symbolic-ref", "--short", "HEAD"), "lab");
+  assert.equal(await world.git(world.wrapper, "status", "--porcelain"), "");
+  const refused = await world.run(target, { action: "worktree", operation: "remove", path: "." });
+  assert.match(JSON.stringify(await refused.json()), /Nothing removed: this command runs inside/u);
+
+  assert.match(await (await world.run(world.wrapper, { action: "worktree", operation: "remove", path: target })).text(), /branch lab stays/u);
+  await assert.rejects(readFile(path.join(target, ".git"), "utf8"));
+  assert.equal(await world.git(world.wrapper, "rev-parse", "--verify", "lab"), await world.git(world.wrapper, "rev-parse", "HEAD"));
+  assert.deepEqual(world.rediscovered, [target, target]);
 });
 
 test("a failing sign-in wait report never fails the Git call", async (context) => {

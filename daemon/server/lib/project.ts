@@ -4,10 +4,12 @@
  * - projectRoot: absolute Workbench repository root.
  * - resolveDiscoveredProject/resolveProjectRootFromProjects: resolve durably admitted catalogue projects.
  * - discoverProjectIdentities: prepare structural projects, including the daemon project, pinned checkouts outside discovery
- *   folders and commits-mode submodule folders (`nestedIn`), and canonical identity evidence without icon scans.
+ *   folders, commits-mode submodule folders and their worktrees (`nestedIn` when inside the checkout), and canonical
+ *   identity evidence without icon scans.
  * - ResolvedProject/ResolvedProjectRoot: validated project and root locations.
  * - assertProjectFileCanBeDeleted/deleteProjectFile: validate and perform file deletion.
- * - buildProjectTree: build one root's visible explorer tree, marking ignored and untracked files by their own repository.
+ * - buildProjectTree: build one root's visible explorer tree, marking ignored and untracked files by their own repository
+ *   (submodules and nested worktrees included).
  * - getProjectSnapshotFromResolvedProject: assemble tree, roots and Git changes.
  * - getProjectChanges: read a project's Git changes alone, its submodules' included, without walking its tree.
  * - resolveExternalFileLinkRoot: locate a file link's Git root.
@@ -23,12 +25,12 @@ import { DAEMON_PROJECT_ID, daemonWorkspaceRoot, ensureDaemonWorkspace } from ".
 import type { WorkbenchProjectDiscovery } from "../database/project/workbench-project-persistence";
 
 import {
-  getGitChanges, isLinkedGitWorktree, listGitTrackedFiles, readGitProjectMetadata, readPopulatedGitSubmodules,
-  readRegisteredGitWorktrees, resolveGitDirectory,
+  getGitChanges, isLinkedGitWorktree, listGitTrackedFiles, readGitProjectMetadata, readNestedGitWorktrees,
+  readPopulatedGitSubmodules, readRegisteredGitWorktrees, resolveGitDirectory,
 } from "./git";
 import { GitSubmodule, readGitSubmodules } from "./git-config-text";
 import { appRoot, projectRoot } from "./project-root";
-import { normalizeRelativePath, safeResolveProjectPath } from "./project-paths";
+import { isPathWithinRoot, normalizeRelativePath, safeResolveProjectPath } from "./project-paths";
 import { localProjectKey, portableProjectKey, remoteProjectKey, workspaceProjectKey } from "./workbench/project/project-identity";
 import { projectLocationKey } from "./workbench/project/project-location-discovery";
 import { ProjectIdentityKeySchema, type ProjectIdentityKey } from "workbench-shared/workbench/identity";
@@ -601,14 +603,19 @@ async function discoverProjectOptions(discoveryFolders: readonly string[], signa
           if (!await isDirectory(registered) || !await resolveGitDirectory(registered)) continue;
           discoveredProjects.push(await createProjectOption(registered, discoveryFolders[0] ?? registered, ""));
         }
-        // Commits-mode submodules are folders of their own projects; patch-mode ones belong wholly to this checkout.
+        // Commits-mode submodules are folders of their own projects, as are their worktrees, nested when inside this
+        // checkout; patch-mode ones belong wholly to this checkout.
         for (const { absolute, submodule } of await readPopulatedGitSubmodules(rootPath)) {
           signal?.throwIfAborted();
           if (submodule.patch) continue;
-          discoveredProjects.push({
-            ...await createProjectOption(absolute, discoveryFolders[0] ?? absolute, ""),
-            nestedIn: normalizeRelativePath(rootPath),
-          });
+          const nestedIn = normalizeRelativePath(rootPath);
+          discoveredProjects.push({ ...await createProjectOption(absolute, discoveryFolders[0] ?? absolute, ""), nestedIn });
+          for (const registered of await readRegisteredGitWorktrees(absolute, signal)) {
+            if (comparablePath(registered) === comparablePath(absolute)) continue;
+            if (!await isDirectory(registered) || !await resolveGitDirectory(registered)) continue;
+            const option = await createProjectOption(registered, discoveryFolders[0] ?? registered, "");
+            discoveredProjects.push(isPathWithinRoot(registered, rootPath) ? { ...option, nestedIn } : option);
+          }
         }
       } catch (error) {
         signal?.throwIfAborted();
@@ -909,10 +916,14 @@ export async function deleteProjectFile(filePath: string, rootDir = projectRoot)
 
 /**
  * Files Git does not track are marked `isUntracked`, the same rule file deletion uses to ask for confirmation. Populated
- * submodule folders read with their own repository's ignore rules and tracked files.
+ * submodule folders and nested linked worktrees read with their own repository's ignore rules and tracked files.
  */
 export async function buildProjectTree(rootDir: string): Promise<TreeNode[]> {
-  return await readRepositoryTree(rootDir, "");
+  const worktrees = await readNestedGitWorktrees(rootDir).catch((error: unknown) => {
+    logProcess({ source: "PROJECT", subject: `nested worktrees of ${rootDir}`, status: "degraded", error });
+    return [];
+  });
+  return await readRepositoryTree(rootDir, "", new Set(worktrees.map(worktree => comparablePath(worktree))));
 }
 
 /** One shared collator: `localeCompare` with options builds a new one per comparison. */
@@ -925,9 +936,11 @@ interface TreeRepository {
   submodules: ReadonlySet<string>;
   /** The repository's path within the project tree; empty at the project root. */
   pathPrefix: string;
+  /** Comparable absolute paths of linked worktrees anywhere in the project tree. */
+  worktrees: ReadonlySet<string>;
 }
 
-async function readRepositoryTree(repositoryRoot: string, pathPrefix: string): Promise<TreeNode[]> {
+async function readRepositoryTree(repositoryRoot: string, pathPrefix: string, worktrees: ReadonlySet<string>): Promise<TreeNode[]> {
   const [shouldIgnorePath, trackedPaths, submodules] = await Promise.all([
     createProjectGitignoreMatcher(repositoryRoot),
     listGitTrackedFiles(repositoryRoot),
@@ -936,7 +949,7 @@ async function readRepositoryTree(repositoryRoot: string, pathPrefix: string): P
       return [];
     }),
   ]);
-  const repository = { shouldIgnorePath, trackedPaths, submodules: new Set(submodules.map(({ path: submodulePath }) => submodulePath)), pathPrefix };
+  const repository = { shouldIgnorePath, trackedPaths, submodules: new Set(submodules.map(({ path: submodulePath }) => submodulePath)), pathPrefix, worktrees };
   return await readProjectTreeLevel(repository, repositoryRoot, "");
 }
 
@@ -954,13 +967,14 @@ async function readProjectTreeLevel(repository: TreeRepository, currentDir: stri
     if (entry.isDirectory()) {
       if (repository.shouldIgnorePath(relativePath)) return null;
       const absolute = path.join(currentDir, entry.name);
-      const populatedSubmodule = repository.submodules.has(relativePath) && await resolveGitDirectory(absolute) !== null;
+      const ownRepository = (repository.submodules.has(relativePath) || repository.worktrees.has(comparablePath(absolute)))
+        && await resolveGitDirectory(absolute) !== null;
       return {
         type: "directory",
         name: entry.name,
         path: treePath,
-        children: populatedSubmodule
-          ? await readRepositoryTree(absolute, treePath)
+        children: ownRepository
+          ? await readRepositoryTree(absolute, treePath, repository.worktrees)
           : await readProjectTreeLevel(repository, absolute, relativePath),
       };
     }

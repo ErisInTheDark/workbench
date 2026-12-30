@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - WorkbenchThreadGitFeatureOptions: project and nested-root resolution, thread Git construction, stable transition,
- *   integration claim, arc transfer, thread mirror, and submodule claim-check and rediscovery ports.
+ *   integration claim, arc transfer, thread mirror, submodule claim-check and folder rediscovery ports.
  * - WorkbenchThreadGitArcSend: one exported arc transfer the agent command host asks the user about and relays.
  * - WorkbenchThreadGitMirrorApproval: one mirror start the agent command host asks the user about.
  * - WorkbenchThreadGitFolder: a folder `wb git submodule add --folder` names, and whether this daemon holds it.
@@ -12,8 +12,9 @@
  * - default WorkbenchThreadGitFeature: own validated thread-scoped mutations, committed-proposal owner lookup through
  *   rewrite origins, `wb git history` and `wb git integrate` sessions (an applied one records submodule moves like any
  *   integration), `wb git transfer` sends, receives and
- *   staged-transfer housekeeping, `wb git mirror`, and `wb git submodule` adds, removals, pin updates and syncs; pushes,
- *   commits, history edits, mirrors and submodule changes happen only as the user approved. A thread's commands also run
+ *   staged-transfer housekeeping, `wb git mirror`, `wb git submodule` adds, removals, pin updates and syncs, and
+ *   `wb git worktree` adds, lists and removals; pushes, commits, history edits, mirrors and submodule and worktree
+ *   changes happen only as the user approved. A thread's commands also run
  *   in its project's nested repository roots, though the catalogue names those as their own projects.
  */
 import type http from "node:http";
@@ -45,10 +46,11 @@ import WorkbenchGitIntegrationSession, {
   type WorkbenchGitIntegrationClaim, type WorkbenchGitIntegrationSource,
 } from "../lib/workbench/git/WorkbenchGitIntegrationSession";
 import WorkbenchGitSubmodules, { type SubmodulePlace } from "../lib/workbench/git/WorkbenchGitSubmodules";
+import WorkbenchGitWorktrees from "../lib/workbench/git/WorkbenchGitWorktrees";
 import { planBaselineSync, planBaselineUpdate, readPatchRecord } from "../lib/workbench/git/git-patch-baseline";
 import { resolveGitDirectory } from "../lib/git";
 import type { GitSubmodule } from "../lib/git-config-text";
-import { comparablePath } from "../lib/comparable-path";
+import { comparablePath, isPathInside } from "../lib/comparable-path";
 import type { GitPeerFetchOutcome, GitPeerFetchQuestion } from "workbench-shared/workbench/git/git-peer-contracts";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
 import type WorkbenchThreadTransitionCoordinator from "../turn/WorkbenchThreadTransitionCoordinator";
@@ -56,10 +58,11 @@ import type WorkbenchThreadIdentityController from "./WorkbenchThreadIdentityCon
 
 const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
 
-const THREAD_GIT_ACTIONS = ["add", "amend", "commit", "history", "integrate", "mirror", "push", "submodule", "thread", "transfer", "unstage"] as const;
+const THREAD_GIT_ACTIONS = ["add", "amend", "commit", "history", "integrate", "mirror", "push", "submodule", "thread", "transfer", "unstage", "worktree"] as const;
 type ThreadGitAction = typeof THREAD_GIT_ACTIONS[number];
 const DENIED: Record<GitGatedAction, string> = {
   push: "push", commit: "commit", history: "edit history", clone: "copy this project to another device", submodule: "change submodules",
+  worktree: "change worktrees",
 };
 const NETWORK_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
 const INTEGRATE_OPERATIONS = ["start", "view", "resolve", "wait", "apply", "end"] as const;
@@ -86,6 +89,15 @@ const SubmoduleRequestSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("remove"), path: requiredText }),
   z.object({ operation: z.literal("update"), path: requiredText, to: requiredText, carryOwn: z.boolean().default(false) }),
   z.object({ operation: z.literal("sync"), paths: z.array(requiredText).default([]) }),
+]);
+
+const WorktreeRequestSchema = z.discriminatedUnion("operation", [
+  z.object({
+    operation: z.literal("add"), path: requiredText.nullable().default(null), branch: requiredText, create: z.boolean().default(false),
+    from: requiredText.nullable().default(null),
+  }),
+  z.object({ operation: z.literal("list") }),
+  z.object({ operation: z.literal("remove"), path: requiredText }),
 ]);
 
 /** A folder `wb git submodule add --folder` names, and whether it lives on this daemon. */
@@ -224,11 +236,12 @@ export interface WorkbenchThreadGitFeatureOptions {
   };
   /** `wb git mirror`: the daemon's thread mirrors, read at call time. */
   mirrors?: () => WorkbenchGitMirrorController;
-  /** `wb git submodule`: which of these paths the caller's claims cover, and re-cataloguing a folder that changed. */
+  /** `wb git submodule`: which of these paths the caller's claims cover. */
   submodules?: {
     checkClaims(cwd: string, threadId: WorkbenchThreadId, paths: readonly string[]): Promise<{ claimedPaths: readonly string[] }>;
-    rediscover(rootPath: string): Promise<unknown>;
   };
+  /** `wb git submodule` and `wb git worktree`: re-cataloguing a folder whose nested repositories changed. */
+  rediscover?(rootPath: string): Promise<unknown>;
 }
 
 function readAction(value: unknown): ThreadGitAction | null {
@@ -382,6 +395,7 @@ export default class WorkbenchThreadGitFeature {
       if (action === "transfer") return await this.transfer(body, resolved, ports);
       if (action === "mirror") return await this.mirror(body, resolved, ports);
       if (action === "submodule") return await this.submodule(body, resolved, ports);
+      if (action === "worktree") return await this.worktree(body, resolved, ports);
       if (action === "thread") {
         const commitish = readString(body.commit);
         if (!commitish) throw new Error("A Git commit is required.");
@@ -642,7 +656,8 @@ export default class WorkbenchThreadGitFeature {
     ports: WorkbenchThreadGitRequestPorts) {
     const options = this.options.submodules;
     const integrations = this.options.integrations;
-    if (!options || !integrations) throw new Error("Submodule changes are unavailable here.");
+    const rediscover = this.options.rediscover;
+    if (!options || !integrations || !rediscover) throw new Error("Submodule changes are unavailable here.");
     const parsed = SubmoduleRequestSchema.safeParse(body);
     if (!parsed.success) throw new Error(`Invalid submodule request: ${parsed.error.issues[0]?.message ?? "unknown"}.`);
     const request = parsed.data;
@@ -685,14 +700,14 @@ export default class WorkbenchThreadGitFeature {
         } else if (folder!.local) {
           const copied = await submodules.copyLocal(place, folder!.rootPath, request.branch, signal);
           url = copied.url;
-          if (copied.identified) await options.rediscover(copied.identified);
+          if (copied.identified) await rediscover(copied.identified);
         } else {
           if (!ports.copyFolderInto) throw new Error("Copying folders from other devices is unavailable here.");
           url = (await ports.copyFolderInto({ daemonId: folder!.daemonId, projectId: folder!.projectId },
             { projectId: resolved.project!.id, absolute: place.absolute }, signal)).origin;
         }
         await this.options.transitions.run(checkout, () => submodules.register(place, { url, floating: request.floating, patch }));
-        await options.rediscover(checkout);
+        await rediscover(checkout);
         await this.joinMirrors(checkout);
         const nested = new WorkbenchGitRepository(place.absolute);
         const head = await nested.currentHead();
@@ -717,7 +732,7 @@ export default class WorkbenchThreadGitFeature {
           if (changed) throw new Error(`Nothing removed: ${changed}.`);
           await submodules.remove(place, submodule);
         });
-        await options.rediscover(checkout);
+        await rediscover(checkout);
         await this.joinMirrors(checkout);
         return textResponse([
           `Removed ${place.path}: its checkout, Git data and .gitmodules section. Propose .gitmodules and ${place.path} to land it.`,
@@ -751,6 +766,62 @@ export default class WorkbenchThreadGitFeature {
   }
 
   /**
+   * `wb git worktree`: adds and removes ask the user first and change the repository under its worktree transition, then
+   * re-catalogue the folder so it joins or leaves the folder list and its containing project's arc roots.
+   */
+  private async worktree(body: Record<string, unknown>, resolved: { cwd: string; project?: { id: ProjectId } },
+    ports: WorkbenchThreadGitRequestPorts) {
+    const rediscover = this.options.rediscover;
+    if (!rediscover) throw new Error("Worktree changes are unavailable here.");
+    const parsed = WorktreeRequestSchema.safeParse(body);
+    if (!parsed.success) throw new Error(`Invalid worktree request: ${parsed.error.issues[0]?.message ?? "unknown"}.`);
+    const request = parsed.data;
+    const identity = await this.resolveCaller(body, resolved);
+    const worktrees = await WorkbenchGitWorktrees.open(resolved.cwd);
+    const root = worktrees.repository.root;
+    const ask = async (summary: string) => await this.approve(ports, body, { threadId: identity.threadId, cwd: resolved.cwd }, {
+      action: "worktree", summary, commits: [], replaced: [],
+    });
+    switch (request.operation) {
+      case "list": {
+        const entries = await this.options.transitions.read(root, async () => await worktrees.list());
+        return textResponse(entries.map(entry => [
+          entry.path, entry.branch ?? `detached at ${entry.head?.slice(0, 12) ?? "unknown"}`,
+          ...entry.dirty ? ["dirty"] : [], ...entry.locked ? ["locked"] : [], ...entry.prunable ? ["prunable"] : [],
+        ].join("  ")).join("\n") + "\n");
+      }
+      case "add": {
+        const target = request.path ? path.resolve(resolved.cwd, request.path) : await worktrees.defaultPath(request.branch);
+        const opened = request.create ? `new branch ${request.branch}${request.from ? ` from ${request.from}` : ""}` : request.branch;
+        const denied = await ask(`open ${opened} in a new worktree at ${target}`);
+        if (denied) return denied;
+        const head = await this.options.transitions.run(root, async () => await worktrees.add({
+          target, branch: request.branch, create: request.create, from: request.from,
+        }));
+        await rediscover(target);
+        return textResponse(`Opened ${request.branch} at ${target} (${head.slice(0, 12)}).\n`);
+      }
+      case "remove": {
+        const target = path.resolve(resolved.cwd, request.path);
+        if (isPathInside(resolved.cwd, target)) throw new Error(`Nothing removed: this command runs inside ${target}.`);
+        const entry = await worktrees.linked(target);
+        const lost = await worktrees.removalLoss(entry);
+        if (lost) throw new Error(`Nothing removed: ${lost}.`);
+        const denied = await ask(`remove the worktree at ${entry.path} with its ignored files${entry.branch ? `, keeping branch ${entry.branch}` : ""}`);
+        if (denied) return denied;
+        await this.options.transitions.runMany([root, entry.path], async () => {
+          const current = await worktrees.linked(target);
+          const changed = await worktrees.removalLoss(current);
+          if (changed) throw new Error(`Nothing removed: ${changed}.`);
+          await worktrees.remove(current);
+        });
+        await rediscover(entry.path);
+        return textResponse(`Removed the worktree at ${entry.path}${entry.branch ? `; branch ${entry.branch} stays` : ""}.\n`);
+      }
+    }
+  }
+
+  /**
    * Populates unpopulated submodules at their recorded pins (asking once first), then moves each patch-mode one onto the
    * baseline its containing checkout records: at once when nothing replays, else through an integration left to apply.
    */
@@ -776,7 +847,7 @@ export default class WorkbenchThreadGitFeature {
         await whileGitSignInMayWait(tools.signIn, () => submodules.populate(place, submodule, pin, tools.signal));
         lines.push(`${submodule.name}: populated at ${pin.slice(0, 12)}.`);
       }
-      await this.options.submodules?.rediscover(checkout.root);
+      await this.options.rediscover?.(checkout.root);
       await this.joinMirrors(checkout.root);
     }
     const head = await checkout.headOrNull();

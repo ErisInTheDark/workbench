@@ -364,6 +364,9 @@ test("submodules read as their own repositories in the catalogue, explorer and c
     await git("-C", path.join(wrapper, nested), "add", "moved.md");
     await commit(path.join(wrapper, nested), "move pin");
   }
+  // A submodule's own worktree inside the wrapper nests like the submodule; the wrapper excludes its folder.
+  await git("-C", path.join(wrapper, "public"), "worktree", "add", "--quiet", "-b", "lab", path.join(wrapper, "public+lab"));
+  await fs.appendFile(path.join(wrapper, ".git", "info", "exclude"), "/public+lab/\n");
   for (const file of ["public/src/api.ts", "public/draft.md", "public/debug.log", "vendor/blitz/lib.rs", "tools/deploy.ps1", "scratch.log"]) {
     await write(file, "changed");
   }
@@ -380,6 +383,7 @@ test("submodules read as their own repositories in the catalogue, explorer and c
       { nestedIn: undefined, rootPath: wrapperPath },
       { nestedIn: wrapperPath, rootPath: `${wrapperPath}/notes` },
       { nestedIn: wrapperPath, rootPath: `${wrapperPath}/public` },
+      { nestedIn: wrapperPath, rootPath: `${wrapperPath}/public+lab` },
     ]);
   }
 

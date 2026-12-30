@@ -2,9 +2,9 @@
  * Exports:
  * - WORKBENCH_GIT_COMMANDS: deferred commit-selection, commit, push and history amend definitions, commit-owner lookup,
  *   the resumable `wb git history` commit reshape and `wb git integrate` sessions, `wb git transfer` arc work sends
- *   and receives between folders, `wb git mirror` thread mirrors onto other devices, and `wb git submodule` adds,
- *   removals, pin updates and syncs; pushes, commits, history edits, mirror starts and submodule changes ask the
- *   user first.
+ *   and receives between folders, `wb git mirror` thread mirrors onto other devices, `wb git submodule` adds,
+ *   removals, pin updates and syncs, and `wb git worktree` adds, lists and removals; pushes, commits, history edits,
+ *   mirror starts, submodule changes and worktree adds and removals ask the user first.
  */
 import { z } from "workbench-shared/schema";
 import { GitArcHistoryStrategySchema, GitCommitHistoryPlanSchema } from "workbench-shared/workbench/git/git-arc-history";
@@ -604,8 +604,10 @@ function submoduleRequest(operation: string, callerThreadId: string | null, cwd:
 
 const submoduleAdd = defineWorkbenchAgentCommand({
   description: "Add a submodule at `path`, cloned from `url` or copied from another project's folder (`folder`, keeping its "
-    + "project identity), and register it in `.gitmodules`; claim `.gitmodules` and `path` first, then propose both. `patch` "
-    + `makes it patch-mode, landing its changes as that file; \`floating\` stops recording its pin. ${ASKS_FIRST}`,
+    + "project identity), and register it in `.gitmodules`; claim `.gitmodules` and `path` first, then propose both. A "
+    + "folder copy carries every local branch (even unpushed ones open in other worktrees), tags, `origin` with its tracking "
+    + "refs and the checked-out branch; never other remotes, stashes, worktrees, or uncommitted, untracked or ignored files. "
+    + `\`patch\` makes it patch-mode, landing its changes as that file; \`floating\` stops recording its pin. ${ASKS_FIRST}`,
   helpGroups: ["git"],
   mcpDeferred: true,
   mcpWorkdir: true,
@@ -614,7 +616,7 @@ const submoduleAdd = defineWorkbenchAgentCommand({
   inputSchema: z.object({
     path: requiredText,
     url: requiredText.optional(),
-    folder: requiredText.optional().describe("`<host>[:<folder>]`: a folder of another project, on this or another daemon."),
+    folder: requiredText.optional().describe("`<host>[:<folder>]`: a folder of another project, on this or another daemon; `<host>` is a device name, which a failed address lists."),
     patch: requiredText.optional(),
     floating: z.boolean().optional(),
     branch: requiredText.optional(),
@@ -695,6 +697,80 @@ const submoduleSync = defineWorkbenchAgentCommand({
   },
 });
 
+function worktreeRequest(operation: string, callerThreadId: string | null, cwd: string, fields: Record<string, unknown>) {
+  return postWorkbenchAgentCommand("/api/git", { action: "worktree", operation, cwd, threadId: requireCallerThreadId(callerThreadId), ...fields });
+}
+
+const worktreeAdd = defineWorkbenchAgentCommand({
+  description: "Open `branch`, or a new branch `newBranch` from `from` (default HEAD), in a new linked worktree of the "
+    + "repository this runs in (a submodule's too) at `path`, default `.workbench/worktrees/<branch>`; a folder inside a "
+    + `checkout is excluded there. It joins the folder list, and an arc root when inside a project. ${ASKS_FIRST}`,
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "worktree", "add"],
+  usage: `wb git worktree add [--path <dest>] (--branch <existing> | --new-branch <name> [--from <revision>]) [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
+  inputSchema: z.object({
+    path: requiredText.optional(), branch: requiredText.optional(), newBranch: requiredText.optional(), from: requiredText.optional(),
+    ...ConfirmBlockUntilUserAvailabilityField,
+  }).strict()
+    .refine(input => Boolean(input.branch) !== Boolean(input.newBranch), { message: "Name exactly one of branch or newBranch." })
+    .refine(input => !input.from || Boolean(input.newBranch), { message: "from needs newBranch." }),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, {
+      boolean: [CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG], values: ["--path", "--branch", "--new-branch", "--from"],
+    });
+    return {
+      path: flags.optional("--path") ?? undefined, branch: flags.optional("--branch") ?? undefined,
+      newBranch: flags.optional("--new-branch") ?? undefined, from: flags.optional("--from") ?? undefined,
+      ...UserAvailability.cliInput(flags),
+    };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return worktreeRequest("add", callerThreadId, cwd, {
+      path: input.path ?? null, branch: input.newBranch ?? input.branch, create: Boolean(input.newBranch), from: input.from ?? null,
+      ...UserAvailability.body(input),
+    });
+  },
+});
+
+const worktreeList = defineWorkbenchAgentCommand({
+  description: "List the linked worktrees of the repository this runs in: path, branch or detached commit, and whether "
+    + "each is dirty, locked or prunable.",
+  effects: { readOnly: true },
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "worktree", "list"],
+  usage: "wb git worktree list",
+  inputSchema: z.object({}).strict(),
+  parseCliArgs(args) {
+    if (args.length) throw new Error("wb git worktree list takes no arguments.");
+    return {};
+  },
+  buildRequest(_input, { callerThreadId, cwd }) {
+    return worktreeRequest("list", callerThreadId, cwd, {});
+  },
+});
+
+const worktreeRemove = defineWorkbenchAgentCommand({
+  description: "Remove a linked worktree with its ignored files, keeping its branch; refused while it holds uncommitted "
+    + `or untracked files, arc work or commits no branch holds, or while this runs inside it. ${ASKS_FIRST}`,
+  helpGroups: ["git"],
+  mcpDeferred: true,
+  mcpWorkdir: true,
+  words: ["git", "worktree", "remove"],
+  usage: `wb git worktree remove --path <worktree> [${CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG}]`,
+  inputSchema: z.object({ path: requiredText, ...ConfirmBlockUntilUserAvailabilityField }).strict(),
+  parseCliArgs(args) {
+    const flags = new WorkbenchAgentCommandFlags(args, { boolean: [CONFIRM_BLOCK_UNTIL_USER_AVAILABILITY_FLAG], values: ["--path"] });
+    return { path: flags.required("--path"), ...UserAvailability.cliInput(flags) };
+  },
+  buildRequest(input, { callerThreadId, cwd }) {
+    return worktreeRequest("remove", callerThreadId, cwd, { path: input.path, ...UserAvailability.body(input) });
+  },
+});
+
 export const WORKBENCH_GIT_COMMANDS = [
   selectionCommand("add"), selectionCommand("unstage"), commit, push, amend, thread, ...HISTORY_COMMANDS, integrateStart,
   integrateStep("view", "Show this thread's integration: progress, conflicted scratch files, and dirty files that would block apply."),
@@ -707,4 +783,5 @@ export const WORKBENCH_GIT_COMMANDS = [
   transferStep("discard", "Delete a staged arc transfer without landing it."),
   ...MIRROR_COMMANDS,
   submoduleAdd, submoduleRemove, submoduleUpdate, submoduleSync,
+  worktreeAdd, worktreeList, worktreeRemove,
 ] as const;
