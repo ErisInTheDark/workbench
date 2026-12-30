@@ -34,9 +34,9 @@ async function fixture(context: TestContext) {
   return { root, temporary, get };
 }
 
-test("the document carries its bridge, the stored controls and the requested audience, under an own-origin-only policy", async context => {
+test("the document carries its bridge, the stored controls, the requested audience and appearance, under an own-origin-only policy", async context => {
   const f = await fixture(context);
-  const response = await f.get("live/?wb-audience=agent&wb-theme=winter");
+  const response = await f.get("live/?wb-audience=agent&wb-theme=winter&wb-font=serif");
   assert.equal(response.status, 200);
   const policy = response.headers.get("content-security-policy") ?? "";
   assert.match(policy, /default-src 'self'/u);
@@ -45,7 +45,7 @@ test("the document carries its bridge, the stored controls and the requested aud
   assert.ok(html.startsWith("<!doctype html>"), "the doctype stays first");
   assert.match(html, /"tab":"card"/u);
   assert.match(html, /audience:"agent"/u);
-  assert.match(html, /theme\("winter"\)/u);
+  assert.match(html, /appearance\("winter","serif"\)/u);
   assert.doesNotMatch(html, /http-equiv="Content-Security-Policy"/u, "the header owns the policy");
   assert.equal(await (await f.get("end/")).text().then(text => text.endsWith("<p>ended</p>")), true);
   assert.equal((await f.get("start/")).status, 404, "a variant with nothing stored is not found");

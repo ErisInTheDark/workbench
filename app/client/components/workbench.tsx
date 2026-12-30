@@ -114,6 +114,7 @@ import {
     SidebarExpandIcon,
 } from "./workbench/workbench-icons";
 import WorkbenchAmbientCanvas, { getAmbientCanvasVariant } from "./workbench/WorkbenchAmbientCanvas";
+import { useAppliedAppearance } from "../workbench/app/document-appearance";
 import WorkbenchClientProvider from "./workbench/WorkbenchClientProvider";
 import WorkbenchComposerProfileProvider from "./workbench/WorkbenchComposerProfileProvider";
 import WorkbenchContextMenuProvider from "./workbench/WorkbenchContextMenuProvider";
@@ -350,9 +351,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
   }, [pageTitle]);
 
   const theme = shellSettings.get("theme");
-  useEffect(() => {
-    document.documentElement.dataset.workbenchTheme = theme;
-  }, [theme]);
+  useAppliedAppearance({ font: shellSettings.get("font"), theme });
 
   const updateEditorFontSize = useCallback((fontSize: number) => {
     if (activeSettings.unavailable("editorFontSize")) return;
@@ -958,7 +957,7 @@ export default function Workbench ({ appRuntime = null }: { appRuntime?: Workben
             }`}
         >
           {ambientCanvasVariant ? <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10">
-            <WorkbenchAmbientCanvas className="opacity-70" variant={ambientCanvasVariant} />
+            <WorkbenchAmbientCanvas variant={ambientCanvasVariant} />
           </div> : null}
           <WorkbenchSearchDialog />
           {!isMobile ? (

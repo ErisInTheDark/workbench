@@ -36,6 +36,7 @@ import WorkbenchRepoPrerequisiteSettings from "./WorkbenchRepoPrerequisiteSettin
 import WorkbenchSettingsPreferences from "./WorkbenchSettingsPreferences";
 import WorkbenchProjectPreferenceSettings from "./WorkbenchProjectPreferenceSettings";
 import WorkbenchThemeSetting from "./WorkbenchThemeSetting";
+import WorkbenchFontSetting from "./WorkbenchFontSetting";
 import WorkbenchThreadAnimationSetting from "./WorkbenchThreadAnimationSetting";
 import WorkbenchConfirmHoldSetting from "./WorkbenchConfirmHoldSetting";
 import WorkbenchThreadDetailsSetting from "./WorkbenchThreadDetailsSetting";
@@ -285,6 +286,7 @@ export default function WorkbenchSettingsView({
       {place.kind === "app" && place.page === "general" ? <>
         <FormSection id="settings-appearance" title="Appearance">
           <WorkbenchThemeSetting logicalProjectId={null} onError={onError} />
+          <WorkbenchFontSetting onError={onError} />
           {preferences(["editorFontSize"])}
           <WorkbenchThreadAnimationSetting onError={onError} />
           <WorkbenchThreadDetailsSetting onError={onError} />

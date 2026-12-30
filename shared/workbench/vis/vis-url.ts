@@ -5,12 +5,15 @@
  * - parseVisFramePath: the daemon and daemon-relative path a vis origin request forwards to, or null.
  * - daemonVisPath: the same document's path on a daemon, for its own loopback vis listener.
  * - parseDaemonVisPath: the session, variant and build-root file a daemon vis request names, or null.
- * - VIS_AUDIENCE_PARAM/VIS_CHECK_PARAM/VIS_THEME_PARAM/VIS_REVISION_PARAM/VIS_FOCUS_PARAM: query parameters a frame URL carries.
- * - readVisFrameQuery: the audience, settle reporting, theme and focused story a served document's bridge starts with.
+ * - VIS_AUDIENCE_PARAM/VIS_CHECK_PARAM/VIS_THEME_PARAM/VIS_FONT_PARAM/VIS_REVISION_PARAM/VIS_FOCUS_PARAM: query parameters a
+ *   frame URL carries.
+ * - readVisFrameQuery: the audience, settle reporting, theme, font and focused story a served document's bridge starts with.
  */
 import { z } from "workbench-shared/schema";
 import { DaemonIdSchema, type DaemonId } from "../identity";
-import type { WorkbenchTheme } from "../settings/workbench-setting-definitions";
+import {
+  WORKBENCH_FONTS, WORKBENCH_THEMES, type WorkbenchFont, type WorkbenchTheme,
+} from "../settings/workbench-setting-definitions";
 import type { VisAudience } from "./vis-frame";
 
 export const VisVariantSchema = z.enum(["live", "start", "end"]);
@@ -20,6 +23,7 @@ export const VIS_AUDIENCE_PARAM = "wb-audience";
 /** Present on an agent's check page, which reports when it settles whoever it draws for. */
 export const VIS_CHECK_PARAM = "wb-check";
 export const VIS_THEME_PARAM = "wb-theme";
+export const VIS_FONT_PARAM = "wb-font";
 /** Changes with every render, so a frame reloads onto it. */
 export const VIS_REVISION_PARAM = "wb-r";
 /** The one story an agent's sheet frame draws. */
@@ -28,16 +32,19 @@ const MAX_FOCUS_LENGTH = 200;
 
 const DAEMON_PREFIX = "/daemon/vis/";
 const sessionIdSchema = z.uuid();
-const THEMES: Record<WorkbenchTheme, true> = { default: true, "magical-girl": true, winter: true };
 
-export function readVisFrameQuery(search: URLSearchParams): { audience: VisAudience; check: boolean; theme: WorkbenchTheme | null; focus: string | null } {
+export function readVisFrameQuery(search: URLSearchParams): {
+  audience: VisAudience; check: boolean; theme: WorkbenchTheme | null; font: WorkbenchFont; focus: string | null;
+} {
   const theme = search.get(VIS_THEME_PARAM);
+  const font = search.get(VIS_FONT_PARAM);
   const audience = search.get(VIS_AUDIENCE_PARAM) === "agent" ? "agent" : "user";
   const focus = search.get(VIS_FOCUS_PARAM);
   return {
     audience,
     check: audience === "agent" || search.has(VIS_CHECK_PARAM),
-    theme: theme !== null && Object.hasOwn(THEMES, theme) ? theme as WorkbenchTheme : null,
+    theme: WORKBENCH_THEMES.find(known => known === theme) ?? null,
+    font: WORKBENCH_FONTS.find(known => known === font) ?? "theme",
     focus: focus && focus.length <= MAX_FOCUS_LENGTH ? focus : null,
   };
 }

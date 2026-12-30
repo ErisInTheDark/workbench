@@ -1,6 +1,7 @@
 /*
  * Exports:
- * - WorkbenchTheme: available themes.
+ * - WORKBENCH_THEMES/WorkbenchTheme: available themes.
+ * - WORKBENCH_FONTS/WorkbenchFont: the app font: the theme's own, or one picked over every theme.
  * - WorkbenchThreadAnimationStyle: how streamed thread text, items and blocks animate in.
  * - WorkbenchAgentNamesPlacement: how prominently agents' names show.
  * - WorkbenchSidebarFolderHeader: how a closed sidebar folder's header draws.
@@ -17,7 +18,10 @@ import type { GitPeerSyncMode } from "../git/git-peer-contracts";
 import type { MarkTag } from "./mark-tags";
 import type { ThreadDetailHidden } from "./thread-details";
 
-export type WorkbenchTheme = "default" | "magical-girl" | "winter";
+export const WORKBENCH_THEMES = ["default", "magical-girl", "winter", "space", "clouds", "forest"] as const;
+export type WorkbenchTheme = typeof WORKBENCH_THEMES[number];
+export const WORKBENCH_FONTS = ["theme", "sans", "serif", "cute"] as const;
+export type WorkbenchFont = typeof WORKBENCH_FONTS[number];
 export type WorkbenchThreadAnimationStyle = "soft" | "calm" | "ink" | "pop" | "glide" | "glow" | "typewriter";
 export type WorkbenchAgentNamesPlacement = "prominent" | "tooltips";
 export type WorkbenchSidebarFolderHeader = "row" | "heading";
@@ -25,7 +29,7 @@ export type WorkbenchSidebarFolderHeader = "row" | "heading";
 export type WorkbenchConfirmHoldMode = "normal" | "short" | "modifier";
 export type WorkbenchEditorFontFamily = "sans" | "serif" | "mono";
 export type WorkbenchSettingKey =
-  | "theme" | "editorFontFamily" | "editorSpellCheck" | "composerSpellCheck"
+  | "theme" | "font" | "editorFontFamily" | "editorSpellCheck" | "composerSpellCheck"
   | "editorFontSize" | "gitPeerSyncMode"
   | "threadAnimationStyle" | "threadAnimationPerParagraph" | "threadCodeBlockWrap" | "threadCodeDetails"
   | "threadModeDenials" | "threadUnknownToolCalls" | "userName" | "markTags" | "threadDetailsHidden" | "agentNames"
@@ -33,7 +37,7 @@ export type WorkbenchSettingKey =
 
 const GLOBAL_ONLY_SETTING_KEYS = [
   "threadAnimationStyle", "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls", "threadDetailsHidden",
-  "agentNames", "sidebarFolderHeader", "confirmHolds",
+  "agentNames", "sidebarFolderHeader", "confirmHolds", "font",
 ] as const;
 /** Personal preferences that projects never override. */
 export type WorkbenchGlobalOnlySettingKey = typeof GLOBAL_ONLY_SETTING_KEYS[number];
@@ -51,6 +55,7 @@ export interface WorkbenchGlobalSettings {
   editorFontFamily: WorkbenchEditorFontFamily;
   editorFontSize: number;
   editorSpellCheck: boolean;
+  font: WorkbenchFont;
   gitPeerSyncMode: GitPeerSyncMode;
   /** Suggest-mode tags in keybind order: position 0 is Alt+1, position 9 is Alt+0. */
   markTags: readonly MarkTag[];
@@ -128,6 +133,15 @@ export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: Workbe
     ],
   },
   editorFontSize: { description: "Controls editor and thread text scale.", key: "editorFontSize", label: "Text size", type: "number" },
+  font: {
+    columns: "two", key: "font", label: "Font", type: "select",
+    options: [
+      { label: "Inherit from theme", value: "theme" },
+      { label: "Sans", value: "sans" },
+      { label: "Serif", value: "serif" },
+      { label: "Cute", value: "cute" },
+    ],
+  },
   markTags: {
     description: "Tags that underline words in suggest mode. Each one's number is its Alt shortcut; drag to reorder.",
     key: "markTags", label: "Mark tags", type: "markTags",
@@ -167,6 +181,9 @@ export const WORKBENCH_SETTING_DEFINITIONS: { [K in WorkbenchSettingKey]: Workbe
       { description: "Warm paper tones, calm and quiet.", label: "Default", value: "default" },
       { description: "Pink sparkles with soft, playful lettering.", label: "Magical girl mode", value: "magical-girl" },
       { description: "Snowy blues for day and night.", label: "Winter", value: "winter" },
+      { description: "Drifting nebulae, planets and asteroids; always dark.", label: "Space", value: "space" },
+      { description: "A cloud bank over a mirror flat; night in dark mode.", label: "Clouds", value: "clouds" },
+      { description: "Looking up through misty, swaying trees; fireflies at night.", label: "Forest", value: "forest" },
     ],
   },
 };

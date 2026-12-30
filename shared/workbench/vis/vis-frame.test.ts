@@ -1,4 +1,4 @@
-/* No production exports. Protect the vis frame bridge: the app's palette, injected control state, page-set controls and parent-synced controls, which frame messages become control changes (own focused frame, bounded id and JSON), frame heights, forwarded reference drags, when an agent's check page counts as settled, the control overrides a check page hands its frame, grade and layout requests between them (the page's reads and reports included), a sheet frame's focus, and how a sheet relays, sizes and settles its frames. */
+/* No production exports. Protect the vis frame bridge: the app's palette and font, injected control state, page-set controls and parent-synced controls, which frame messages become control changes (own focused frame, bounded id and JSON), frame heights, forwarded reference drags, when an agent's check page counts as settled, the control overrides a check page hands its frame, grade and layout requests between them (the page's reads and reports included), a sheet frame's focus, and how a sheet relays, sizes and settles its frames. */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
@@ -60,6 +60,7 @@ function bridge(
   const attributes: Record<string, string> = {};
   const documentElement = {
     setAttribute: (name: string, value: string) => { attributes[name] = value; },
+    removeAttribute: (name: string) => { delete attributes[name]; },
     getBoundingClientRect: () => ({ height: content?.height ?? 0 }),
   };
   const observers: Array<() => void> = [];
@@ -288,15 +289,31 @@ test("a check page hands its control overrides to its frame once loaded, and a p
   assert.deepEqual(plain.received, []);
 });
 
-test("a framed page paints in the app's palette from the start and follows the card's changes, never another window's", () => {
-  const { attributes, deliver, parent } = bridge({}, { theme: "magical-girl" });
+test("a framed page paints in the app's palette and font from the start and follows the card's changes, never another window's", () => {
+  const { attributes, deliver, parent } = bridge({}, { theme: "magical-girl", font: "serif" });
   assert.equal(attributes["data-workbench-theme"], "magical-girl");
-  deliver({}, visFrameThemeMessage("winter"));
+  assert.equal(attributes["data-workbench-font"], "serif");
+  deliver({}, visFrameThemeMessage("winter", "cute"));
   assert.equal(attributes["data-workbench-theme"], "magical-girl");
-  for (const theme of ["\"><script>", "", 1, "x".repeat(33)]) deliver(parent, { kind: "workbench-vis-theme", theme });
+  assert.equal(attributes["data-workbench-font"], "serif");
+  for (const value of ["\"><script>", "", 1, "x".repeat(33)]) deliver(parent, { kind: "workbench-vis-theme", theme: value, font: value });
   assert.equal(attributes["data-workbench-theme"], "magical-girl");
-  deliver(parent, visFrameThemeMessage("winter"));
+  assert.equal(attributes["data-workbench-font"], "serif");
+  deliver(parent, visFrameThemeMessage("winter", "cute"));
   assert.equal(attributes["data-workbench-theme"], "winter");
+  assert.equal(attributes["data-workbench-font"], "cute");
+  // A card from before fonts sends only the theme, which keeps the font.
+  deliver(parent, { kind: "workbench-vis-theme", theme: "forest" });
+  assert.equal(attributes["data-workbench-theme"], "forest");
+  assert.equal(attributes["data-workbench-font"], "cute");
+  deliver(parent, visFrameThemeMessage("forest", "theme"));
+  assert.equal(attributes["data-workbench-font"], undefined);
+});
+
+test("a framed page without a picked font inherits its theme's", () => {
+  const { attributes } = bridge({}, { theme: "space" });
+  assert.equal(attributes["data-workbench-theme"], "space");
+  assert.equal(attributes["data-workbench-font"], undefined);
 });
 
 test("a framed page starts from the injected control state, which cannot break out of its script", () => {

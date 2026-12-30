@@ -7,8 +7,9 @@
  *   live canvases are told to redraw on the page and later canvases stay there.
  */
 import frontendJavaScriptGeneration from "workbench-shared/frontend-generation";
+import type { AmbientCanvasSize } from "./ambient-scenes";
 import type AmbientCanvasScene from "./AmbientCanvasScene";
-import type { AmbientCanvasSettings, AmbientCanvasSize } from "./AmbientCanvasScene";
+import type { AmbientCanvasSettings } from "./AmbientCanvasScene";
 
 export type AmbientCanvasRenderer = Pick<AmbientCanvasScene, "dispose" | "resize" | "setColors" | "setMoving">;
 export type AmbientCanvasWorker = Pick<Worker, "postMessage" | "terminate"> & { onerror: ((event: ErrorEvent) => void) | null };

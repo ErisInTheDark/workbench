@@ -1,12 +1,14 @@
 /*
  * Exports:
- * - default AgentThreadViewer: show a chrome-free WB SQL thread view.
+ * - default AgentThreadViewer: show a chrome-free WB SQL thread view in the user's theme and font.
  */
 "use client";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useAppliedAppearance } from "../../../workbench/app/document-appearance";
 import StandaloneThreadController from "../../../workbench/transcript/StandaloneThreadController";
 import ThreadTextPresentationContext from "../ThreadTextPresentationContext";
+import { useSettings } from "../use-settings";
 import ThreadRenderSurface from "./ThreadRenderSurface";
 import { useWorkbenchWorkspace, WorkbenchDaemonAssetOriginContext } from "../WorkbenchWorkspaceContext";
 
@@ -63,6 +65,8 @@ export default function AgentThreadViewer({
 }: {
   initialThreadId?: string;
 }) {
+  const settings = useSettings();
+  useAppliedAppearance({ font: settings.get("font"), theme: settings.get("theme") });
   const [locationSearch, setLocationSearch] = useState("");
   const [locationPathname, setLocationPathname] = useState("");
 

@@ -171,11 +171,35 @@
   --font-serif-numerals: "Monaspace Xenon Numerals", var(--font-plain-numerals);
 }
 
-[data-workbench-theme-preview] {
+/*
+ * The font set in use: a theme's own (plain unless picked below), or the one `data-workbench-font` picks over every
+ * theme (Settings > Font). A preview box shows its own theme's set unless a font is picked on it. Theme picks only
+ * apply without a picked font, which also keeps their higher specificity from beating it.
+ */
+:root, [data-workbench-theme-preview], [data-workbench-font="sans"] {
   --font-sans: var(--font-plain-main);
   --font-caps: var(--font-plain-caps);
   --font-mono: var(--font-plain-mono);
   --font-numeric: var(--font-plain-numerals);
+}
+
+:is(:root[data-workbench-theme="magical-girl"], [data-workbench-theme-preview="magical-girl"]):not([data-workbench-font]),
+[data-workbench-font="cute"] {
+  --font-sans: var(--font-cute-main);
+  --font-caps: var(--font-cute-caps);
+  --font-mono: var(--font-cute-mono);
+  --font-numeric: var(--font-cute-numerals);
+}
+
+:is(
+  :root[data-workbench-theme="winter"], :root[data-workbench-theme="clouds"], :root[data-workbench-theme="forest"],
+  [data-workbench-theme-preview="winter"], [data-workbench-theme-preview="clouds"], [data-workbench-theme-preview="forest"]
+):not([data-workbench-font]),
+[data-workbench-font="serif"] {
+  --font-sans: var(--font-serif-main);
+  --font-caps: var(--font-serif-caps);
+  --font-mono: var(--font-serif-mono);
+  --font-numeric: var(--font-serif-numerals);
 }
 
 /* Replaces Tailwind's `uppercase`, so every all-caps label takes the theme's caps font. */
@@ -203,10 +227,6 @@
   --edge-fade: color-mix(in srgb, var(--accent) 15%, transparent);
   --attention: #9f246f;
   --attention-soft: color-mix(in srgb, #ffb7e5 32%, transparent);
-  --font-sans: var(--font-cute-main);
-  --font-caps: var(--font-cute-caps);
-  --font-mono: var(--font-cute-mono);
-  --font-numeric: var(--font-cute-numerals);
 }
 
 :root[data-workbench-theme="winter"], [data-workbench-theme-preview="winter"] {
@@ -295,5 +315,106 @@
     --edge-fade: color-mix(in srgb, var(--accent) 18%, transparent);
     --attention: #dceeff;
     --attention-soft: color-mix(in srgb, #9bcaff 22%, transparent);
+  }
+}
+
+/*
+ * Scene themes draw a full-screen ambient shader (ambient-scenes.ts) reading their `--ambient-*` colours. They follow
+ * the default dark block, which they must override.
+ * Space is always dark: its own scheme overrides the system's, and Tailwind's `dark:` variant follows it (tailwind.css).
+ */
+:root[data-workbench-theme="space"], [data-workbench-theme-preview="space"] {
+  color-scheme: dark;
+  --bg: #0b0a14;
+  --bg-soft: rgba(169, 147, 255, 0.1);
+  --text: #ebe7f7;
+  --oklch-text-lightness: 74%;
+  --muted-strength: 66%;
+  --accent: #a993ff;
+  --accent-soft: #a993ff44;
+  --danger: #ff7fa6;
+  --explorer-change-add: #6fd8b8;
+  --explorer-change-del: #ff94b6;
+  --success: #85f0cf;
+  --shadow: rgba(0, 0, 0, 0.45);
+  --selection: #a993ff44;
+  --app-bg-solid: var(--bg);
+  --recess-shade: 25%;
+  --app-bg-image: var(--bg);
+  --edge-fade: color-mix(in srgb, var(--accent) 16%, transparent);
+  --attention: #e3dbff;
+  --attention-soft: color-mix(in srgb, var(--accent) 20%, transparent);
+  --thread-attention: oklch(87.9% 0.169 91.605);
+  --thread-attention-secondary: oklch(81.1% 0.111 293.571);
+  --ambient-deep: #0b0a14;
+  --ambient-nebula-a: #36245f;
+  --ambient-nebula-b: #173f5e;
+  --ambient-nebula-c: #5c2b57;
+  --ambient-star: #d9d4f2;
+  --ambient-body-light: #75699a;
+  --ambient-body-shade: #16132a;
+}
+
+/*
+ * Clouds and forest colours use `light-dark()`, so one block serves both schemes and a box forced to one
+ * `color-scheme` shows that scheme's scene.
+ */
+:root[data-workbench-theme="clouds"], [data-workbench-theme-preview="clouds"] {
+  --bg: light-dark(#edf1f4, #0b1019);
+  --bg-soft: light-dark(rgba(60, 111, 154, 0.1), rgba(143, 182, 224, 0.1));
+  --text: light-dark(#1d2530, #e6edf6);
+  --accent: light-dark(#3c6f9a, #8fb6e0);
+  --accent-soft: light-dark(#3c6f9a44, #8fb6e044);
+  --danger: light-dark(#a3434f, #ff8a96);
+  --explorer-change-add: light-dark(#36866d, #73d4b5);
+  --explorer-change-del: light-dark(#bb6a76, #ff9aa6);
+  --success: light-dark(#2a7a62, #86eccd);
+  --shadow: light-dark(rgba(29, 37, 48, 0.12), rgba(0, 0, 0, 0.45));
+  --selection: light-dark(#3c6f9a40, #8fb6e040);
+  --app-bg-solid: var(--bg);
+  --app-bg-image: var(--bg);
+  --edge-fade: color-mix(in srgb, var(--accent) 16%, transparent);
+  --attention: light-dark(#2f5d84, #dcebfb);
+  --attention-soft: color-mix(in srgb, var(--accent) 20%, transparent);
+  --ambient-zenith: light-dark(#6aa6e2, #070b14);
+  --ambient-horizon: light-dark(#d4ecf6, #1d2840);
+  --ambient-cloud-lit: light-dark(#ffffff, #56658a);
+  --ambient-cloud-shade: light-dark(#aab3d8, #222c45);
+  --ambient-ground: light-dark(#8fc2e2, #0b1220);
+  --ambient-glow: light-dark(#fff6e0, #c9d3e3);
+  --ambient-star: light-dark(#ffffff, #c4cee0);
+}
+
+:root[data-workbench-theme="forest"], [data-workbench-theme-preview="forest"] {
+  --bg: light-dark(#e8f1e2, #0a130c);
+  --bg-soft: light-dark(rgba(63, 122, 74, 0.1), rgba(143, 207, 152, 0.1));
+  --text: light-dark(#18251a, #e2efe0);
+  --accent: light-dark(#3f7a4a, #8fcf98);
+  --accent-soft: light-dark(#3f7a4a44, #8fcf9844);
+  --danger: light-dark(#a0443f, #ff8f86);
+  --explorer-change-add: light-dark(#3a8455, #7bd99a);
+  --explorer-change-del: light-dark(#b86a5e, #ff9f8f);
+  --success: light-dark(#2d7a4c, #8debb0);
+  --shadow: light-dark(rgba(27, 36, 25, 0.12), rgba(0, 0, 0, 0.45));
+  --selection: light-dark(#3f7a4a40, #8fcf9840);
+  --app-bg-solid: var(--bg);
+  --app-bg-image: var(--bg);
+  --edge-fade: color-mix(in srgb, var(--accent) 16%, transparent);
+  --attention: light-dark(#36683f, #dff3e1);
+  --attention-soft: color-mix(in srgb, var(--accent) 20%, transparent);
+  /* One ramp the whole scene paints from: deep shade, foliage, sunlight, glowing mist. */
+  --ambient-shadow: light-dark(#4f7f6c, #04100c);
+  --ambient-mid: light-dark(#95c287, #0f2719);
+  --ambient-light: light-dark(#cfe7a4, #284a2a);
+  --ambient-glow: light-dark(#f6fade, #4f7148);
+  --ambient-moss: light-dark(#8fbf5e, #2c4f20);
+  --ambient-firefly: light-dark(#f4e8a4, #e8dc8a);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-workbench-theme="clouds"], [data-workbench-theme-preview="clouds"],
+  :root[data-workbench-theme="forest"], [data-workbench-theme-preview="forest"] {
+    --oklch-text-lightness: 74%;
+    --muted-strength: 66%;
   }
 }

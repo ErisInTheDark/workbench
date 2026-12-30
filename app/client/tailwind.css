@@ -17,6 +17,15 @@
     @slot;
   }
 }
+/* Space is always dark (theme.css), so `dark:` styles follow it as well as the system scheme. */
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    @slot;
+  }
+  &:where(:root[data-workbench-theme="space"] *, [data-workbench-theme-preview="space"], [data-workbench-theme-preview="space"] *) {
+    @slot;
+  }
+}
 @custom-variant code-wrap (&:where([data-thread-codeblock-wrap=true] *));
 @custom-variant thread-rows (& > li[data-thread-status-tone]);
 /* Hosts mark themselves: a `:has()` here made every DOM insertion near a hold control (streaming rows) restyle ~3ms. */

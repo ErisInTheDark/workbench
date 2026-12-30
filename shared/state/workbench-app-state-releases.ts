@@ -57,6 +57,7 @@ const appStateReleases = Object.freeze({
   viewDocks: release(47, "20661a889981e8655518f9585608c40d83ac60ea6a0a1183bd1dbd442fa811d3"),
   retiredThreadDocks: release(48, "862d92bf90ee55be4c009e50470b318eca9c789acbf75223e68e9d7ee1d28834"),
   foldedProjectFolders: release(49, "9f739262fa841d337e68e0fb65dcba7ba2a27981973fc2b37bad9e73a3534fd6"),
+  font: release(50, "f5f312cf883a1fa4e739d739bb18d27e98d271522ede1bc6055690f4449d4cd9"),
 });
 
 export default appStateReleases;

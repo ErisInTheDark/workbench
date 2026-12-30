@@ -45,8 +45,9 @@ import {
 import { dialogButtonClassName } from "../workbench-dialog-styles";
 import { BookBookmarkIcon } from "../workbench-icons";
 
+/* Sans is always the plain sans, whatever font the theme or app uses. */
 const EDITOR_FONT_CLASS_NAMES: Record<WorkbenchEditorFontFamily, string> = {
-  mono: "font-mono", sans: "font-sans", serif: "font-serif",
+  mono: "font-mono", sans: "font-[family-name:var(--font-plain-main)]", serif: "font-serif",
 };
 
 /** Typography of rendered markdown, shared by the editor and the suggestion originals shown beside it. */

@@ -53,7 +53,6 @@ async function start() {
             stylesheet: stylesheetGeneration,
           },
   });
-    document.documentElement.dataset.workbenchTheme = "default";
     window.addEventListener("pagehide", () => {
       app.dispose();
       logForwarder.dispose();

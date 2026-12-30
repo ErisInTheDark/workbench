@@ -4,7 +4,7 @@
  * - VIS_FRAME_SANDBOX/VIS_STANDALONE_SANDBOX: frame sandboxes for served pages (same-origin only with the vis origin,
  *   never the app's) and for standalone documents (opaque).
  * - frameVisDocument: prepend the `window.wb` bridge, seeded with the file's synced control state, the app's palette and
- *   who it draws for (VisAudience), the one story a sheet frame focuses, whether it reports settling for a check, its
+ *   font, who it draws for (VisAudience), the one story a sheet frame focuses, whether it reports settling for a check, its
  *   answer to a check page's layout request (its stories, the control ids it read and what it reported through
  *   `wb.report`), and the `grader` hook answering a grade request (null without one), to a rendered vis document;
  *   standalone pages also get a no-network policy.
@@ -21,7 +21,7 @@
  * - VIS_FRAME_LAYOUT_REQUEST_KIND/VIS_FRAME_LAYOUT_REPORT_KIND: the check page's layout request and the frame's answer.
  * - VIS_FRAME_QUIET_MS: how long an agent's check frame must stay unchanged after load to count as settled.
  * - visFrameControlsMessage: the card's message relaying the file's control state into a running frame.
- * - visFrameThemeMessage: the card's message repainting a running frame in the app's palette.
+ * - visFrameThemeMessage: the card's message repainting a running frame in the app's palette and font.
  * - acceptVisFrameControl: the control change a frame message may forward to Workbench, or null.
  * - readVisFrameHeight: the clamped content height a frame message reports, or null.
  * - VisReferenceDrag/VisReferenceDragPhase/readVisFrameReferenceDrag/VIS_REFERENCE_DRAG_THRESHOLD_PX: one phase of a story or
@@ -29,7 +29,7 @@
  *   leave a cross-origin frame.
  * - VIS_FRAME_MIN_HEIGHT/VIS_FRAME_MAX_HEIGHT: bounds of a reported frame height, in CSS pixels.
  */
-import type { WorkbenchTheme } from "../settings/workbench-setting-definitions";
+import type { WorkbenchFont, WorkbenchTheme } from "../settings/workbench-setting-definitions";
 import {
   VIS_MAX_CONTROL_ID_LENGTH, VIS_MAX_CONTROL_VALUE_LENGTH, VIS_STORY_VIEW_PREFIX, VisReferenceKindSchema, type VisControls, type VisReference,
 } from "./vis-contract";
@@ -145,9 +145,17 @@ const LAYOUT_SCRIPT = `function layout(){var stories=[];var nodes=document.query
 const REPORT_SCRIPT = `var errors=[];function reportProblem(message){var text=String(message).slice(0,${VIS_MAX_REPORT_LENGTH});`
   + `if(text&&errors.length<${VIS_MAX_REPORTS}&&errors.indexOf(text)<0)errors.push(text);}`;
 
-const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, audience: VisAudience, check: boolean, focus: string | null) => `<script>(function(){function post(m){parent.postMessage(m,"*");}`
-  + `var root=document.documentElement;function theme(name){if(root&&typeof name==="string"&&/^[a-z-]{1,32}$/.test(name))root.setAttribute("data-workbench-theme",name);}`
-  + `theme(${JSON.stringify(theme)});`
+/**
+ * The page's palette and font: an unknown theme keeps the current one; font "theme" (or null) inherits the theme's, and
+ * a message without one (from a card predating fonts) keeps the current font.
+ */
+const APPEARANCE_SCRIPT = `var root=document.documentElement;function appearance(name,font){if(!root)return;`
+  + `if(typeof name==="string"&&/^[a-z-]{1,32}$/.test(name))root.setAttribute("data-workbench-theme",name);`
+  + `if(font==="theme"||font===null)root.removeAttribute("data-workbench-font");`
+  + `else if(typeof font==="string"&&/^[a-z]{1,16}$/.test(font))root.setAttribute("data-workbench-font",font);}`;
+
+const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, font: WorkbenchFont, audience: VisAudience, check: boolean, focus: string | null) => `<script>(function(){function post(m){parent.postMessage(m,"*");}`
+  + `${APPEARANCE_SCRIPT}appearance(${JSON.stringify(theme)},${JSON.stringify(font)});`
   + `var has=Object.prototype.hasOwnProperty;var values=${initial};var listeners=[];var read=Object.create(null);`
   + `function notify(){listeners.slice().forEach(function(listener){listener();});}`
   + `function peek(id){return has.call(values,id)?values[id]:undefined;}`
@@ -167,7 +175,7 @@ const BRIDGE_SCRIPT = (initial: string, theme: WorkbenchTheme | null, audience: 
   + `grader:function(next){grader=typeof next==="function"?next:null;},dragReference:dragReference,report:reportProblem,`
   + `whenSized:function(run){if(typeof run==="function"){waiting.push(run);release();}}});`
   + `window.addEventListener("message",function(event){var data=event.data;if(event.source!==parent||!data)return;`
-  + `if(data.kind==="${THEME_KIND}"){theme(data.theme);return;}`
+  + `if(data.kind==="${THEME_KIND}"){appearance(data.theme,data.font);return;}`
   + `if(data.kind==="${VIS_FRAME_LAYOUT_REQUEST_KIND}"){var page={stories:[],read:Object.keys(read),errors:errors.slice()};try{page=layout();}catch(error){}`
   + `post({kind:"${VIS_FRAME_LAYOUT_REPORT_KIND}",page:page});return;}`
   + `if(data.kind==="${VIS_FRAME_GRADE_REQUEST_KIND}"){if(!grader){post({kind:"${VIS_FRAME_GRADE_REPORT_KIND}",report:null});return;}`
@@ -202,15 +210,16 @@ export type VisAudience = "user" | "agent";
 
 /**
  * The policy and bridge must come before anything the document runs, but after a doctype, which must stay first.
- * `theme` paints the page in the app's palette from its first frame; without one the page keeps the default palette.
+ * `theme` and `font` paint the page in the app's palette and font from its first frame; without a theme the page keeps
+ * the default palette.
  * `check` makes the page report when it settles, for an agent's headless check; agent pages always do.
  * Served pages take their policy from the response header instead, which a meta policy could only narrow.
  */
-export function frameVisDocument(document: string, controls: VisControls, { audience = "user", check = audience === "agent", focus = null, served = false, theme = null }: {
-  audience?: VisAudience; check?: boolean; focus?: string | null; served?: boolean; theme?: WorkbenchTheme | null;
+export function frameVisDocument(document: string, controls: VisControls, { audience = "user", check = audience === "agent", focus = null, font = "theme", served = false, theme = null }: {
+  audience?: VisAudience; check?: boolean; focus?: string | null; font?: WorkbenchFont; served?: boolean; theme?: WorkbenchTheme | null;
 } = {}) {
   const doctype = /^\s*<!doctype[^>]*>/iu.exec(document);
-  const head = `${served ? "" : STANDALONE_CONTENT_POLICY}${BRIDGE_SCRIPT(controlsLiteral(controls), theme, audience, check, focus)}`;
+  const head = `${served ? "" : STANDALONE_CONTENT_POLICY}${BRIDGE_SCRIPT(controlsLiteral(controls), theme, font, audience, check, focus)}`;
   return doctype ? `${doctype[0]}${head}${document.slice(doctype[0].length)}` : `${head}${document}`;
 }
 
@@ -303,9 +312,9 @@ export function visFrameControlsMessage(controls: VisControls) {
   return { kind: CONTROLS_KIND, controls };
 }
 
-/** Repaints a running page in the app's new palette without reloading it. */
-export function visFrameThemeMessage(theme: WorkbenchTheme) {
-  return { kind: THEME_KIND, theme };
+/** Repaints a running page in the app's new palette and font without reloading it. */
+export function visFrameThemeMessage(theme: WorkbenchTheme, font: WorkbenchFont) {
+  return { kind: THEME_KIND, theme, font };
 }
 
 function messageOf(data: unknown, kind: string): Record<string, unknown> | null {

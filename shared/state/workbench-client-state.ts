@@ -1,7 +1,6 @@
 /*
  * Exports:
  * - WorkbenchHarnessValue: provider identity.
- * - WorkbenchThemeValue: theme choices.
  * - WorkbenchEditorFontFamilyValue: editor font choices.
  * - WorkbenchFileOpenBehaviorValue: legacy single file opening policy, read only as a per-kind fallback.
  * - WorkbenchViewableFileOpenValue/WorkbenchOtherFileOpenValue: per-file-kind open destinations.
@@ -44,8 +43,8 @@ import type { WorkbenchThreadComposerAttachmentDraft } from "../types.ts";
 import { z } from "workbench-shared/schema";
 import { GitPeerSyncModeSchema, type GitPeerSyncMode } from "../workbench/git/git-peer-contracts";
 import {
-  USER_NAME_MAX_LENGTH, type WorkbenchAgentNamesPlacement, type WorkbenchConfirmHoldMode, type WorkbenchSidebarFolderHeader,
-  type WorkbenchThreadAnimationStyle,
+  USER_NAME_MAX_LENGTH, WORKBENCH_FONTS, WORKBENCH_THEMES, type WorkbenchAgentNamesPlacement, type WorkbenchConfirmHoldMode,
+  type WorkbenchFont, type WorkbenchSidebarFolderHeader, type WorkbenchTheme, type WorkbenchThreadAnimationStyle,
 } from "../workbench/settings/workbench-setting-definitions.ts";
 import {
   MARK_TAG_COLORS,
@@ -80,7 +79,6 @@ export type WorkbenchProjectRemap = z.infer<typeof WorkbenchProjectRemapSchema>;
 
 export type { ProviderKey as WorkbenchHarnessValue } from "../workbench/provider/provider-key.ts";
 import type { ProviderKey as WorkbenchHarnessValue } from "../workbench/provider/provider-key.ts";
-export type WorkbenchThemeValue = "default" | "magical-girl" | "winter";
 export type WorkbenchEditorFontFamilyValue = "mono" | "sans" | "serif";
 export type WorkbenchFileOpenBehaviorValue = "vscode" | "workbench" | "workbench-or-vscode";
 export type WorkbenchViewableFileOpenValue = "vscode" | "workbench";
@@ -117,7 +115,8 @@ export type WorkbenchGlobalPreference =
   | { key: "openOtherFilesWith"; value: WorkbenchOtherFileOpenValue }
   | { key: "gitPeerSyncMode"; value: GitPeerSyncMode }
   | { key: "harness"; value: WorkbenchHarnessValue }
-  | { key: "theme"; value: WorkbenchThemeValue }
+  | { key: "theme"; value: WorkbenchTheme }
+  | { key: "font"; value: WorkbenchFont }
   | { key: "transcriptProjectionMode"; value: WorkbenchTranscriptModeValue }
   | { key: "userName"; value: string }
   | { key: "markTags"; value: readonly MarkTag[] }
@@ -137,7 +136,7 @@ export type WorkbenchProjectPreference =
   | { enabled: boolean; key: "openMarkdownFilesWith" | "openSvgFilesWith"; value: WorkbenchViewableFileOpenValue }
   | { enabled: boolean; key: "openOtherFilesWith"; value: WorkbenchOtherFileOpenValue }
   | { enabled: boolean; key: "gitPeerSyncMode"; value: GitPeerSyncMode }
-  | { enabled: boolean; key: "theme"; value: WorkbenchThemeValue }
+  | { enabled: boolean; key: "theme"; value: WorkbenchTheme }
   | { enabled: boolean; key: "userName"; value: string };
 
 /** Logical projects also override list-valued settings, which the older daemon-scoped project rows never stored. */
@@ -326,7 +325,8 @@ const GlobalPreferenceSchema = z.union([
   z.object({ key: z.literal("openOtherFilesWith"), value: OtherFileOpenSchema }),
   z.object({ key: z.literal("gitPeerSyncMode"), value: GitPeerSyncModeSchema }),
   z.object({ key: z.literal("harness"), value: ProviderKeySchema }),
-  z.object({ key: z.literal("theme"), value: z.enum(["default", "magical-girl", "winter"]) }),
+  z.object({ key: z.literal("theme"), value: z.enum(WORKBENCH_THEMES) }),
+  z.object({ key: z.literal("font"), value: z.enum(WORKBENCH_FONTS) }),
   z.object({ key: z.literal("transcriptProjectionMode"), value: z.enum(["compare", "json", "sqlite"]) }),
   z.object({ key: z.literal("userName"), value: UserNameSchema }),
   z.object({ key: z.literal("markTags"), value: MarkTagsSchema }),
@@ -348,7 +348,7 @@ const ProjectPreferenceSchema = z.union([
   z.object({ enabled: z.boolean(), key: z.enum(["openMarkdownFilesWith", "openSvgFilesWith"]), value: ViewableFileOpenSchema }),
   z.object({ enabled: z.boolean(), key: z.literal("openOtherFilesWith"), value: OtherFileOpenSchema }),
   z.object({ enabled: z.boolean(), key: z.literal("gitPeerSyncMode"), value: GitPeerSyncModeSchema }),
-  z.object({ enabled: z.boolean(), key: z.literal("theme"), value: z.enum(["default", "magical-girl", "winter"]) }),
+  z.object({ enabled: z.boolean(), key: z.literal("theme"), value: z.enum(WORKBENCH_THEMES) }),
   z.object({ enabled: z.boolean(), key: z.literal("userName"), value: UserNameSchema }),
 ]);
 const LogicalProjectPreferenceSchema = z.union([
@@ -453,7 +453,7 @@ export const WorkbenchClientStateIdentitySchema = z.discriminatedUnion("kind", [
     "reactDevelopmentMode", "reloadNecessaryOpen", "showUnopenableFiles", "sidebarCollapsed",
     "threadCodeBlockWrap", "threadCodeDetails", "threadGitArcProposalsOpen", "threadVisOpen", "voiceInputEnabled",
     "editorFontFamily", "appPort", "editorFontSize", "projectTimeGroupCount", "fileOpenBehavior",
-    "harness", "theme", "transcriptProjectionMode", "gitPeerSyncMode",
+    "harness", "theme", "font", "transcriptProjectionMode", "gitPeerSyncMode",
     "openMarkdownFilesWith", "openSvgFilesWith", "openOtherFilesWith", "userName", "markTags", "threadAnimationStyle",
     "threadAnimationPerParagraph", "threadModeDenials", "threadUnknownToolCalls", "composerLimitsDetailed",
     "statsPricing", "statsRange", "userAway", "threadDetailsHidden", "agentNames", "sidebarFolderHeader", "confirmHolds",

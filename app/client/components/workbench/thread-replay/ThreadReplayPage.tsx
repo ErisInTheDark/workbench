@@ -13,6 +13,7 @@ import {
 } from "workbench-shared/workbench/database/transcript/workbench-transcript-contract";
 import { DaemonIdSchema, ThreadReferenceSchema, WorkbenchThreadIdSchema } from "workbench-shared/workbench/identity";
 import { WorkbenchClient, type MountedWorkbenchClient } from "../../../WorkbenchClient";
+import { useAppliedAppearance } from "../../../workbench/app/document-appearance";
 import WorkbenchAppRpcClient from "../../../workbench/app/WorkbenchAppRpcClient";
 import WorkbenchAppRpcContext from "../../../workbench/app/WorkbenchAppRpcContext";
 import { WorkbenchNetworkClientContext } from "../../../workbench/app/WorkbenchNetworkClient";
@@ -206,13 +207,10 @@ function ReplayProviders({ children, mount }: { children: ReactNode; mount: Repl
 export default function ThreadReplayPage({ threadId }: { threadId: string }) {
   const live = useContext(WorkbenchWorkspaceContext);
   const settings = useWorkbenchClientStateController();
-  const theme = useSettings().get("theme");
+  const appSettings = useSettings();
+  useAppliedAppearance({ font: appSettings.get("font"), theme: appSettings.get("theme") });
   const [mount, setMount] = useState<ReplayMount | null>(null);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    document.documentElement.dataset.workbenchTheme = theme;
-  }, [theme]);
 
   useEffect(() => {
     if (!live) return;

@@ -1,11 +1,12 @@
 /*
  * Exports:
- * - default WorkbenchThemeSetting: theme row whose opener and drag-menu rows show each theme live: its colours, fonts and ambient canvas.
+ * - default WorkbenchThemeSetting: theme row whose opener and drag-menu rows show each theme live: its colours, ambient
+ *   canvas, and the font it would show in (its own, or the one picked over every theme).
  */
 "use client";
 
 import type { LogicalProjectId } from "workbench-shared/workbench/identity";
-import type { WorkbenchTheme } from "workbench-shared/workbench/settings/workbench-setting-definitions";
+import type { WorkbenchFont, WorkbenchTheme } from "workbench-shared/workbench/settings/workbench-setting-definitions";
 import { WORKBENCH_SETTING_DEFINITIONS } from "../../workbench/state/workbench-settings";
 import IconButton from "../ui/IconButton";
 import PressDragMenu from "../ui/PressDragMenu";
@@ -16,10 +17,10 @@ import { ChevronDownIcon, ResetIcon } from "./workbench-icons";
 const definition = WORKBENCH_SETTING_DEFINITIONS.theme;
 
 /** The opener and every menu row render this same card; it covers its row, so menu highlight shows as a brightness lift. */
-function ThemeCard({ theme, selected }: { theme: WorkbenchTheme; selected: boolean }) {
+function ThemeCard({ font, theme, selected }: { font: WorkbenchFont; theme: WorkbenchTheme; selected: boolean }) {
   const option = definition.options?.find(candidate => candidate.value === theme);
   const ambient = getAmbientCanvasVariant(theme);
-  return <span data-workbench-theme-preview={theme} className={`
+  return <span data-workbench-theme-preview={theme} data-workbench-font={font === "theme" ? undefined : font} className={`
     relative isolate flex min-h-[4.75rem] w-[23rem] max-w-full flex-col justify-center overflow-hidden rounded-xl
     [background:var(--app-bg-image)] px-3.5 py-3 text-left font-[family-name:var(--font-sans)] text-text transition
     [[data-highlighted]_&]:brightness-105
@@ -40,6 +41,7 @@ export default function WorkbenchThemeSetting({ logicalProjectId, onError }: {
   const settings = useSettings(logicalProjectId);
   const report = (error: Error) => onError(error.message);
   const value = settings.get("theme");
+  const font = settings.get("font");
   const current = definition.options?.find(option => option.value === value);
   return <section className="relative flex min-w-0 flex-col items-start gap-2 py-3">
     <h3 className="m-0 text-sm font-semibold text-text">{definition.label}</h3>
@@ -53,7 +55,7 @@ export default function WorkbenchThemeSetting({ logicalProjectId, onError }: {
       items={(definition.options ?? []).map(option => ({
         id: option.value,
         checked: option.value === value,
-        content: <ThemeCard theme={option.value} selected={option.value === value} />,
+        content: <ThemeCard font={font} theme={option.value} selected={option.value === value} />,
       }))}
       onSelect={id => {
         const option = definition.options?.find(item => item.value === id);
@@ -61,7 +63,7 @@ export default function WorkbenchThemeSetting({ logicalProjectId, onError }: {
       }}
     >
       <span className="flex min-w-0 items-center gap-1">
-        <ThemeCard theme={value} selected />
+        <ThemeCard font={font} theme={value} selected />
         <ChevronDownIcon size={16} className="shrink-0 text-fg/muted" />
       </span>
     </PressDragMenu>

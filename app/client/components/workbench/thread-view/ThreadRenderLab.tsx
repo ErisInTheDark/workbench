@@ -18,8 +18,10 @@ import ThreadTextPresentationContext from "../ThreadTextPresentationContext";
 import ThreadItemActionsContext, { readOnlyThreadItemActions } from "./ThreadItemActionsContext";
 import ThreadAnimationStyleContext from "./ThreadAnimationStyleContext";
 import { THREAD_ANIMATION_STYLES } from "../../../workbench/thread/thread-animation-styles";
+import { useAppliedAppearance } from "../../../workbench/app/document-appearance";
 import {
   WORKBENCH_SETTING_DEFINITIONS,
+  type WorkbenchTheme,
   type WorkbenchThreadAnimationStyle,
 } from "workbench-shared/workbench/settings/workbench-setting-definitions";
 
@@ -39,7 +41,7 @@ export default function ThreadRenderLab() {
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState(640);
   const [fontSize, setFontSize] = useState(1);
-  const [theme, setTheme] = useState("default");
+  const [theme, setTheme] = useState<WorkbenchTheme>("default");
   const [controlsVisible, setControlsVisible] = useState(true);
   const [animationStyle, setAnimationStyle] = useState<WorkbenchThreadAnimationStyle>("soft");
   const [perParagraph, setPerParagraph] = useState(false);
@@ -52,15 +54,7 @@ export default function ThreadRenderLab() {
   const [streamText, setStreamText] = useState("");
   const [appendText, setAppendText] = useState(true);
   useEffect(() => () => textOwner.dispose(), [textOwner]);
-  useEffect(() => {
-    const root = document.documentElement;
-    const previous = root.dataset.workbenchTheme;
-    root.dataset.workbenchTheme = theme;
-    return () => {
-      if (previous === undefined) delete root.dataset.workbenchTheme;
-      else root.dataset.workbenchTheme = previous;
-    };
-  }, [theme]);
+  useAppliedAppearance({ font: "theme", theme });
   const thread = withThreadRenderStatus(fixture.thread, status);
   const source = { kind: fixture.projection ? "sqlite" as const : "json" as const, sourceKey: "render-lab" };
 
@@ -128,8 +122,10 @@ export default function ThreadRenderLab() {
           <label className="text-sm">Width px (0 = available)<input aria-label="Preview width" className={`${inputClass} block w-24`} type="number" min={0} max={3840} value={width} onChange={event => setWidth(Math.max(0, event.target.valueAsNumber || 0))} /></label>
           <label className="text-sm">Height px<input aria-label="Preview height" className={`${inputClass} block w-24`} type="number" min={120} max={2160} value={height} onChange={event => setHeight(Math.max(120, event.target.valueAsNumber || 120))} /></label>
           <label className="text-sm">Font rem<input aria-label="Preview font size" className={`${inputClass} block w-24`} type="number" min={0.5} max={3} step={0.1} value={fontSize} onChange={event => setFontSize(Math.max(0.5, event.target.valueAsNumber || 1))} /></label>
-          <label className="text-sm">Palette<select aria-label="Preview palette" className={`${inputClass} block`} value={theme} onChange={event => setTheme(event.target.value)}>
-            <option value="default">Default</option><option value="magical-girl">Magical girl</option><option value="winter">Winter</option>
+          <label className="text-sm">Palette<select aria-label="Preview palette" className={`${inputClass} block`} value={theme}
+            onChange={event => setTheme(current => WORKBENCH_SETTING_DEFINITIONS.theme.options
+              ?.find(option => option.value === event.target.value)?.value ?? current)}>
+            {WORKBENCH_SETTING_DEFINITIONS.theme.options?.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select></label>
           <label className="text-sm">Animation<select aria-label="Preview animation style" className={`${inputClass} block`} value={animationStyle}
             onChange={event => setAnimationStyle(current => WORKBENCH_SETTING_DEFINITIONS.threadAnimationStyle.options

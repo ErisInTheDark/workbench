@@ -3,7 +3,7 @@
  * - default ThreadVisFrame: load an agent-authored page from the vis origin in a sandboxed frame: it runs its scripts and
  *   reaches its own origin (storage, its project's files) but never the app's or the internet; a standalone document
  *   (such as a code block preview) runs opaque with no network instead. Its `window.wb` bridge
- *   starts from the file's stored control state, painted in the app's theme; the frame takes the height its page reports,
+ *   starts from the file's stored control state, painted in the app's theme and font; the frame takes the height its page reports,
  *   follows control state set elsewhere, and forwards its own control changes to `onControl` only while focused or hovered. With
  *   `referenceDrags`, story and question titles dragged out of the page follow the app's drag into text fields.
  *   Fullscreen lifts it over the whole page, with a close button, without reloading its page.
@@ -16,8 +16,8 @@ import {
   acceptVisFrameControl, frameVisDocument, readVisFrameHeight, readVisFrameReferenceDrag, VIS_FRAME_SANDBOX, VIS_STANDALONE_SANDBOX,
   visFrameControlsMessage, visFrameThemeMessage, type VisReferenceDrag,
 } from "workbench-shared/workbench/vis/vis-frame";
-import { VIS_THEME_PARAM } from "workbench-shared/workbench/vis/vis-url";
-import useDocumentTheme from "../../../workbench/app/use-document-theme";
+import { VIS_FONT_PARAM, VIS_THEME_PARAM } from "workbench-shared/workbench/vis/vis-url";
+import { useDocumentAppearance } from "../../../workbench/app/document-appearance";
 import { WORKBENCH_COMPOSER_TEXT_DROP_TARGET_ID } from "../../../workbench/layout/workbench-drag";
 import type { WorkbenchForwardedDrag } from "../../../workbench/layout/WorkbenchDragController";
 import { useWorkbenchDrag } from "../drag/workbench-drag-context";
@@ -90,40 +90,42 @@ export default function ThreadVisFrame({
   const current = { ...controls, ...Object.fromEntries(pendingRef.current) };
   const currentRef = useRef(current);
   currentRef.current = current;
-  const theme = useDocumentTheme();
-  const themeRef = useRef(theme);
-  themeRef.current = theme;
-  // State and palette are seeded once per page; later changes reach the running page as messages, so they never reload it.
+  const { font, theme } = useDocumentAppearance();
+  const appearanceRef = useRef({ font, theme });
+  appearanceRef.current = { font, theme };
+  // State, palette and font are seeded once per page; later changes reach the running page as messages, so they never
+  // reload it.
   const pageKey = "src" in page ? `src:${page.src}` : `document:${page.document}`;
   const source = useMemo(() => {
     if ("document" in page) {
       return {
-        src: undefined, srcDoc: frameVisDocument(page.document, currentRef.current, { theme: themeRef.current }),
+        src: undefined, srcDoc: frameVisDocument(page.document, currentRef.current, appearanceRef.current),
         sandbox: VIS_STANDALONE_SANDBOX, origin: "*",
       };
     }
     const url = new URL(page.src);
-    url.searchParams.set(VIS_THEME_PARAM, themeRef.current);
+    url.searchParams.set(VIS_THEME_PARAM, appearanceRef.current.theme);
+    url.searchParams.set(VIS_FONT_PARAM, appearanceRef.current.font);
     return { src: url.href, srcDoc: undefined, sandbox: VIS_FRAME_SANDBOX, origin: url.origin };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `pageKey` is the page's meaning; its identity is noise.
   }, [pageKey]);
   const originRef = useRef(source.origin);
   originRef.current = source.origin;
   useEffect(() => {
-    postToFrame(frameRef.current, visFrameThemeMessage(theme), originRef.current);
-  }, [theme]);
+    postToFrame(frameRef.current, visFrameThemeMessage(theme, font), originRef.current);
+  }, [font, theme]);
   /** Null until the page first reports its height. */
   const [height, setHeight] = useState<number | null>(null);
   useEffect(() => {
     postToFrame(frameRef.current, visFrameControlsMessage(currentRef.current), originRef.current);
   }, [controls]);
-  /** The page starts from the state stored when it was served; this catches it up on anything since, and the theme. */
+  /** The page starts from the state stored when it was served; this catches it up on anything since, and the appearance. */
   const onLoad = () => {
     // A page that reloads mid-drag never reports how it ended.
     forwardedRef.current?.cancel();
     forwardedRef.current = null;
     postToFrame(frameRef.current, visFrameControlsMessage(currentRef.current), originRef.current);
-    postToFrame(frameRef.current, visFrameThemeMessage(themeRef.current), originRef.current);
+    postToFrame(frameRef.current, visFrameThemeMessage(appearanceRef.current.theme, appearanceRef.current.font), originRef.current);
   };
   const dragController = useWorkbenchDrag.optional();
   const dragControllerRef = useRef(dragController);

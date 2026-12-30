@@ -46,10 +46,6 @@ export default class WorkbenchAppBootstrap {
           error instanceof Error ? error.message.slice(0, 512) : "Invalid app identity.");
       });
     }));
-    this.unsubscribe.push(this.state.subscribe(() => {
-      const theme = this.state.records("globalPreference").find(record => record.preference.key === "theme")?.preference.value;
-      document.documentElement.dataset.workbenchTheme = theme === "magical-girl" || theme === "winter" ? theme : "default";
-    }));
     void this.runtime.bootstrap();
     this.rpc.start();
   }

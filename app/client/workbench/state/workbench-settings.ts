@@ -42,8 +42,11 @@ import type {
 import { FolderIdSchema, LogicalProjectIdSchema, type LogicalProjectId } from "workbench-shared/workbench/identity";
 import { getWorkbenchHomeFolderKey } from "workbench-shared/workbench/thread/home-thread-display-order";
 import {
+  WORKBENCH_FONTS,
   WORKBENCH_SETTING_DEFINITIONS,
+  WORKBENCH_THEMES,
   type WorkbenchEditorFontFamily,
+  type WorkbenchFont,
   type WorkbenchGlobalSettings,
   type WorkbenchProjectSettingKey,
   type WorkbenchSettingKey,
@@ -119,7 +122,11 @@ function clampEditorFontSize(value: unknown) {
 }
 
 function normalizeTheme(value: unknown): WorkbenchTheme {
-  return value === "magical-girl" || value === "winter" ? value : "default";
+  return WORKBENCH_THEMES.find(theme => theme === value) ?? "default";
+}
+
+function normalizeFont(value: unknown): WorkbenchFont {
+  return WORKBENCH_FONTS.find(font => font === value) ?? "theme";
 }
 
 function normalizeThreadAnimationStyle(value: unknown): WorkbenchThreadAnimationStyle {
@@ -157,6 +164,7 @@ function normalizeGlobalWorkbenchSettings(value: unknown): WorkbenchGlobalSettin
     editorFontFamily: normalizeEditorFontFamily(candidate.editorFontFamily),
     editorFontSize: clampEditorFontSize(candidate.editorFontSize),
     editorSpellCheck: typeof candidate.editorSpellCheck === "boolean" ? candidate.editorSpellCheck : false,
+    font: normalizeFont(candidate.font),
     markTags: normalizeMarkTags(candidate.markTags),
     gitPeerSyncMode: normalizeGitPeerSyncMode(candidate.gitPeerSyncMode),
     sidebarFolderHeader: candidate.sidebarFolderHeader === "heading" ? "heading" : "row",
@@ -212,6 +220,7 @@ export function createDefaultGlobalWorkbenchSettings(): WorkbenchGlobalSettings 
     editorFontFamily: "sans",
     editorFontSize: DEFAULT_EDITOR_FONT_SIZE,
     editorSpellCheck: false,
+    font: "theme",
     markTags: DEFAULT_MARK_TAGS,
     gitPeerSyncMode: "merge",
     sidebarFolderHeader: "row",
@@ -501,6 +510,7 @@ export function resolveWorkbenchSettings(
     editorFontFamily: projectSettings.editorFontFamily.enabled ? projectSettings.editorFontFamily.value : globalSettings.editorFontFamily,
     editorFontSize: projectSettings.editorFontSize.enabled ? projectSettings.editorFontSize.value : globalSettings.editorFontSize,
     editorSpellCheck: projectSettings.editorSpellCheck.enabled ? projectSettings.editorSpellCheck.value : globalSettings.editorSpellCheck,
+    font: globalSettings.font,
     markTags: projectSettings.markTags.enabled ? projectSettings.markTags.value : globalSettings.markTags,
     gitPeerSyncMode: projectSettings.gitPeerSyncMode.enabled ? projectSettings.gitPeerSyncMode.value : globalSettings.gitPeerSyncMode,
     sidebarFolderHeader: globalSettings.sidebarFolderHeader,

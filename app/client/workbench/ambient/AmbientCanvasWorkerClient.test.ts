@@ -10,6 +10,7 @@ const settings: AmbientCanvasSettings = {
   colors: ["#ffffff"],
   density: "backdrop",
   moving: true,
+  seed: 0,
   size: { height: 10, pixelRatio: 1, width: 10 },
   variant: "winter",
 };
