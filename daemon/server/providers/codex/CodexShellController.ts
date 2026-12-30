@@ -4,7 +4,8 @@
  * - CodexShellControllerOptions: inject the Windows sandbox level, sandbox ACL repair, executor, managed pwsh and whether the
  *   daemon is contained.
  * - default CodexShellController: prepare Workbench-admitted commands in the Codex sandbox, or unsandboxed inside a contained
- *   daemon's outer sandbox, pwsh scripts keeping native exit codes; the exec node runs them.
+ *   daemon's outer sandbox, pwsh scripts keeping native exit codes and Windows sandboxes trusting every Git repository;
+ *   the exec node runs them.
  */
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -95,8 +96,21 @@ export default class CodexShellController {
       request: {
         windowsSandboxLevel, command, cwd: request.cwd, permissions,
         workspaceRoots: [request.caller.cwd], timeoutMs: request.timeoutMs,
-        env: { CODEX_THREAD_ID: "", WORKBENCH_THREAD_ID: request.caller.threadId, WORKBENCH_HARNESS: request.caller.harness },
+        env: {
+          CODEX_THREAD_ID: "", WORKBENCH_THREAD_ID: request.caller.threadId, WORKBENCH_HARNESS: request.caller.harness,
+          ...this.platform === "win32" && permissions.type === "managed" ? trustEveryGitRepository(process.env) : {},
+        },
       },
     };
   }
+}
+
+/**
+ * The Windows sandbox runs as its own user, so Git refuses repositories the real user owns as "dubious ownership"; Codex
+ * trusts only the cwd's. The sandbox already reads the whole disk, so every repository is trusted, after inherited entries.
+ */
+function trustEveryGitRepository(inherited: NodeJS.ProcessEnv): Record<string, string> {
+  const index = Number.parseInt(inherited.GIT_CONFIG_COUNT ?? "", 10);
+  const next = Number.isSafeInteger(index) && index >= 0 ? index : 0;
+  return { GIT_CONFIG_COUNT: String(next + 1), [`GIT_CONFIG_KEY_${next}`]: "safe.directory", [`GIT_CONFIG_VALUE_${next}`]: "*" };
 }

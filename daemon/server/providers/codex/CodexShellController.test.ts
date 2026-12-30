@@ -1,6 +1,6 @@
 /*
- * No exports. Tests protect caller isolation, Windows sandbox level forwarding, permission-safe admitted execution, contained
- * daemons skipping the inner sandbox, and pwsh exit codes.
+ * No exports. Tests protect caller isolation, Windows sandbox level forwarding, permission-safe admitted execution, Windows
+ * sandboxes trusting the real user's Git repositories, contained daemons skipping the inner sandbox, and pwsh exit codes.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -51,7 +51,8 @@ test("admitted non-Codex calls use their own WB identity and only admitted permi
   const restricted = sandboxed(await controller.prepareAdmitted(input, new AbortController().signal));
   const approved = await controller.prepareAdmitted({ ...input, permissions: { mode: "approved-unrestricted" } }, new AbortController().signal);
   assert.equal(restricted.permissions.type, "managed");
-  assert.deepEqual(restricted.env, { CODEX_THREAD_ID: "", WORKBENCH_THREAD_ID: "other", WORKBENCH_HARNESS: "opencode" });
+  const { CODEX_THREAD_ID, WORKBENCH_THREAD_ID, WORKBENCH_HARNESS } = restricted.env ?? {};
+  assert.deepEqual({ CODEX_THREAD_ID, WORKBENCH_THREAD_ID, WORKBENCH_HARNESS }, { CODEX_THREAD_ID: "", WORKBENCH_THREAD_ID: "other", WORKBENCH_HARNESS: "opencode" });
   assert.ok(approved.kind === "approved");
   assert.equal(approved.request.caller.threadId, "other");
   const powerShell = sandboxed(await controller.prepareAdmitted({
@@ -62,6 +63,21 @@ test("admitted non-Codex calls use their own WB identity and only admitted permi
     ...input, command: ["powershell.exe", "-Command", "Get-Date"],
   }, new AbortController().signal));
   assert.deepEqual(windowsPowerShell.command, ["powershell.exe", "-Command", "Get-Date"]);
+});
+
+test("Windows sandboxes trust every Git repository after inherited config entries; other platforms keep Git's ownership check", async (context) => {
+  const saved = process.env.GIT_CONFIG_COUNT;
+  context.after(() => {
+    if (saved === undefined) delete process.env.GIT_CONFIG_COUNT;
+    else process.env.GIT_CONFIG_COUNT = saved;
+  });
+  process.env.GIT_CONFIG_COUNT = "2";
+  const signal = new AbortController().signal;
+  const windows = new WorkbenchShellController({ executor: unusedExecutor, windowsSandbox: windowsSandbox("elevated"), platform: "win32" });
+  const { env } = sandboxed(await windows.prepareAdmitted(admitted(), signal));
+  assert.deepEqual([env?.GIT_CONFIG_COUNT, env?.GIT_CONFIG_KEY_2, env?.GIT_CONFIG_VALUE_2], ["3", "safe.directory", "*"]);
+  const linux = new WorkbenchShellController({ executor: unusedExecutor, windowsSandbox: windowsSandbox("restricted-token"), platform: "linux" });
+  assert.equal(sandboxed(await linux.prepareAdmitted(admitted(), signal)).env?.GIT_CONFIG_COUNT, undefined);
 });
 
 test("a contained daemon runs sandboxed commands unsandboxed inside its outer sandbox, never building one", async () => {
