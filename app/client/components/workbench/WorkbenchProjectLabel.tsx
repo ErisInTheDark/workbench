@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - default WorkbenchProjectLabel: render identity-level or concrete project labels without inventing a representative folder;
- *   `describeLogical` gives a logical project's name and the folder or remote label shown beside it, for non-visual labels.
+ *   `describeLogical` gives a logical project's name and the folder or remote label shown beside it, for non-visual labels;
+ *   `shortName` gives its shortest name that still tells it apart from every other project.
  */
 
 import type { WorkbenchLogicalProject, WorkbenchProjectOption } from "workbench-shared/types";
@@ -55,6 +56,11 @@ function describeLogicalProject(project: WorkbenchLogicalProject, source?: Proje
       : null;
   const text = secondary?.kind === "remote" ? secondary.label : secondary?.displayPath ?? null;
   return { name, secondary, text };
+}
+
+/** The projection sets `displayPath` only on projects whose display names collide; their label tells them apart. */
+function shortLogicalProjectName(project: WorkbenchLogicalProject) {
+  return project.displayPath ? project.label : project.displayName ?? project.label;
 }
 
 const WorkbenchProjectLabel = Object.assign(function WorkbenchProjectLabel({
@@ -124,6 +130,7 @@ const WorkbenchProjectLabel = Object.assign(function WorkbenchProjectLabel({
   );
 }, {
   describeLogical: describeLogicalProject,
+  shortName: shortLogicalProjectName,
   getDisplayPath: getWorkbenchProjectDisplayPath,
   getFullPath: getWorkbenchProjectFullPath,
 });

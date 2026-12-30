@@ -32,6 +32,7 @@ import {
 import { HomeFolders, type HomeFolderEdit } from "workbench-shared/workbench/thread/home-folders";
 import { getThreadDisplayDraftKey, getThreadDisplayThreadKey } from "workbench-shared/workbench/thread/thread-display-layout";
 import { isDaemonOwnedProject } from "workbench-shared/workbench/project/daemon-owned-project";
+import { presentationProjectLabel } from "workbench-shared/workbench/project/project-match-key";
 import type { WorkbenchHarness } from "workbench-shared/types";
 import resolveWorkbenchDataRoot from "workbench-shared/workbench-data-root";
 import {
@@ -517,9 +518,7 @@ export default class WorkbenchPresentationRepository {
         SELECT * FROM presentation_locations WHERE daemon_id = ? AND project_id = ?
       `).get(input.daemonId, location.project.id) as LocationRow | undefined;
       const logicalId = existing?.id ?? randomUUID();
-      const label = daemonProject ? input.hostname
-        : location.identityKey.startsWith("remote://") && !location.identityKey.startsWith("remote://file:")
-          ? location.identityKey.slice("remote://".length) : location.project.rootPath;
+      const label = daemonProject ? input.hostname : presentationProjectLabel(location.identityKey, location.project.rootPath);
       if (!existing) db.prepare("INSERT INTO presentation_projects(id, match_key, label) VALUES (?, ?, ?)")
         .run(logicalId, key, label);
       else if (daemonProject && existing.label !== label) {

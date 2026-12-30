@@ -1,7 +1,8 @@
 /*
  * Exports:
  * - VisWorldInput/VisWorldDaemon/VisWorldThread: a declarative fake workspace for vis mockups: devices (the first is this
- *   tab's, each with its Git, checkout version and capability rows), projects with folders per device,
+ *   tab's, each with its Git, checkout version and capability rows), projects with folders per device (named and
+ *   listed by the app server's own logical-project projection),
  *   git facts, file contents with their committed versions (the working tree's changes and diffs), sidebar threads (whose
  *   ages order their folders' recent launches; any status, settled, archived, snoozed, event-listening, with claims, todos, plan overlaps with other
  *   threads, a questionnaire the agent waits on and live runtime facts), unsent drafts, saved section and cross-project home
@@ -16,8 +17,9 @@
  */
 import type { WorkbenchLogicalThreadRow, WorkbenchThreadListing } from "workbench-shared/types";
 import {
-  projectPresentationDraftRow, projectWorkbenchThreadMembership,
+  projectLogicalProjects, projectPresentationDraftRow, projectWorkbenchThreadMembership,
 } from "workbench-shared/workbench/project/workbench-project-projection";
+import { presentationProjectLabel } from "workbench-shared/workbench/project/project-match-key";
 import { getWorkbenchHomeThreadKey } from "workbench-shared/workbench/thread/home-thread-display-order";
 import type { WorkspaceHomeFolderIntent, WorkspaceLayoutRequest } from "workbench-shared/workbench/workspace/workspace-commands";
 import { HomeFolders } from "workbench-shared/workbench/thread/home-folders";
@@ -52,8 +54,8 @@ export interface VisWorldInput {
   /** `roots` are its project discovery folders; `dirs` are extra plain folders the folder picker lists. */
   /** The first is the device this tab runs on. */
   daemons: VisWorldDaemon[];
+  /** Named as the app names them: by origin, else by first folder. */
   projects: Array<{
-    name: string;
     /** Network origin; omitted projects key by their first folder's path, like origin-less repositories. */
     origin?: string;
     folders: Array<{
@@ -180,8 +182,6 @@ interface Folder {
   projectId: ProjectId;
   logicalProjectId: LogicalProjectId;
   identityKey: string;
-  /** The logical project's label, whichever folder is listed first. */
-  projectName: string;
   option: WorkbenchProjectOption;
   input: VisWorldInput["projects"][number]["folders"][number];
 }
@@ -249,17 +249,19 @@ export default class VisWorld {
     this.userAway = input.userAway ?? false;
     this.daemons =input.daemons.map(daemon => this.visDaemon(daemon));
     this.folders = input.projects.flatMap((project, projectIndex) => {
+      const firstPath = project.folders[0]?.path;
+      if (!firstPath) return [];
       const logicalProjectId = LogicalProjectIdSchema.parse(uuid(2, projectIndex + 1));
       const identityKey = ProjectIdentityKeySchema.parse(project.origin
         ? `remote://${project.origin.replace(/^[a-z]+:\/\//u, "").replace(/\.git$/u, "")}`
-        : `local://${project.folders[0]?.path ?? project.name}`);
+        : `local://${firstPath}`);
       return project.folders.map(folder => {
         const daemon = this.daemons.find(item => item.name === folder.daemon);
         if (!daemon) throw new Error(`Vis world folder ${folder.path} names unknown daemon ${folder.daemon}.`);
         const projectId = ProjectIdSchema.parse(`vis-${daemon.name}-${slug(folder.path)}`);
         const name = leaf(folder.path);
         return {
-          key: `${folder.daemon}:${folder.path}`, daemon, projectId, logicalProjectId, identityKey, projectName: project.name, input: folder,
+          key: `${folder.daemon}:${folder.path}`, daemon, projectId, logicalProjectId, identityKey, input: folder,
           option: {
             id: projectId, kind: "git", name, rootPath: folder.path, relativePath: name, lastCommitTimeMs: NOW - HOUR,
             roots: [{ id: "root", isPrimary: true, name, rootPath: folder.path, relativePath: "" }],
@@ -1040,11 +1042,14 @@ export default class VisWorld {
   }
 
   private presentation(): PresentationSnapshot {
-    const projects = new Map(this.folders.map(folder => [folder.logicalProjectId, folder]));
+    const firstFolders = this.folders.filter((folder, index, all) =>
+      all.findIndex(other => other.logicalProjectId === folder.logicalProjectId) === index);
     return {
       revision: 1,
       daemons: this.daemons.map(daemon => ({ id: daemon.id, hostname: daemon.hostname })),
-      projects: [...projects.values()].map(folder => ({ id: folder.logicalProjectId, matchKey: folder.identityKey, label: folder.projectName })),
+      projects: firstFolders.map(folder => ({
+        id: folder.logicalProjectId, matchKey: folder.identityKey, label: presentationProjectLabel(folder.identityKey, folder.input.path),
+      })),
       locations: this.folders.map(folder => ({
         target: { daemonId: folder.daemon.id, projectId: folder.projectId }, logicalProjectId: folder.logicalProjectId,
         identityKey: folder.identityKey, name: folder.option.name, rootPath: folder.input.path,
@@ -1098,20 +1103,14 @@ export default class VisWorld {
     };
   }
 
+  /** Logical projects through the app server's own projection; offline devices publish no catalogue. */
   private projects(): WorkspaceProjects {
     const ids = [...new Set(this.folders.map(folder => folder.logicalProjectId))];
+    const catalogues = new Map(this.daemons.filter(daemon => !this.offline(daemon)).map(daemon => [
+      daemon.id, this.folders.filter(folder => folder.daemon === daemon).map(folder => folder.option),
+    ]));
     return {
-      projects: ids.map(id => {
-        const members = this.folders.filter(folder => folder.logicalProjectId === id);
-        return {
-          id, matchKey: members[0].identityKey, label: members[0].projectName,
-          locations: members.map(folder => ({
-            target: { daemonId: folder.daemon.id, projectId: folder.projectId }, daemonId: folder.daemon.id,
-            hostname: folder.daemon.hostname, name: folder.option.name, rootPath: folder.input.path,
-            project: this.offline(folder.daemon) ? null : folder.option,
-          })),
-        };
-      }),
+      projects: projectLogicalProjects(this.presentation(), catalogues),
       observedProjects: [],
       summaries: Object.fromEntries(ids.map(id => [id, this.summary(id)])),
       sources: this.daemons.map(daemon => ({

@@ -24,6 +24,7 @@ import type { WorkspaceProjectGroups } from "workbench-shared/workbench/workspac
 import type { ProjectLocationReference, WorkbenchProjectLocationsPayload } from "workbench-shared/workbench/project/project-location";
 import { ProjectFolderAddress } from "workbench-shared/workbench/project/project-folder-address";
 import { isDaemonProject } from "workbench-shared/workbench/project/daemon-owned-project";
+import { remoteProjectAddress } from "workbench-shared/workbench/project/project-match-key";
 import type {
   WorkbenchProjectThreadSummaries, WorkbenchProjectThreadSummaryCounts,
 } from "workbench-shared/workbench/thread/thread-state";
@@ -571,8 +572,8 @@ export function projectLogicalProjects(
   const remotes = new Map<string, { path: string; parts: string[]; host: string }>();
   const suffixCounts = new Map<string, number>();
   for (const project of presentation.projects) {
-    if (!project.matchKey.startsWith("remote://") || project.matchKey.startsWith("remote://file:")) continue;
-    const address = project.matchKey.slice("remote://".length);
+    const address = remoteProjectAddress(project.matchKey);
+    if (!address) continue;
     const urlText = address.includes("://") ? address : `https://${address}`;
     if (!URL.canParse(urlText)) continue;
     const url = new URL(urlText);

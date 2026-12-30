@@ -12,14 +12,14 @@ import VisWorld from "./vis-world";
 const world = new VisWorld({
   daemons: [{ id: "desk" }, { id: "laptop" }, { id: "pi", asleep: true }],
   projects: [
-    { name: "wb", origin: "https://github.com/eris/wb.git", folders: [
+    { origin: "https://github.com/eris/wb.git", folders: [
       { daemon: "desk", path: "/git/wb", branches: ["voice"], upstream: { name: "origin/main", ahead: 1, behind: 0 },
         commits: [{ subject: "newest", unpushed: true }, { subject: "older" }], stashes: ["wip"], unclaimed: 2 },
       { daemon: "laptop", path: "/git/wb" },
       { daemon: "laptop", path: "/scratch/wb-old", branch: "voice" },
       { daemon: "pi", path: "/srv/wb" },
     ] },
-    { name: "notes", folders: [{ daemon: "desk", path: "/notes", branch: null }] },
+    { folders: [{ daemon: "desk", path: "/notes", branch: null }] },
   ],
   sync: [{ from: "desk:/git/wb", to: "laptop:/git/wb", ahead: 2, behind: 1 }],
   threads: [{ folder: "desk:/git/wb", id: "20000000-0000-4000-8000-000000000001", title: "Agent", proposals: [
@@ -87,7 +87,7 @@ test("peer rows mirror declared sync, asleep devices and other branches from bot
 test("same-device checkouts pair while worktrees of one checkout do not", () => {
   const paired = new VisWorld({
     daemons: [{ id: "desk" }],
-    projects: [{ name: "wb", folders: [
+    projects: [{ folders: [
       { daemon: "desk", path: "/git/wb" }, { daemon: "desk", path: "/work/wb-2" }, { daemon: "desk", path: "/git/wb/.workbench/worktrees/fix" },
     ] }],
     sync: [{ from: "desk:/git/wb", to: "desk:/work/wb-2", ahead: 3 }],

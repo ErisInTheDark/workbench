@@ -15,6 +15,7 @@ import PressDragMenu, { type PressDragMenuGroup, type PressDragMenuItem } from "
 import useFoldedProjectFolders from "../../workbench/use-folded-project-folders";
 import WorkbenchClientContext from "./workbench-client-context";
 import WorkbenchProjectIcon from "./WorkbenchProjectIcon";
+import WorkbenchProjectLabel from "./WorkbenchProjectLabel";
 import WorkbenchProjectLocationLabel from "./WorkbenchProjectLocationLabel";
 import WorkbenchThreadOwnerLabel from "./WorkbenchThreadOwnerLabel";
 import { useProjects } from "./use-projects";
@@ -81,7 +82,7 @@ export default function WorkbenchProjectLocationMenu({
         : <FolderOpenIcon size={18} />;
     return {
       id: section.ownerProjectId,
-      label: project?.label ?? first.name,
+      label: project ? WorkbenchProjectLabel.shortName(project) : first.name,
       navigation: rail ? icon : undefined,
       bare: sections.length === 1,
       items: section.folders.filter(folder => !isFolded(folder)).map(item),
