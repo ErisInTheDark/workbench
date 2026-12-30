@@ -177,21 +177,22 @@ they answer", "keep ids stable") and agents kept breaking all of them: they patc
 never listing what they had quietly decided. Users got rounds with two questions, then many questions about the wrong
 things, a separate editor for a request whose own words described one surface, a note answered with one new design
 instead of its alternatives, picks reset by renamed ids, a sign-in regression hidden by fixtures with one item of
-everything, and layouts the agent had screenshotted without looking at. Each item below is one of those misses. The
-questionnaire gate exists because checks that refuse a call stopped repeats where rules never did. It once held every
-questionnaire while a vis was live, so plan approvals and harness checks paid for a round they were not; Design mode's
+everything, layouts the agent had screenshotted without looking at, notes read through an analogue instead of the
+parts their words named, a design rule kept in one opening direction and broken in the other, and correct work dropped
+after an unrelated correction. Each item below is one of those misses. The questionnaire gate exists because checks
+that refuse a call stopped repeats where rules never did. It once held every questionnaire while a vis was live, so plan approvals and harness checks paid for a round they were not; Design mode's
 `asks` scopes it to design rounds. Options cost real product code (variants live in real owners), which biases agents
 towards few; the decisions item counters it. -->
 **Hard rule: every round offers choices.** File this **Gotcha Checklist** before each round's questionnaire:
 <proof-of-work id="vis">
 - [ ] **Request [vis.request]:** Quote the user's words for what they need to see and do. Does the vis show that as ONE surface, in the shape their words describe, before any analogue you borrowed?
-- [ ] **Notes [vis.notes]:** Quote each note since the last round. For each: what changed, and which new `Question` offers its other plausible shapes. A note names a problem, never the only answer; a note rejecting every option means the question was framed wrong: re-name its problem, then add options answering it beside the old ones. Then each unlocked question: what changed in it this round, or why it stands.
+- [ ] **Notes [vis.notes]:** Quote each note since the last round; name the vis part each of its nouns points at. Its asides narrow the reading; analogues never override it. Each note names a problem, not the only answer: say what changed and which new `Question` offers its other shapes. A note rejecting every option means a misframed question: re-name its problem, add answers beside the old options. A correction reverts only what it rejects. Then each unlocked question: what changed this round, or why it stands.
 - [ ] **Decisions [vis.decisions]:** List every design decision you made that the user did not (placement, grouping, order, wording, controls, adding, removing, restoring, saving, empty and error states). Each with another plausible shape is a `Question`; say which, and name the file each option builds on, or the search that found none. Then a second pass: for each `Question`, what alternative is still missing?
 - [ ] **Carried [vis.carried]:** Run `wb vis read`. Every stored id still has its control with the same option values; locked questions are baked in and removed; nothing unsettled was dropped; every choice the user made in a real component is mirrored there.
 - [ ] **Real shapes [vis.real_shapes]:** For each fixture, name the real data you checked it against: counts, long values, several-of-a-kind, missing fields.
 - [ ] **Tuning [vis.tuning]:** List each spacing and size of the touched surface, idle and hover, from measured styles. Each has a `tuning` slider, or say why not.
 - [ ] **Kept behaviour [vis.kept_behaviour]:** For each real component you changed, list what it let users do before and where each is now.
-- [ ] **Looked [vis.looked]:** Quote your latest grade notes and what you did about each, then name what looks wrong in your latest light and dark screenshots as a stranger would see it (hierarchy, alignment, nesting, lookalike controls), and what you fixed.
+- [ ] **Looked [vis.looked]:** Quote your latest grade notes and your action on each. Then, across light and dark screenshots of every story in each direction and state it shows, name what a stranger sees wrong (hierarchy, alignment, nesting, lookalike controls) and each break of a rule the design already set; say what you fixed.
 </proof-of-work>
 
 ### 7. Pick

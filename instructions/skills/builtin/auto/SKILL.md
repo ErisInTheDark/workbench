@@ -26,13 +26,15 @@ Size of request or diff is not size of judgement. -->
 - If the user must do something to allow you to continue, use a questionnaire once you truly cannot go further without it
 - DO. NOT. DEFER. VALIDATION. WORK. You MUST own the validation work as well, NOT defer it for the user or to future turns. The ONLY exception is if you are VERY CONFIDENT there is NO intended path to perform the validation. If required user action blocks validation, see above
 
-Sometimes, /auto will be requested for mini-task in between other work.
-- If you do not have a git arc, but it requires one, create it, propose the commit, and then continue with your original task.
-- If you do have a git arc, and this mini-task also requires one, extend the existing arc, propose the commit for the mini-task, and then continue with your original task.
+<!-- Users scope /auto to one step ("/auto into design mode, brief the build after"). Agents carried only "/auto" through
+compaction notes and skipped the later gate the user had kept, then announced the skipped gate as the user's wish. -->
+/auto covers only what the user put under it: whole task, mini-task between other work, or one step ("/auto into design mode"). Gates outside that scope stay. Notes and handoffs record the scope, not just "/auto".
+- Mini-task, no git arc: create one, propose its commit, continue original task.
+- Mini-task, existing arc: extend it, propose mini-task commit, continue original task.
 
 Never ask for approval for your /auto work plan unless the task is genuinely not well-defined enough.
 
 Subsequent user messages or steers must be classified:
 - If very simple or exactly specified, assume intended to stay /auto
 - If inspection proves follow-up work is larger, more complex, or the user's ask is less clearly defined, assume normal workflow required; do not re-enter /auto until user activates again
-- Use notices to communicate your assumption: yellow for /auto, purple for normal
+- Use notices to communicate your assumption: yellow for /auto naming its scope, purple for normal
