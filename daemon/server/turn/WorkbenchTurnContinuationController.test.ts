@@ -227,6 +227,18 @@ test("auto resume sends undelivered steers instead of the bare resume, and a fai
   assert.deepEqual(failing.failures, [], "the lifecycle stays armed instead of reporting recovery failure");
 });
 
+test("auto resume tells admission it carries its user's input only when it sends held steers", async () => {
+  const armed: WorkbenchThreadLifecycle = { kind: "needsAttention", reason: "providerFailed", settled: false, turnId, error: "limit", resumeAt: 1 };
+  const flags: Array<boolean | undefined> = [];
+  const run = fixture({ lifecycle: () => armed, admit: async (_threadId, _turn, { userInput }) => { flags.push(userInput); return "started"; } });
+  const outcome = { ...resumeOutcome, onStarted: async () => undefined, onFailed: () => assert.fail("not a failure") };
+  run.owner.autoResume("antigravity", { threadId, turnId }, { ...outcome, input: [{ type: "text", text: "carry on", text_elements: [] }] });
+  await run.idle();
+  run.owner.autoResume("antigravity", { threadId, turnId }, outcome);
+  await run.idle();
+  assert.deepEqual(flags, [true, undefined]);
+});
+
 test("auto resume hands its compaction choice to admission and reports a hold as neither started nor failed", async () => {
   const armed: WorkbenchThreadLifecycle = { kind: "needsAttention", reason: "interrupted", settled: false, turnId };
   const whenCompactionDue = () => "hold" as const;

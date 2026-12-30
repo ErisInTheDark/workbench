@@ -1,14 +1,16 @@
 /*
  * Exports:
  * - ThreadStatusEntry: a provider thread's or subagent's row, or a pinned thread summary: anything a thread status reads.
- * - ThreadStatusKind/ThreadStatus/describeThreadStatus: a thread's displayed status (waits, resumes, proposed commit, lifecycle) and
+ * - ThreadStatusKind/ThreadStatus/describeThreadStatus: a thread's displayed status (waits, resumes or an attended-only provider's usage return, proposed commit, lifecycle) and
  *   whether it counts as waiting, shared by every app display and agent tool so both name it alike.
  * - THREAD_STATUS_LABELS: each status kind's plain label.
+ * - usageLimitWaitKind: whether a provider's usage-limit wait resumes the thread or only names when usage returns.
  * - threadAttentionLabel: what a needs-attention row waits on: its questionnaire's title, a live prompt or a task slice.
  * - ThreadRowCountId/ThreadRowCounts/threadRowCounts: the indicator counts a thread row shows: background questionnaires, held agent
  *   messages, required todos, feedback holding settlement, proposals, active claims (with subagents') and stash.
  * - threadRowCountLabel: one indicator count in words.
  */
+import { attendedOnlyProviderKeys } from "../provider/provider-registrations.ts";
 import type { ThreadDetailId } from "../settings/thread-details.ts";
 import { getWorkbenchGitArcClaimCounts } from "./thread-git-arc-counts.ts";
 import { getQuestionnaireTitle } from "./thread-questionnaire-transcript.ts";
@@ -24,6 +26,7 @@ export const THREAD_STATUS_LABELS = {
   waitingForEvents: "Waiting for events",
   waiting: "Waiting",
   resumes: "Resumes",
+  returns: "Returns",
   reconnecting: "Reconnecting",
   proposedCommit: "Proposed commit",
   needsAttention: "Needs attention",
@@ -39,12 +42,17 @@ export interface ThreadStatus {
   kind: ThreadStatusKind;
   /** The needs-attention label to show instead of the plain one, when the caller knows what the thread waits on. */
   attention: string;
-  /** When a provider failure resumes the thread, for `resumes`. */
+  /** When a provider failure resumes the thread, for `resumes`, or when its usage returns, for `returns`. */
   resumeAt?: number;
   /** Any wait, resume or reconnect: the thread is busy without working. */
   waiting: boolean;
   /** A finished thread with a proposal still to review; only listening for events leaves it showing. */
   showProposedCommit: boolean;
+}
+
+/** An attended-only provider's resume goes ahead only with the user's held messages, so its wait promises only the usage's return. */
+export function usageLimitWaitKind(provider: string): Extract<ThreadStatusKind, "resumes" | "returns"> {
+  return attendedOnlyProviderKeys.has(provider) ? "returns" : "resumes";
 }
 
 /** Compaction is a live summary fact; displays without the thread's summary read it as not compacting. */
@@ -60,7 +68,7 @@ export function describeThreadStatus(entry: ThreadStatusEntry, facts: ThreadSumm
   const listening = waitingFor === "events" && !compacting;
   const showProposedCommit = (!waiting || listening) && lifecycle.kind === "completed"
     && Boolean(entry.gitArc?.proposals.some(({ status }) => status === "proposed"));
-  const kind: ThreadStatusKind = resumeAt !== undefined && !waited ? "resumes"
+  const kind: ThreadStatusKind = resumeAt !== undefined && !waited ? usageLimitWaitKind(entry.provider)
     : reconnecting && !waited ? "reconnecting"
       : compacting ? "compacting"
         : showProposedCommit ? "proposedCommit"

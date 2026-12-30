@@ -151,6 +151,8 @@ export default class WorkbenchTurnContinuationController {
       return latest !== null && !await threads.isTurnLive(target.threadId, latest.id);
     }, {
       id: `auto-resume:${target.turnId}`, input: resume.input ?? createWorkbenchThreadRecoveryInput(),
+      // Held user messages are the user's own input, which even an attended-only provider takes.
+      ...resume.input ? { userInput: true as const } : {},
       whenCompactionDue: resume.whenCompactionDue, onStarted: resume.onStarted, onHeld: resume.onHeld, onFailed: resume.onFailed,
     });
   }
@@ -164,7 +166,7 @@ export default class WorkbenchTurnContinuationController {
     harness: WorkbenchHarness,
     target: WorkbenchTurnContinuationTarget,
     isCurrent: (signal: AbortSignal, threads: ProviderTurnFacts) => Promise<boolean>,
-    turn: { id: string; input: WorkbenchProviderHiddenTurn["input"] } & Partial<Omit<WorkbenchTurnAutoResume, "input">>,
+    turn: { id: string; input: WorkbenchProviderHiddenTurn["input"]; userInput?: true } & Partial<Omit<WorkbenchTurnAutoResume, "input">>,
     /** Interrupt the turn first, holding its end; true from this once a newer turn carries the work instead. */
     interruptFirst: (() => boolean) | null = null,
   ) {
@@ -198,7 +200,10 @@ export default class WorkbenchTurnContinuationController {
               if (current) task.admitting = settled.promise;
               return current;
             },
-          }, turn.whenCompactionDue ? { whenDue: turn.whenCompactionDue } : {});
+          }, {
+            ...turn.whenCompactionDue ? { whenDue: turn.whenCompactionDue } : {},
+            ...turn.userInput ? { userInput: true as const } : {},
+          });
           carried = admitted === "started" || (admitted === "superseded" && interruptFirst?.() === true);
           if (admitted === "started") await turn.onStarted?.();
           if (admitted === "held") await turn.onHeld?.();

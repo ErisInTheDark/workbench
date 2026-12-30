@@ -1,7 +1,7 @@
 /*
  * Exports: none. Protect the inbox buckets: the user turn's compaction choice (unconfirmed sends and answers bounce unheld while
  * compaction is due, confirmed and skipping ones are held and routed with only the skip kept, first messages route unheld), agent
- * turns' holds (stop, usage limit, hold-for choice, unattended on an attended-only provider) and compaction queueing, and workbench turns compacting only by their own choice and never starting on an attended-only provider.
+ * turns' holds (stop, usage limit, hold-for choice, unattended on an attended-only provider) and compaction queueing, and workbench turns compacting only by their own choice and starting on an attended-only provider only with its user's input.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -210,13 +210,16 @@ test("a workbench turn compacts only by its own choice, and reports supersession
   assert.deepEqual(f.effects, ["hidden", "compact", "hidden", "hidden"]);
 });
 
-test("a workbench turn never starts on an attended-only provider", async () => {
+test("a workbench turn starts on an attended-only provider only carrying its user's input", async () => {
   const f = fixture();
+  const turn = { clientMessageId: "c", input: [], isCurrent: async () => true };
   f.state.harness = "antigravity";
-  assert.equal(await f.inbox.workbenchTurn(threadId, { clientMessageId: "c", input: [], isCurrent: async () => true }, {}), "held");
+  assert.equal(await f.inbox.workbenchTurn(threadId, turn, {}), "held");
+  assert.deepEqual(f.effects, []);
+  assert.equal(await f.inbox.workbenchTurn(threadId, turn, { userInput: true }), "started");
   f.state.harness = "codex";
-  assert.equal(await f.inbox.workbenchTurn(threadId, { clientMessageId: "c", input: [], isCurrent: async () => true }, {}), "started");
-  assert.deepEqual(f.effects, ["hidden"]);
+  assert.equal(await f.inbox.workbenchTurn(threadId, turn, {}), "started");
+  assert.deepEqual(f.effects, ["hidden", "hidden"]);
 });
 
 test("a thread's first message routes before answering, with nothing to hold or bounce", async () => {

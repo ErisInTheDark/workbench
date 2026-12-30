@@ -8,7 +8,7 @@
  * - default WorkbenchThreadInbox: every input a thread receives, by bucket: userTurn (held on arrival, bouncing an unconfirmed send
  *   while compaction is due, then routed as a message or a questionnaire answer), agentTurn (held while stopped, usage limited or
  *   by its sender's hold choice or, unattended on an attended-only provider, unless steering a live turn, else queued behind or heading a compaction, else delivered), liveSteer (steers the live turn, else a
- *   reaction hold opening the next input), workbenchTurn (hidden turns, compacting by their own choice, never on an attended-only provider); plus the answer continuation a
+ *   reaction hold opening the next input), workbenchTurn (hidden turns, compacting by their own choice, on an attended-only provider only carrying its user's input); plus the answer continuation a
  *   questionnaire's settlement admits, a held background answer's steer (routed as a message, or quietly as a live steer) and
  *   compaction-queue adoption. Only the inbox chooses a lane's compaction policy.
  */
@@ -280,15 +280,16 @@ export default class WorkbenchThreadInbox {
   /**
    * A Workbench-started hidden turn (auto resume, unfinished-turn nudge, refresh resume, compaction continuation), run in admission
    * order unless `isCurrent` finds newer work superseded it. `whenDue` chooses what a due compaction does to it; absent, only a
-   * provider switch compacts it. An attended-only provider never gets one: it is held, leaving the thread for its user.
+   * provider switch compacts it. On an attended-only provider only one carrying its user's own held input (`userInput`) starts;
+   * any other is held, leaving the thread for its user.
    */
   async workbenchTurn(
     reference: string,
     turn: Omit<WorkbenchProviderHiddenTurn, "threadId">,
-    { whenDue }: { whenDue?: (cause: ThreadAutoCompactCause) => ThreadAutoCompactAction },
+    { whenDue, userInput }: { whenDue?: (cause: ThreadAutoCompactCause) => ThreadAutoCompactAction; userInput?: true },
   ): Promise<"started" | "superseded" | "held"> {
     const threadId = await this.threadId(reference);
-    if (attendedOnlyProviderKeys.has(await this.runningKey(threadId))) return "held";
+    if (!userInput && attendedOnlyProviderKeys.has(await this.runningKey(threadId))) return "held";
     return await this.owners.autoCompact.run<"started" | "superseded" | "held">(threadId, this.runningProvider(threadId), async ticket => (
       await this.owners.providers.hiddenTurnWithinAdmission(await this.runningKey(threadId), { ...turn, threadId }, ticket)
     ), whenDue ? { kind: "byCause", whenDue, hold: async () => "held" } : { kind: "skip" });

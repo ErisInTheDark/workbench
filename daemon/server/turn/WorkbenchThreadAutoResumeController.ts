@@ -7,7 +7,7 @@
  *   one fails on the limit again; record each provider-stated usage-limit reset durably for its provider, independent of whether auto resume stays armed,
  *   clearing a provider's on account change and a thread's once a current quota read shows its quota open again (`limitedProvider`);
  *   resume failures the provider calls transient once it is reachable again; and apply the user's
- *   settings, except to attended-only providers' threads, which never resume themselves, and threads listening for MCP events,
+ *   settings, except to attended-only providers' threads, which resume themselves only past a usage limit, and threads listening for MCP events,
  *   which otherwise always resume and compact. The thread's lifecycle is the durable arm,
  *   so this only holds timing, rebuilt each generation.
  */
@@ -201,11 +201,14 @@ export default class WorkbenchThreadAutoResumeController {
   }
 
   /**
-   * An attended-only provider's turns start only for someone present, so its threads never resume themselves, listening or not.
-   * A listening thread otherwise waits on events, not on its user, so it always resumes and compacts whatever the user's settings say.
+   * An attended-only provider's turns start only for someone present: its threads resume themselves only past a usage limit, by
+   * the user's settings, and the inbox starts that resume only when it carries the user's held messages. A listening thread
+   * otherwise waits on events, not on its user, so it always resumes and compacts whatever the user's settings say.
    */
-  private settingsFor({ threadId, harness }: Pick<AutoResumeThread, "threadId" | "harness">, settings: ThreadAutoResumeSettings): ThreadAutoResumeSettings {
-    if (attendedOnlyProviderKeys.has(harness)) return { ...settings, enabled: false };
+  private settingsFor(
+    { threadId, harness }: Pick<AutoResumeThread, "threadId" | "harness">, settings: ThreadAutoResumeSettings, cause: Cause,
+  ): ThreadAutoResumeSettings {
+    if (attendedOnlyProviderKeys.has(harness)) return cause === "usageLimit" ? settings : { ...settings, enabled: false };
     return this.ports.listening(threadId) ? LISTENING_SETTINGS : settings;
   }
 
@@ -241,17 +244,17 @@ export default class WorkbenchThreadAutoResumeController {
     const thread = await this.ports.readThread(threadId);
     // A held question keeps its lifecycle through a turn's end, so that thread never reads as armed or failed here.
     if (!thread || getWorkbenchLifecycleTurnId(thread.lifecycle) !== turnId) return;
-    const readSettings = async () => this.settingsFor(thread, await this.ports.readSettings());
+    const readSettings = async (cause: Cause) => this.settingsFor(thread, await this.ports.readSettings(), cause);
     const source = await this.source(thread);
     if (event.status === "interrupted") {
-      if (!(await readSettings()).enabled || getWorkbenchAutoResumeCause(thread.lifecycle) !== "interrupted") return;
+      if (!(await readSettings("interrupted")).enabled || getWorkbenchAutoResumeCause(thread.lifecycle) !== "interrupted") return;
       this.track(thread, source, this.ports.now() + INTERRUPTED_GRACE_MS);
       this.kick();
       return;
     }
     if (thread.lifecycle.kind !== "needsAttention" || thread.lifecycle.reason !== "providerFailed") return;
     if (!signal && event.transient) {
-      if (!(await readSettings()).enabled) return;
+      if (!(await readSettings("transient")).enabled) return;
       const attempts = await this.attempts(threadId, "failed");
       if (attempts >= GIVE_UP_AFTER.transient) return;
       await this.ports.setResume(thread, turnId, "whenReachable");
@@ -263,7 +266,7 @@ export default class WorkbenchThreadAutoResumeController {
     const cap = signal?.resumeAt ? null : await this.usageCap(thread.harness, source);
     if (!signal && !cap) return;
     this.ports.outOfUsage(thread);
-    const settings = await readSettings();
+    const settings = await readSettings("usageLimit");
     const attempts = await this.attempts(threadId, "failed");
     const now = this.ports.now();
     const stated = signal?.resumeAt ?? cap?.resumeAt ?? null;
@@ -321,11 +324,11 @@ export default class WorkbenchThreadAutoResumeController {
     const reachability = new Map<WorkbenchHarness, Promise<boolean | null>>();
     for (const tracked of [...this.tracked.values()].sort((left, right) => left.dueAt - right.dueAt)) {
       if (this.retired) return;
-      const settings = this.settingsFor(tracked, shared);
       const thread = await this.ports.readThread(tracked.threadId);
       const cause = thread && getWorkbenchAutoResumeCause(thread.lifecycle);
       const turnId = thread && getWorkbenchLifecycleTurnId(thread.lifecycle);
       if (!thread || !cause || !turnId) { this.tracked.delete(tracked.threadId); continue; }
+      const settings = this.settingsFor(tracked, shared, cause);
       // A peer failed on the limit after this was scheduled, so this thread's saved time was too early.
       const resumeAt = this.resumeAt(thread);
       const gate = this.gates.get(tracked.source.key);

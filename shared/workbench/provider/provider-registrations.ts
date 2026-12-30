@@ -5,7 +5,8 @@
  * - WorkbenchProviderRegistration: installed definition registration.
  * - installedProviderKeys: providers included in this build, not all retained storage identities.
  * - defaultProviderKey: installed default for new provider selection.
- * - attendedOnlyProviderKeys: providers automated events may steer but never start a turn on, and Workbench never starts one on itself.
+ * - attendedOnlyProviderKeys: providers automated events may steer but never start a turn on, and Workbench starts one on only
+ *   to deliver its user's held messages past a usage limit.
  * - selfPromptedProviderKeys: providers that keep their own agent prompt, so get no Workbench base prompt or agent definition.
  */
 const providerRegistrations = {
@@ -21,8 +22,8 @@ export type WorkbenchProviderRegistration = typeof providerRegistrations[Workben
 export const installedProviderKeys = Object.freeze(Object.keys(providerRegistrations) as WorkbenchProviderKey[]);
 /**
  * Providers whose terms leave unattended turns unsettled: automated events may steer a live turn, never start one, and Workbench
- * starts no hidden turn on them (auto resume, unfinished-turn nudge, refresh resume). Looked up by any harness, including retained
- * ones no longer installed.
+ * starts no hidden turn on them (unfinished-turn nudge, refresh resume, bare auto resume) except a usage-limit auto resume
+ * carrying the user's held messages. Looked up by any harness, including retained ones no longer installed.
  */
 export const attendedOnlyProviderKeys: ReadonlySet<string> = new Set<WorkbenchProviderKey>(["antigravity"]);
 /**

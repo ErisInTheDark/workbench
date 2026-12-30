@@ -78,7 +78,7 @@ const UNRANKED_LIMIT = 1_000;
 const DEFAULT_LIMIT = 20;
 
 const STATUS_OF: Record<ThreadStatus["kind"], ThreadListStatus> = {
-  compacting: "waiting", waitingForClaims: "waiting", waitingForEvents: "waiting", waiting: "waiting", resumes: "waiting", reconnecting: "waiting",
+  compacting: "waiting", waitingForClaims: "waiting", waitingForEvents: "waiting", waiting: "waiting", resumes: "waiting", returns: "waiting", reconnecting: "waiting",
   proposedCommit: "proposed-commit", needsAttention: "needs-attention", working: "working", stopped: "stopped",
   committed: "done", done: "done", completed: "done",
 };
@@ -391,7 +391,7 @@ export default class WorkbenchThreadFinderController {
     if (hit.status === "archived") return "Archived";
     if (hit.status === "settled") return "Settled";
     const { kind, attention, resumeAt } = hit.described;
-    if (kind === "resumes") return `Resumes in ${age(resumeAt!, now)}`;
+    if (kind === "resumes" || kind === "returns") return `${THREAD_STATUS_LABELS[kind]} in ${age(resumeAt!, now)}`;
     return attention ? `${THREAD_STATUS_LABELS[kind]}: ${attention}` : THREAD_STATUS_LABELS[kind];
   }
 

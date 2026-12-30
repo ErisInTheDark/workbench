@@ -1,6 +1,6 @@
 /*
  * No production exports. Regression wards for when threads auto resume: attribution (and reporting usage limits whatever the
- * settings), waiting, spreading, re-gating, due compaction, attended-only providers never resuming, giving up, and a
+ * settings), waiting, spreading, re-gating, due compaction, attended-only providers resuming only past usage limits, giving up, and a
  * recorded usage limit ending once quota reads open again.
  */
 import assert from "node:assert/strict";
@@ -401,19 +401,23 @@ test("a thread listening for MCP events resumes and compacts whatever the settin
   assert.deepEqual(limited.resumed, ["a"]);
 });
 
-test("an attended-only provider's thread never resumes itself, listening or not; others still do", async () => {
+test("an attended-only provider's thread resumes itself only past a usage limit, where the inbox decides; others resume as ever", async () => {
   const harnesses = { a: "antigravity", c: "antigravity" } as const;
   const run = harness({ threads: { a: interrupted, b: interrupted, c: interrupted }, listening: ["c"], harnesses });
   await run.controller.start();
   await run.advance(MINUTE);
-  assert.deepEqual(run.resumed, ["b"]);
+  assert.deepEqual(run.resumed, ["b"], "an interrupted attended-only thread never resumes, listening or not");
+
+  const transient = harness({ threads: { a: failed() }, harnesses });
+  transient.failTransiently("a");
+  await transient.advance(10 * MINUTE);
+  assert.deepEqual(transient.resumed, [], "nor does a transient failure");
 
   const limited = harness({ threads: { a: failed(), b: failed() }, limits: capped(START + MINUTE), harnesses });
   limited.fail("a", { resumeAt: START + MINUTE });
   limited.fail("b", { resumeAt: START + MINUTE });
-  limited.failTransiently("a");
   await limited.advance(10 * MINUTE);
-  assert.deepEqual(limited.resumed, ["b"]);
+  assert.deepEqual([...limited.resumed].sort(), ["a", "b"], "a usage limit arms it, and its resume carries only the user's held messages");
 });
 
 test("repeated endings give up: a crash loop stops, and so does a limit that never lifts", async () => {

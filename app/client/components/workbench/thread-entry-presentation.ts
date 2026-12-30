@@ -32,7 +32,7 @@ import {
 } from "./workbench-icons";
 
 export type ThreadListEntry = WorkbenchThreadSidebarEntry | WorkbenchPinnedThreadSummaryEntry;
-const MUTED_WAIT_KINDS: ReadonlySet<ThreadStatusKind> = new Set(["compacting", "waiting", "resumes", "reconnecting"]);
+const MUTED_WAIT_KINDS: ReadonlySet<ThreadStatusKind> = new Set(["compacting", "waiting", "resumes", "returns", "reconnecting"]);
 type PinnedDraftSummaryEntry = Extract<WorkbenchPinnedThreadSummaryEntry, { entryKind: "draft" }>;
 
 export function isPinnedDraftSummaryEntry(entry: ThreadListEntry): entry is PinnedDraftSummaryEntry {
@@ -65,7 +65,8 @@ export function describeThreadEntry(entry: ThreadListEntry, { attentionLabel = "
   const launching = isLaunchingDraftEntry(entry);
   const status = launching ? "Working"
     : !described ? "Draft"
-      : described.kind === "resumes" ? `Resumes ${formatRateLimitResetTime(described.resumeAt!)}`
+      : described.kind === "resumes" || described.kind === "returns"
+        ? `${THREAD_STATUS_LABELS[described.kind]} ${formatRateLimitResetTime(described.resumeAt!)}`
         : described.attention || THREAD_STATUS_LABELS[described.kind];
   const hasAttentionDetails = entry.entryKind !== "draft" && Boolean(
     attentionLabel.trim() || hasProposedCommit

@@ -26,6 +26,12 @@ test("a proposed commit outranks only listening for events, and a provider resum
   assert.equal(describeThreadStatus(row({ lifecycle: completed, gitArc: proposedArc, waitingFor: "other" })).kind, "waiting");
   const failed = row({ lifecycle: { kind: "needsAttention", reason: "providerFailed", settled: false, resumeAt: 5, error: "limit", turnId: "turn" } });
   assert.deepEqual([describeThreadStatus(failed).kind, describeThreadStatus(failed).resumeAt], ["resumes", 5]);
+  const attendedOnly = row({
+    provider: "antigravity",
+    lifecycle: { kind: "needsAttention", reason: "providerFailed", settled: false, resumeAt: 5, error: "limit", turnId: "turn" },
+  });
+  assert.deepEqual([describeThreadStatus(attendedOnly).kind, describeThreadStatus(attendedOnly).resumeAt], ["returns", 5],
+    "an attended-only provider resumes only with held messages, so its wait names only when usage returns");
 });
 
 test("needs attention carries what the thread waits on only while it needs attention", () => {

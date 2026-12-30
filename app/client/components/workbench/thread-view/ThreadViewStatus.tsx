@@ -168,7 +168,7 @@ export default function ThreadViewStatus ({
         } : null}
       />
     ) : null}
-    {!isDraftThreadView ? <ThreadErrorCard lifecycle={entry?.lifecycle}
+    {!isDraftThreadView ? <ThreadErrorCard lifecycle={entry?.lifecycle} provider={entry?.provider}
       onCancelAutoResume={() => { void daemon?.threads.stop({ threadId, intent: "stop" }); }} /> : null}
   </>;
 }
