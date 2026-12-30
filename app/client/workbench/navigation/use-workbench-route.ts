@@ -1,6 +1,7 @@
 /*
  * Exports:
  * - canCanonicalizeWorkbenchRoute: keep launch URLs intact until browser app state has loaded.
+ * - projectSelectionToRemember: the launch selection a route should save, never before app state has loaded.
  * - readWorkbenchRoute: the route a url (by default the current browser location) names under the saved launch selection.
  * - useWorkbenchRoute: derive routes from browser history, persist local launch selection, and expose guarded canonical
  *   navigation; a url that cannot open is replaced by its nearest salvageable one.
@@ -18,13 +19,34 @@ import { useWorkbenchClientState, useWorkbenchClientStateController } from "../.
 import WorkbenchProjectNavigation from "./workbench-project-navigation";
 import type WorkbenchClientStateController from "../state/WorkbenchClientStateController";
 import { useWorkbenchNavigate, useWorkbenchProjectNavigation, type WorkbenchNavigateOptions } from "./use-workbench-project-navigation";
-import { readWorkbenchLaunchSelection } from "workbench-shared/state/workbench-client-state";
+import { readWorkbenchLaunchSelection, type WorkbenchClientStateRecord } from "workbench-shared/state/workbench-client-state";
+import { areDeeplyEqual } from "workbench-shared/workbench/deep-equality";
 import { LogicalProjectIdSchema, type LogicalProjectId } from "workbench-shared/workbench/identity";
 
 const emptySubscribe = (_listener: () => void) => () => {};
 
 export function canCanonicalizeWorkbenchRoute(pathname: string, stateLoaded: boolean) {
   return pathname !== "/launch" || stateLoaded;
+}
+
+/** The selection to remember for the next launch; undefined writes nothing. Null `stored` means app state has not loaded. */
+export function projectSelectionToRemember(
+  selected: readonly string[] | null,
+  stored: readonly WorkbenchClientStateRecord[] | null,
+): LogicalProjectId[] | null | undefined {
+  // A launch drawn before its saved selection arrives shows a placeholder, not the user's choice.
+  if (!stored) return undefined;
+  // Another tab's saved launch preference is not a navigation intent in this tab.
+  const storedSelection = stored.find(record => record.kind === "lastProjectSelection");
+  if (storedSelection && areDeeplyEqual(storedSelection.selectedProjectIds, selected)) return undefined;
+  if (selected === null) return null;
+  const ids: LogicalProjectId[] = [];
+  for (const projectId of selected) {
+    const parsed = LogicalProjectIdSchema.safeParse(projectId);
+    if (!parsed.success) return undefined;
+    ids.push(parsed.data);
+  }
+  return ids;
 }
 
 /** The route the url names; outside render it reads the browser location now, as the route hook would on its next render. */
@@ -108,26 +130,14 @@ export function useWorkbenchRoute(client: WorkbenchClientController) {
   const canSaveSelection = route.view !== "invalid" && (!route.selectedProjectIds?.length || Boolean(route.logical));
   useEffect(() => {
     if (!canSaveSelection) return;
-    // Another tab's saved launch preference is not a navigation intent in this tab.
-    const storedSelection = state.getSnapshot().records.find(record => record.kind === "lastProjectSelection");
-    const storedSelectionKey = storedSelection?.selectedProjectIds === null
-      ? "unfiltered"
-      : storedSelection ? ["explicit", ...storedSelection.selectedProjectIds].join("\0") : "absent";
-    if (selectedProjectIdsKey === storedSelectionKey) return;
-    let selectedProjectIds: LogicalProjectId[] | null = null;
-    if (selectedProjectIdsKey !== "unfiltered") {
-      selectedProjectIds = [];
-      for (const projectId of selectedProjectIdsKey.split("\0").slice(1)) {
-        const parsed = LogicalProjectIdSchema.safeParse(projectId);
-        if (!parsed.success) return;
-        selectedProjectIds.push(parsed.data);
-      }
-    }
+    const selected = selectedProjectIdsKey === "unfiltered" ? null : selectedProjectIdsKey.split("\0").slice(1);
+    const selectedProjectIds = projectSelectionToRemember(selected, stateLoaded ? state.getSnapshot().records : null);
+    if (selectedProjectIds === undefined) return;
     void state.put({ kind: "lastProjectSelection", selectedProjectIds }).catch((error) => {
       const message = error instanceof Error ? error.message : "Unknown app-state mutation failure.";
       console.warn("Workbench last project selection could not be saved.", message.slice(0, 500));
     });
-  }, [canSaveSelection, selectedProjectIdsKey, state]);
+  }, [canSaveSelection, selectedProjectIdsKey, state, stateLoaded]);
 
   return {
     navigateToRoute,
