@@ -51,7 +51,7 @@ const goSnapshot = (quota: OpenCodeGoQuota, base: Pick<WorkbenchRateLimitSnapsho
     value ? [rateLimitWindow(kind, { usedPercent: value.percent, resetsAt: value.resetsAt })] : [];
   return {
     rateLimits: {
-      ...base, extraCredits: null, capped: false, stale: false,
+      ...base, extraCredits: null, extraUsage: false, capped: false, stale: false,
       windows: [
         ...window(RATE_LIMIT_WINDOWS.fiveHour, quota.windows.rolling),
         ...window(RATE_LIMIT_WINDOWS.weekly, quota.windows.weekly),
@@ -76,7 +76,7 @@ const commandCodeSnapshot = (quota: CommandCodeQuota, base: Pick<WorkbenchRateLi
         })] : [],
       ],
       extraCredits: quota.purchasedCredits,
-      // Included-credit windows can be bypassed by extra credits, so only upstream refusals say a turn is capped.
+      extraUsage: (quota.purchasedCredits ?? 0) > 0,
       capped: false,
       stale: quota.stale,
     },
@@ -87,7 +87,7 @@ const commandCodeSnapshot = (quota: CommandCodeQuota, base: Pick<WorkbenchRateLi
 /** The whole weekly limit regenerates over one week, so each step's interval follows from its share. */
 const syntheticSnapshot = (quota: SyntheticQuota, base: Pick<WorkbenchRateLimitSnapshot, "limitId" | "limitName">): Read => ({
   rateLimits: {
-    ...base, extraCredits: null, capped: false, stale: false,
+    ...base, extraCredits: null, extraUsage: false, capped: false, stale: false,
     windows: [rateLimitWindow(RATE_LIMIT_WINDOWS.weekly, {
       usedPercent: quota.weekly.usedPercent,
       resetsAt: quota.weekly.nextRefillAt,
@@ -105,6 +105,7 @@ const openDesignGoSnapshot = (quota: OpenDesignGoQuota, base: Pick<WorkbenchRate
     ...base, capped: false, stale: false,
     windows: quota.windows.map(window => rateLimitWindow(rateLimitWindowKind(window.durationMins, "allowance"), window)),
     extraCredits: quota.walletUsd,
+    extraUsage: false,
   },
   identity: { fingerprint: quota.accountFingerprint, label: quota.accountLabel },
 });

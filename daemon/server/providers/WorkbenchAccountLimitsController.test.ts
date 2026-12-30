@@ -9,7 +9,7 @@ const limits = (usedPercent: number): WorkbenchAccountLimits => ({
   sources: [{
     identity: null,
     rateLimits: {
-      limitId: "claude", limitName: null, extraCredits: null, capped: false, stale: false,
+      limitId: "claude", limitName: null, extraCredits: null, extraUsage: false, capped: false, stale: false,
       windows: [{ key: "5h", label: "5h", usedPercent, durationMins: 300, resetsAt: null, refill: null }],
     },
   }],

@@ -216,4 +216,11 @@ export const threadStateRequests = {
       context.database.prepare("DELETE FROM workbench_thread_usage_limits WHERE harness = ?").run(harness);
     },
   }),
+  /** Only while the thread still waits on that provider, so a limit recorded on another one stands. */
+  clearThreadUsageLimit: defineDatabaseRequest({
+    ordering: "threadStateWrite",
+    run: (context, threadId: string, harness: WorkbenchHarness) => {
+      context.database.prepare("DELETE FROM workbench_thread_usage_limits WHERE thread_id = ? AND harness = ?").run(threadId, harness);
+    },
+  }),
 };

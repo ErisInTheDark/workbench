@@ -60,6 +60,7 @@ test("each source stays separate, with its own account, and a model spends its p
     { key: "monthly", durationMins: 44_640, resetsAt: 9_000 },
   ], "an unknown window is absent, not 0%; the billing month keeps its real length");
   assert.equal(commandCode?.rateLimits.extraCredits, 12.5);
+  assert.equal(commandCode?.rateLimits.extraUsage, true, "purchased credits carry turns past spent windows");
   assert.equal(limits.preferredLimitId, "opencode-go", "callers that cannot name a model keep Go");
 });
 
@@ -77,6 +78,7 @@ test("OpenDesign Go's plan windows land on the standard window kinds, with its w
     { key: "5h", usedPercent: 25 }, { key: "weekly", usedPercent: 0 },
   ]);
   assert.equal(openDesign?.rateLimits.extraCredits, 1.2);
+  assert.equal(openDesign?.rateLimits.extraUsage, false, "its wallet is not known to carry turns past spent windows");
   assert.equal(openDesign?.identity?.label, "me@example.com");
 });
 

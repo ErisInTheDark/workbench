@@ -86,15 +86,21 @@ export function claudeAccountLimits(
   account: AccountInfo | null = null,
 ): WorkbenchAccountLimits {
   const limits = usage.rate_limits;
+  const extra = limits?.extra_usage?.is_enabled
+    ? usageWindow({ utilization: limits.extra_usage.utilization, resets_at: null }, EXTRA_USAGE)
+    : null;
   const windows = [
     usageWindow(limits?.five_hour, RATE_LIMIT_WINDOWS.fiveHour),
     usageWindow(limits?.seven_day, RATE_LIMIT_WINDOWS.weekly),
     ...(limits?.model_scoped ?? []).map(modelWindow),
-    limits?.extra_usage?.is_enabled ? usageWindow({ utilization: limits.extra_usage.utilization, resets_at: null }, EXTRA_USAGE) : null,
+    extra && { ...extra, extra: true },
   ].flatMap(window => window ? [window] : []).slice(0, MAX_WINDOWS);
   return {
     sources: [{
-      rateLimits: { limitId: "claude", limitName: "Claude", windows, extraCredits: null, capped: false, stale: false },
+      rateLimits: {
+        limitId: "claude", limitName: "Claude", windows, extraCredits: null,
+        extraUsage: extra !== null && extra.usedPercent < 100, capped: false, stale: false,
+      },
       identity: claudeIdentity(account),
     }],
     preferredLimitId: null,

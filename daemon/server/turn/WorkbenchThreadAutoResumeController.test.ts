@@ -1,6 +1,7 @@
 /*
  * No production exports. Regression wards for when threads auto resume: attribution (and reporting usage limits whatever the
- * settings), waiting, spreading, re-gating, due compaction, attended-only providers never resuming, and giving up.
+ * settings), waiting, spreading, re-gating, due compaction, attended-only providers never resuming, giving up, and a
+ * recorded usage limit ending once quota reads open again.
  */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
@@ -27,7 +28,7 @@ const question: WorkbenchThreadLifecycle = { kind: "needsAttention", reason: "pe
 
 function quota(limitId: string, usedPercent: number, resetsAt: number | null): WorkbenchRateLimitSnapshot {
   return {
-    limitId, limitName: null, extraCredits: null, capped: false, stale: false,
+    limitId, limitName: null, extraCredits: null, extraUsage: false, capped: false, stale: false,
     windows: [{ key: "5h", label: "5h", usedPercent, durationMins: 300, resetsAt, refill: null }],
   };
 }
@@ -96,6 +97,8 @@ function harness(options: {
     clearUsageLimits: async harness => {
       for (const id of [...usageLimits.keys()]) if (read(id)?.harness === harness) usageLimits.delete(id);
     },
+    readUsageLimit: async id => (usageLimits.get(id) ?? 0) > now ? read(id)?.harness ?? null : null,
+    clearThreadUsageLimit: async (id, harness) => { if (read(id)?.harness === harness) usageLimits.delete(id); },
     resume: async (thread, _turn, outcome) => {
       onFailed.set(thread.threadId, outcome.onFailed);
       if (options.dueCause && outcome.whenCompactionDue(options.dueCause) === "hold") {
@@ -154,6 +157,20 @@ test("a failure at the usage cap waits for the latest reset, whatever the error 
   run.state.limits = null;
   await run.advance(2 * MINUTE);
   assert.deepEqual(run.resumed, ["a"]);
+});
+
+test("a stated usage-limit wait ends once the thread's quota reads open again, never on an unreadable or still-capped read", async () => {
+  const resetAt = START + 300 * MINUTE;
+  const run = harness({ threads: { a: failed() }, limits: capped(resetAt) });
+  run.fail("a", { resumeAt: resetAt });
+  await run.settle();
+  assert.equal(await run.controller.limitedProvider("a"), "claude");
+  run.state.limits = null;
+  assert.equal(await run.controller.limitedProvider("a"), "claude", "an unreadable quota keeps the wait");
+  const extraUsage = { ...quota("codex", 100, resetAt), extraUsage: true };
+  run.state.limits = { sources: [{ rateLimits: extraUsage, identity: null }], preferredLimitId: null, limitIdByModelProvider: null };
+  assert.equal(await run.controller.limitedProvider("a"), null);
+  assert.equal(run.usageLimits.has("a"), false);
 });
 
 test("a failure below the cap with no provider word stays a plain thread error", async () => {

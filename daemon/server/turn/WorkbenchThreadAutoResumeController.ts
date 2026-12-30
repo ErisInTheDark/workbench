@@ -5,7 +5,7 @@
  * - default WorkbenchThreadAutoResumeController: own when threads auto resume: attribute failed turns to usage limits by the provider's
  *   word or the cap of the quota the thread's model spends (reporting each such failure, so its subagents stop), wait for that quota, spread resumes out, re-gate that quota's threads when
  *   one fails on the limit again; record each provider-stated usage-limit reset durably for its provider, independent of whether auto resume stays armed,
- *   clearing a provider's on account change;
+ *   clearing a provider's on account change and a thread's once a current quota read shows its quota open again (`limitedProvider`);
  *   resume failures the provider calls transient once it is reachable again; and apply the user's
  *   settings, except to attended-only providers' threads, which never resume themselves, and threads listening for MCP events,
  *   which otherwise always resume and compact. The thread's lifecycle is the durable arm,
@@ -13,7 +13,7 @@
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness } from "workbench-shared/types";
-import type { WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
+import { WorkbenchThreadIdSchema, type WorkbenchThreadId, type WorkbenchTurnId } from "workbench-shared/workbench/identity";
 import { WorkbenchAccountLimits, WorkbenchRateLimitWindow } from "workbench-shared/workbench/provider/provider-account";
 import type { WorkbenchProviderObservation } from "workbench-shared/workbench/provider/provider-observation";
 import { attendedOnlyProviderKeys } from "workbench-shared/workbench/provider/provider-registrations";
@@ -113,6 +113,10 @@ export default class WorkbenchThreadAutoResumeController {
     recordUsageLimit(thread: AutoResumeThread, limitedUntil: number): Promise<void>;
     /** A different account on this provider may have quota: no thread stays limited on it. */
     clearUsageLimits(harness: WorkbenchHarness): Promise<void>;
+    /** The provider whose recorded reset the thread still waits out, or null. */
+    readUsageLimit(threadId: string): Promise<WorkbenchHarness | null>;
+    /** The thread's quota on this provider is open again: it no longer waits on it. */
+    clearThreadUsageLimit(threadId: string, harness: WorkbenchHarness): Promise<void>;
     /** Whether this thread's cache will have expired by then, going by its size and activity now. */
     cacheExpiredBy(threadId: WorkbenchThreadId, at: number): Promise<boolean>;
     /** Starts the resume; `onFailed` means it never ran, `onHeld` that a due compaction left it for the user. Throws only when not scheduled. */
@@ -171,6 +175,22 @@ export default class WorkbenchThreadAutoResumeController {
       this.ports.log({ source: "THREAD", subject: `${harness} usage limits clear`, status: "failed", error });
     });
     this.kick();
+  }
+
+  /**
+   * The provider the thread waits out a recorded reset on. Quota opening early, such as extra usage turned on, ends the
+   * wait for this thread once a current read shows it; a read that cannot say keeps it.
+   */
+  async limitedProvider(threadId: string): Promise<WorkbenchHarness | null> {
+    const harness = await this.ports.readUsageLimit(threadId);
+    if (!harness) return null;
+    const thread = await this.ports.readThread(WorkbenchThreadIdSchema.parse(threadId)).catch(() => null);
+    if (!thread) return harness;
+    const model = await this.ports.readModel({ ...thread, harness }).catch(() => null);
+    const selected = await this.selected(harness, model).catch(() => null);
+    if (!selected || WorkbenchAccountLimits.usageCap(selected, { model })) return harness;
+    await this.ports.clearThreadUsageLimit(threadId, harness);
+    return null;
   }
 
   dispose() {

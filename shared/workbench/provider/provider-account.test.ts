@@ -1,5 +1,5 @@
 /*
- * No production exports. Regression wards for what counts as an account's usage cap and when it lifts, for which
+ * No production exports. Regression wards for what counts as an account's usage cap (extra usage included) and when it lifts, for which
  * source and windows a model spends, and for how much of a wider window an allowance inside it may still take.
  */
 import assert from "node:assert/strict";
@@ -10,7 +10,7 @@ const window = (usedPercent: number, resetsAt: number | null, extra: Partial<Wor
   ({ key: "5h", label: "5h", usedPercent, durationMins: 300, resetsAt, refill: null, ...extra });
 
 function snapshot(windows: WorkbenchRateLimitWindow[], extra: Partial<WorkbenchRateLimitSnapshot> = {}): WorkbenchRateLimitSnapshot {
-  return { limitId: "codex", limitName: null, windows, extraCredits: null, capped: false, stale: false, ...extra };
+  return { limitId: "codex", limitName: null, windows, extraCredits: null, extraUsage: false, capped: false, stale: false, ...extra };
 }
 
 const go = { fingerprint: "a".repeat(16), label: null };
@@ -73,6 +73,20 @@ test("an allowance's open share of the wider window is never more than that wind
   assert.equal(WorkbenchRateLimitWindow.openShare(fable(60), weekly(88)), 12);
   assert.equal(WorkbenchRateLimitWindow.openShare(fable(100), weekly(64)), 0);
   assert.equal(WorkbenchRateLimitWindow.openShare(window(30, 10), weekly(10)), 70, "a window within none is counted whole");
+});
+
+const extraWindow = (usedPercent: number) => window(usedPercent, null, { key: "extra", label: "Extra usage", durationMins: 43_200, extra: true });
+
+test("extra usage lets turns past exhausted included windows, but never past the provider's own refusal", () => {
+  const spent = [window(100, 10), extraWindow(20)];
+  assert.equal(WorkbenchAccountLimits.usageCap({ rateLimits: snapshot(spent, { extraUsage: true }) }), null);
+  assert.deepEqual(WorkbenchAccountLimits.usageCap({ rateLimits: snapshot(spent, { extraUsage: true, capped: true }) }), { resumeAt: 10 });
+  assert.deepEqual(WorkbenchAccountLimits.usageCap({ rateLimits: snapshot(spent) }), { resumeAt: 10 }, "without extra usage the window caps");
+});
+
+test("a spent extra-usage allowance caps nothing by itself", () => {
+  assert.equal(WorkbenchAccountLimits.usageCap({ rateLimits: snapshot([window(30, 10), extraWindow(100)]) }), null);
+  assert.deepEqual(WorkbenchAccountLimits.usageCap({ rateLimits: snapshot([window(100, 10), extraWindow(100)]) }), { resumeAt: 10 });
 });
 
 test("a cap reported without any reset time is still a cap", () => {

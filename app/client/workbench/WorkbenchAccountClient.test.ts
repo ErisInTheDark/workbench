@@ -44,7 +44,7 @@ function model(id: string): WorkbenchModelOption {
 }
 
 function rateLimits(limitName: string): WorkbenchAccountLimits {
-  const snapshot: WorkbenchRateLimitSnapshot = { limitId: "codex", limitName, windows: [], extraCredits: null, capped: false, stale: false };
+  const snapshot: WorkbenchRateLimitSnapshot = { limitId: "codex", limitName, windows: [], extraCredits: null, extraUsage: false, capped: false, stale: false };
   return { sources: [{ rateLimits: snapshot, identity: null }], preferredLimitId: null, limitIdByModelProvider: null };
 }
 
@@ -196,7 +196,7 @@ function watched(now: () => number) {
 
 const account = (letter: string) => ({ fingerprint: letter.repeat(32), label: null });
 const snapshot = (limitId: string, window: Partial<WorkbenchRateLimitWindow> & { usedPercent: number }): WorkbenchRateLimitSnapshot => ({
-  limitId, limitName: null, extraCredits: null, capped: false, stale: false,
+  limitId, limitName: null, extraCredits: null, extraUsage: false, capped: false, stale: false,
   windows: [{ key: "5h", label: "5h", durationMins: 300, resetsAt: 1_000_000, refill: null, ...window }],
 });
 

@@ -1,5 +1,6 @@
 /*
- * No production exports. Regression wards for reading Codex's wire limits into keyed, ms-timed windows.
+ * No production exports. Regression wards for reading Codex's wire limits into keyed, ms-timed windows, and whether
+ * credits carry turns past them.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -21,6 +22,13 @@ test("windows are keyed by what they are and timed in ms", () => {
     { key: "weekly", label: "Weekly", resetsAt: 2_000_000 },
   ]);
   assert.equal(snapshot?.extraCredits, 58442.5994037500);
+});
+
+test("credits carry turns past spent windows only while the account has them", () => {
+  assert.equal(codexRateLimitSnapshot(wire("codex"))?.extraUsage, true);
+  assert.equal(codexRateLimitSnapshot(wire("codex", { credits: { hasCredits: false, unlimited: true, balance: null } }))?.extraUsage, true);
+  assert.equal(codexRateLimitSnapshot(wire("codex", { credits: { hasCredits: false, unlimited: false, balance: "0" } }))?.extraUsage, false);
+  assert.equal(codexRateLimitSnapshot(wire("codex", { credits: null }))?.extraUsage, false);
 });
 
 test("an unfamiliar window length keeps its own key, and a reported limit caps", () => {

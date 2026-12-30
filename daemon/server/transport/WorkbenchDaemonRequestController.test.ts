@@ -566,7 +566,7 @@ test("stats commands refresh limits while reads arrive only through observations
 test("account limit reads answer from the shared limits read, never reading the provider again", async () => {
   const limits: WorkbenchAccountLimits = {
     sources: [{ identity: null, rateLimits: {
-      limitId: "claude", limitName: null, extraCredits: null, capped: false, stale: false,
+      limitId: "claude", limitName: null, extraCredits: null, extraUsage: false, capped: false, stale: false,
       windows: [{ key: "5h", label: "5h", usedPercent: 25, durationMins: 300, resetsAt: null, refill: null }],
     } }],
     preferredLimitId: null, limitIdByModelProvider: null,

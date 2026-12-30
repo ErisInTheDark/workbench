@@ -26,7 +26,7 @@ const unused = async (): Promise<never> => { throw new Error("Unexpected databas
 const readLimits = async () => null;
 
 const snapshot = (limitId: string): WorkbenchRateLimitSnapshot => ({
-  limitId, limitName: null, extraCredits: null, capped: false, stale: false,
+  limitId, limitName: null, extraCredits: null, extraUsage: false, capped: false, stale: false,
   windows: [{ key: "weekly", label: "Weekly", usedPercent: 25, durationMins: 10_080, resetsAt: 1_800_000_000_000, refill: null }],
 });
 

@@ -15,7 +15,7 @@ function window(fields: Partial<WorkbenchRateLimitWindow> & Pick<WorkbenchRateLi
 }
 
 function source(limitId: string, windows: WorkbenchRateLimitWindow[]) {
-  return { identity: null, rateLimits: { limitId, limitName: null, windows, extraCredits: null, capped: false, stale: false } };
+  return { identity: null, rateLimits: { limitId, limitName: null, windows, extraCredits: null, extraUsage: false, capped: false, stale: false } };
 }
 
 const claude: WorkbenchAccountLimits = {

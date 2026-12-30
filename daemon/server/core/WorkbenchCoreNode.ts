@@ -570,7 +570,7 @@ function createWorkbenchCoreFeature(
     inbox,
     admission,
     questionnaireAnswers: questionnaireResponses,
-    usageLimits: { limitedProvider: threadId => database.readUsageLimitedProvider(threadId, Date.now()) },
+    usageLimits: { limitedProvider: threadId => turns.autoResume.limitedProvider(threadId) },
     autoCompact,
     compaction,
     approvals,

@@ -46,6 +46,7 @@ function snapshotOf(wire: z.infer<typeof wireSnapshot>, fallbackLimitId: string)
     limitName: wire.limitName,
     windows,
     extraCredits: Number.isFinite(balance) && balance >= 0 ? balance : null,
+    extraUsage: wire.credits !== null && (wire.credits.unlimited || wire.credits.hasCredits),
     capped: wire.rateLimitReachedType !== null,
     stale: false,
   };

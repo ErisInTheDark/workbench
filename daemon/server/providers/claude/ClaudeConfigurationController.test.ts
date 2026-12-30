@@ -171,21 +171,25 @@ test("a lone default alias shows its canonical ID instead of a placeholder name"
   assert.deepEqual(model?.aliases, ["default"]);
 });
 
-test("Claude plan usage maps 5h, weekly and extra-usage windows, and an exhausted window caps", () => {
-  const limits = claudeAccountLimits({
+test("Claude plan usage maps 5h, weekly and extra-usage windows; extra usage left keeps an exhausted window from capping", () => {
+  const fiveHourReset = Date.parse("2026-10-01T05:00:00.000Z");
+  const limits = (extra: { is_enabled: boolean; utilization: number }) => claudeAccountLimits({
     rate_limits: {
       five_hour: { utilization: 100, resets_at: "2026-10-01T05:00:00.000Z" },
       seven_day: { utilization: 42.5, resets_at: null },
-      extra_usage: { is_enabled: true, monthly_limit: 50, used_credits: 10, utilization: 20 },
+      extra_usage: { monthly_limit: 50, used_credits: 10, ...extra },
     },
   });
-  const selected = WorkbenchAccountLimits.select(limits)!;
-  assert.deepEqual(selected.rateLimits.windows.map(({ key, label, usedPercent, resetsAt }) => ({ key, label, usedPercent, resetsAt })), [
-    { key: "5h", label: "5h", usedPercent: 100, resetsAt: Date.parse("2026-10-01T05:00:00.000Z") },
-    { key: "weekly", label: "Weekly", usedPercent: 42.5, resetsAt: null },
-    { key: "extra", label: "Extra usage", usedPercent: 20, resetsAt: null },
+  const selected = WorkbenchAccountLimits.select(limits({ is_enabled: true, utilization: 20 }))!;
+  assert.deepEqual(selected.rateLimits.windows.map(({ key, label, usedPercent, resetsAt, extra }) => ({ key, label, usedPercent, resetsAt, extra })), [
+    { key: "5h", label: "5h", usedPercent: 100, resetsAt: fiveHourReset, extra: undefined },
+    { key: "weekly", label: "Weekly", usedPercent: 42.5, resetsAt: null, extra: undefined },
+    { key: "extra", label: "Extra usage", usedPercent: 20, resetsAt: null, extra: true },
   ]);
-  assert.deepEqual(WorkbenchAccountLimits.usageCap(selected), { resumeAt: Date.parse("2026-10-01T05:00:00.000Z") });
+  assert.equal(WorkbenchAccountLimits.usageCap(selected), null);
+  for (const extra of [{ is_enabled: true, utilization: 100 }, { is_enabled: false, utilization: 0 }]) {
+    assert.deepEqual(WorkbenchAccountLimits.usageCap(WorkbenchAccountLimits.select(limits(extra))!), { resumeAt: fiveHourReset });
+  }
 });
 
 test("model allowances map to weekly windows only their models spend, inside the week where their share is known", () => {

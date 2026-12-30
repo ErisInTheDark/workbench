@@ -98,7 +98,7 @@ export function antigravityAccountLimits(usage: Extract<AntigravityUsage, { kind
     : null;
   const sources = usage.groups.map(entry => ({
     rateLimits: {
-      limitId: `antigravity-${entry.key}`, limitName: entry.label, windows: entry.windows, extraCredits: null, capped: false, stale: false,
+      limitId: `antigravity-${entry.key}`, limitName: entry.label, windows: entry.windows, extraCredits: null, extraUsage: false, capped: false, stale: false,
     },
     identity,
   }));

@@ -181,7 +181,7 @@ export default class WorkbenchTurnRuntimeFeature {
           .find(option => matchesWorkbenchModelOption(option, model))?.displayName ?? null),
       replayUnavailable: async threadId => {
         const entry = await lookup.entry(threadId);
-        const limited = entry && await database.readUsageLimitedProvider(entry.threadId, Date.now());
+        const limited = entry && await this.autoResume.limitedProvider(entry.threadId);
         return (limited !== null && limited === entry?.provider) || await autoCompact.cacheCold(threadId);
       },
       observeFreshSession: threadId => ports.observeFreshSession(threadId),
@@ -333,6 +333,8 @@ export default class WorkbenchTurnRuntimeFeature {
         await database.recordThreadUsageLimit(threadId, harness, limitedUntil);
       },
       clearUsageLimits: async harness => { await database.clearProviderUsageLimits(harness); },
+      readUsageLimit: threadId => database.readUsageLimitedProvider(threadId, Date.now()),
+      clearThreadUsageLimit: async (threadId, harness) => { await database.clearThreadUsageLimit(threadId, harness); },
       resume: async ({ harness, threadId }, turnId, { whenCompactionDue, onHeld, onFailed }) => {
         const steers = await ports.run("threadActions", actions => actions.undeliveredUserSteers(threadId, turnId), "auto resume steers");
         continuations.autoResume(harness, { threadId, turnId }, {

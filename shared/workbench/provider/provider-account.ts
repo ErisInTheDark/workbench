@@ -1,9 +1,10 @@
 /*
  * Exports:
  * - WorkbenchRateLimitWindowSchema/WorkbenchRateLimitWindow: one keyed, provider-labelled quota window: use, reset or
- *   next refill, how it refills, which models spend it and the wider window it sits within; whether a model spends it
- *   and how much of that wider window it may still take.
- * - WorkbenchRateLimitSnapshotSchema/WorkbenchRateLimitSnapshot: one quota source's windows, extra credits and cap.
+ *   next refill, how it refills, which models spend it, the wider window it sits within and whether it is extra usage;
+ *   whether a model spends it and how much of that wider window it may still take.
+ * - WorkbenchRateLimitSnapshotSchema/WorkbenchRateLimitSnapshot: one quota source's windows, extra credits, whether
+ *   extra usage carries turns past exhausted windows, and cap.
  * - WorkbenchAccountIdentitySchema/WorkbenchAccountIdentity: which signed-in account a limits read belongs to.
  * - WorkbenchAccountLimitsSchema/WorkbenchAccountLimits: every quota source with its account; which source a model
  *   spends; whether a source caps a model's turns.
@@ -31,6 +32,8 @@ export const WorkbenchRateLimitWindowSchema = z.object({
     key: z.string().min(1).max(40),
     percent: z.number().positive().max(100),
   }).nullish(),
+  /** Paid usage turns spend only once included windows run out, so it never caps turns by itself. */
+  extra: z.boolean().optional(),
 });
 export type WorkbenchRateLimitWindow = z.infer<typeof WorkbenchRateLimitWindowSchema>;
 
@@ -56,6 +59,8 @@ export const WorkbenchRateLimitSnapshotSchema = z.object({
   windows: z.array(WorkbenchRateLimitWindowSchema).max(8),
   /** Purchased balance in the provider's own units, kept apart from included quota. */
   extraCredits: z.number().nonnegative().nullable().default(null),
+  /** Turns go on, billed as extra usage, once included windows run out. */
+  extraUsage: z.boolean().default(false),
   /** The provider says turns are refused now, whatever the windows show. */
   capped: z.boolean().default(false),
   /** The last good read, shown after a later refresh of this source failed. */
@@ -115,14 +120,16 @@ export const WorkbenchAccountLimits = {
   },
 
   /**
-   * Null below the cap for a turn on `model`, which only the windows that model spends decide. At it, when quota returns
-   * in ms: the latest exhausted window's reset (a refilling window's next refill), or null when none says.
+   * Null below the cap for a turn on `model`, which only the included windows that model spends decide, and never while
+   * extra usage carries turns past them. At it, when quota returns in ms: the latest exhausted window's reset (a
+   * refilling window's next refill), or null when none says.
    */
   usageCap(
     { rateLimits }: Pick<WorkbenchSelectedRateLimits, "rateLimits">, { model }: { model?: string | null } = {},
   ): { resumeAt: number | null } | null {
-    const exhausted = rateLimits.windows.filter(window => window.usedPercent >= 100 && WorkbenchRateLimitWindow.spentBy(window, model));
-    if (!exhausted.length && !rateLimits.capped) return null;
+    const exhausted = rateLimits.windows.filter(window =>
+      !window.extra && window.usedPercent >= 100 && WorkbenchRateLimitWindow.spentBy(window, model));
+    if (!rateLimits.capped && (!exhausted.length || rateLimits.extraUsage)) return null;
     const resets = exhausted.flatMap(window => window.resetsAt === null ? [] : [window.resetsAt]);
     return { resumeAt: resets.length ? Math.max(...resets) : null };
   },
