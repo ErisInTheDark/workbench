@@ -2,7 +2,7 @@
  * Exports:
  * - ProjectStoreKeySchema: one single-line store key.
  * - ProjectStoreEntrySchema/ProjectStoreEntry: one readable value, or a key whose value cannot be decrypted here.
- * - ProjectStoreSnapshotSchema/ProjectStoreSnapshot: every entry for one project.
+ * - ProjectStoreSnapshotSchema/ProjectStoreSnapshot: every entry for one project, plus keys a linked worktree inherits.
  * - ProjectStoreReadRequestSchema/ProjectStoreReadRequest: project-qualified store read.
  * - ProjectStoreUpdateRequestSchema/ProjectStoreUpdateRequest: transactional upserts and removals for one project.
  * - ProjectStoreUpdateResultSchema/ProjectStoreUpdateResult: acknowledged update.
@@ -19,7 +19,11 @@ export const ProjectStoreEntrySchema = z.union([
 ]);
 export type ProjectStoreEntry = z.infer<typeof ProjectStoreEntrySchema>;
 
-export const ProjectStoreSnapshotSchema = z.object({ entries: z.array(ProjectStoreEntrySchema) }).strict();
+export const ProjectStoreSnapshotSchema = z.object({
+  entries: z.array(ProjectStoreEntrySchema),
+  /** A linked worktree's main checkout and every key stored there, never values; reads fall back to them after own keys. */
+  inherited: z.object({ rootPath: z.string(), keys: z.array(ProjectStoreKeySchema) }).optional(),
+});
 export type ProjectStoreSnapshot = z.infer<typeof ProjectStoreSnapshotSchema>;
 
 export const ProjectStoreReadRequestSchema = z.object({ projectId: ProjectIdSchema }).strict();

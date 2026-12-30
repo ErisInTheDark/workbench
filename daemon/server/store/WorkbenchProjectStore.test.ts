@@ -1,4 +1,4 @@
-/* No production exports. Tests encrypted store reads, writes, shared-root cwd reads and identity changes through real SQLite rows. */
+/* No production exports. Tests encrypted store reads, writes, shared-root and main-checkout cwd reads and identity changes through real SQLite rows. */
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import Database from "better-sqlite3";
@@ -24,6 +24,7 @@ function fixture(context: TestContext) {
     readDeviceIdentity: () => identity.read(),
     resolveProjectById: async projectId => projectId === workspace.id ? workspace : project,
     resolveProjectFromCwd: async () => ({ project, sharedRootProjectIds: [workspace.id] }),
+    resolveMainCheckout: async () => null,
     user: () => "synthetic-user",
   });
   return { database, project, workspace, identity, create };
@@ -49,6 +50,29 @@ test("cwd reads fall back to projects sharing the root, preferring the cwd's own
   assert.deepEqual(await store.getFromCwd("/synthetic/project/sub", "TOKEN"), { value: "from-workspace" });
   assert.deepEqual(await store.getFromCwd("/synthetic/project/sub", "BOTH"), { value: "checkout" });
   assert.deepEqual(await store.getFromCwd("/synthetic/project/sub", "MISSING"), { value: null, projectIds: [testProjectIds.project, workspace.id] });
+});
+
+test("a linked worktree reads its main checkout's values after its own, and lists the keys stored there", async context => {
+  const { database, project } = fixture(context);
+  database.prepare("INSERT INTO workbench_projects(id) VALUES (?)").run(testProjectIds.first);
+  const worktree = { ...project, id: testProjectIds.first, root: "/synthetic/project+lab", rootPath: "/synthetic/project+lab" } as ResolvedProject;
+  const store = new WorkbenchProjectStore({
+    execute: async command => new WorkbenchProjectStoreRepository(database).execute(command),
+    readDeviceIdentity: async () => "device-a",
+    resolveProjectById: async projectId => projectId === worktree.id ? worktree : project,
+    resolveProjectFromCwd: async () => ({ project: worktree }),
+    resolveMainCheckout: async candidate => candidate.id === worktree.id ? project : null,
+    user: () => "synthetic-user",
+  });
+  await store.update({ projectId: project.id, upserts: [{ key: "TOKEN", value: "main" }, { key: "BOTH", value: "main" }], removals: [] });
+  await store.update({ projectId: worktree.id, upserts: [{ key: "BOTH", value: "worktree" }], removals: [] });
+  assert.deepEqual(await store.getFromCwd("/synthetic/project+lab", "TOKEN"), { value: "main" });
+  assert.deepEqual(await store.getFromCwd("/synthetic/project+lab", "BOTH"), { value: "worktree" });
+  assert.deepEqual(await store.getFromCwd("/synthetic/project+lab", "MISSING"), { value: null, projectIds: [worktree.id, project.id] });
+  assert.deepEqual(await store.read(worktree.id), {
+    entries: [{ key: "BOTH", value: "worktree" }], inherited: { rootPath: project.rootPath, keys: ["BOTH", "TOKEN"] },
+  });
+  assert.deepEqual(await store.read(project.id), { entries: [{ key: "BOTH", value: "main" }, { key: "TOKEN", value: "main" }] });
 });
 
 test("values become unreadable rather than failing reads when the device changes", async context => {

@@ -155,6 +155,8 @@ Before every plan, apply this **Gotcha Checklist** against source and user reque
 - Avoid commands that emit build artifacts, rewrite generated files, restart services, disturb watch tasks, or change shared runtime state unless the user or active instructions allow them.
 - Treat existing worktree changes as user-owned unless you know you made them.
 - Never revert user changes unless explicitly asked; restore user-owned state your actions damage, preserving concurrent changes.
+<!-- Agents assumed `.env` holds plaintext secrets, refused to read or copy it and handed copies to the user. Workbench keeps secrets in the encrypted project store; `.env` only names them. Store values derive their key from the folder, so copies elsewhere need them set again; linked worktrees fall back to their main checkout's. -->
+- `.env` files are plain config: read, copy and edit them with file tools. Secrets live there only as `${wb:<key>}` project store references the user sets with `wb store set`. Store values belong to one folder; linked worktrees also read their main checkout's, other copies need them set again. Tell the user about any plaintext secret you find.
 
 ### Change review
 
