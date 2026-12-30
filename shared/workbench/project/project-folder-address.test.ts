@@ -1,7 +1,7 @@
 /*
  * No production exports. Protect folder suffixes staying unique per daemon, cross-daemon collisions addressed by hostname,
- * folders and project sections ordering by their newest thread launch, and display paths gaining or losing their daemon
- * on demand.
+ * folders and project sections ordering by their newest thread launch, display paths gaining or losing their daemon
+ * on demand, and agent addresses reaching every project of a folder that hosts several.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -73,4 +73,20 @@ test("project sections run by their newest folder launch, each keeping its folde
     { target: folders[0].target, revision: 3 },
   ]).map(section => [section.ownerProjectId, section.folders.map(item => item.rootPath)]);
   assert.deepEqual(sections, [["wb", ["/wb-next", "/wb"]], ["dxlint", ["/dxlint"]], ["bak", ["/bak"]]]);
+});
+
+test("a folder hosting several projects answers its folder address with its git project, and each workspace by its file", () => {
+  const hosted = (name: string, kind: "git" | "workspace", rootPath: string, workspacePath?: string) =>
+    ({ name, hostname: "velvet", rootPath, project: { kind, workspacePath } });
+  const checkout = hosted("checkout", "git", "C:/GitHub/fluff4.me");
+  const workspace = hosted("workspace", "workspace", "C:/GitHub/fluff4.me", "C:/GitHub/fluff4.me/fluff4.me.code-workspace");
+  const names = (folders: readonly { name: string }[]) => folders.map(item => item.name);
+  assert.deepEqual(names(ProjectFolderAddress.matchHost([workspace, checkout], "velvet", "GitHub/fluff4.me")), ["checkout"]);
+  assert.deepEqual(names(ProjectFolderAddress.matchHost([workspace, checkout], "velvet", "fluff4.me/fluff4.me.code-workspace")), ["workspace"]);
+  assert.equal(ProjectFolderAddress.address(workspace), "velvet:C:/GitHub/fluff4.me/fluff4.me.code-workspace");
+
+  const front = hosted("front", "workspace", "C:/notes", "C:/notes/front.code-workspace");
+  const back = hosted("back", "workspace", "C:/notes", "C:/notes/back.code-workspace");
+  assert.deepEqual(names(ProjectFolderAddress.matchHost([front, back], "velvet", "notes")), ["front", "back"]);
+  assert.deepEqual(names(ProjectFolderAddress.matchHost([front, back], "velvet", "notes/back.code-workspace")), ["back"]);
 });

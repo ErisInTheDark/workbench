@@ -257,8 +257,7 @@ export default class WorkbenchAgentRelay {
     const targets = (project: WorkbenchLogicalProject) => project.locations.filter(location => location.project?.kind !== "daemon"
       && !(location.target.daemonId === originId && location.target.projectId === callerProjectId));
     const ownFolders = targets(own);
-    const listed = (folders: readonly WorkbenchLogicalProjectLocation[]) =>
-      folders.map(location => `${location.hostname}:${location.rootPath}`).join(", ") || "none";
+    const listed = (folders: readonly WorkbenchLogicalProjectLocation[]) => folders.map(ProjectFolderAddress.address).join(", ") || "none";
     const ownMatches = ProjectFolderAddress.matchHost(ownFolders, host, folder);
     if (ownMatches.length > 1) {
       return { failure: `Several folders of this project match ${address}; name one as <host>:<folder>. Folders: ${listed(ownFolders)}.` };

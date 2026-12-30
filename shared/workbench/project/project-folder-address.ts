@@ -3,7 +3,8 @@
  * - ProjectFolderOption: one selectable daemon folder (location facts plus owning project identity); `byRecentLaunch` orders folders newest thread launch first;
  *   `sectionsByRecentLaunch` groups them per owning project the same way.
  * - ProjectFolderAddress: per-daemon shortest folder suffixes, url-address derivation and resolution over a folder universe,
- *   agents' `<host>[:<folder>]` addresses, display paths with or without their daemon, and the checkout a worktree shares.
+ *   agents' `<host>[:<folder>]` addresses (matching, and the address each folder answers to), display paths with or without
+ *   their daemon, and the checkout a worktree shares.
  * - projectFolderOptions: build the folder universe from logical and plain project facts.
  */
 import type { WorkbenchLogicalProject, WorkbenchProjectOption } from "../../types.ts";
@@ -53,6 +54,11 @@ export namespace ProjectFolderOption {
 }
 
 type FolderAddressEntry = { folder: ProjectFolderOption; address: string[] };
+type AddressedFolder = {
+  hostname: string;
+  rootPath: string;
+  project?: Pick<WorkbenchProjectOption, "kind" | "workspacePath"> | null;
+};
 type FolderAddressIndex = {
   entries: readonly Readonly<FolderAddressEntry>[];
   byKey: ReadonlyMap<string, Readonly<FolderAddressEntry>>;
@@ -191,13 +197,27 @@ export namespace ProjectFolderAddress {
       : { host: address.slice(0, separator), folder: address.slice(separator + 1) || null };
   }
 
-  /** Folders on `host` (case-insensitive) whose root path is `folder` or ends with it as whole segments; every folder there without one. */
-  export function matchHost<Folder extends { hostname: string; rootPath: string }>(
-    folders: readonly Folder[], host: string, folder: string | null,
-  ): Folder[] {
+  /**
+   * Folders on `host` (case-insensitive) whose root path, or workspace file, is `folder` or ends with it as whole segments;
+   * every folder there without one. A checkout holding a workspace file is two projects at one root: its folder address
+   * names the git project, and the workspace answers by its file.
+   */
+  export function matchHost<Folder extends AddressedFolder>(folders: readonly Folder[], host: string, folder: string | null): Folder[] {
     const wanted = folder ? normalizedPath(folder) : null;
-    return folders.filter(candidate => candidate.hostname.toLowerCase() === host.toLowerCase()
-      && (!wanted || normalizedPath(candidate.rootPath) === wanted || normalizedPath(candidate.rootPath).endsWith(`/${wanted}`)));
+    const names = (path: string | undefined) => {
+      const normalized = path === undefined ? null : normalizedPath(path);
+      return normalized !== null && (normalized === wanted || normalized.endsWith(`/${wanted}`));
+    };
+    const matches = folders.filter(candidate => candidate.hostname.toLowerCase() === host.toLowerCase()
+      && (!wanted || names(candidate.rootPath) || names(candidate.project?.workspacePath)));
+    const roots = new Set(matches.map(candidate => normalizedPath(candidate.rootPath)));
+    const checkouts = matches.filter(candidate => candidate.project?.kind === "git");
+    return roots.size === 1 && checkouts.length === 1 ? checkouts : matches;
+  }
+
+  /** The `<host>:<path>` an agent names a folder by: a workspace's file, else its root. */
+  export function address(folder: AddressedFolder) {
+    return `${folder.hostname}:${folder.project?.workspacePath ?? folder.rootPath}`;
   }
 
   /** Each folder's shortest path suffix unique among the given folders on its daemon; worktrees marked `+name`. Input order. */
