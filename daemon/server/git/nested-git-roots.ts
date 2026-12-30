@@ -6,7 +6,7 @@
  *   owner when it has one.
  * - isNestedGitRoot: narrow a workspace root to a nested root.
  * - isNestedGitWorktreeRoot/isNestedGitSubmoduleRoot: narrow a workspace root to one nested kind.
- * - listNestedGitRoots: a project's nested roots, beside its configured ones.
+ * - listNestedGitRoots: a project's nested roots, beside its configured ones; roots Git refuses as foreign-owned stay out.
  * - withNestedGitRoots: add a project's nested roots to its Git arc roots.
  * - isConfiguredMultiRoot: whether a project has several catalogue roots, ignoring nested and machine roots.
  * - qualifiesGitArcRoot: whether Git arc paths in a root carry its `id:` prefix; machine roots never do.
@@ -22,9 +22,13 @@ import { readNestedGitWorktrees, readPopulatedGitSubmodules, resolveGitDirectory
 import { GitSubmodule } from "../lib/git-config-text";
 import { isPathWithinRoot, normalizeRelativePath } from "../lib/project-paths";
 import type { ResolvedProjectRoot } from "../lib/project";
+import { isTrustedGitRepository } from "../lib/workbench/git/git-repository-trust";
 import type { AgentEndpointProjectResolution } from "../lib/workbench/project/agent-endpoint-project";
 import type { WorkbenchGitClaimSnapshot } from "../stats/git-claim-observation";
 import { isMachineGitArcRoot } from "./machine-git-arc-roots";
+
+/** Refused roots already logged, so a stray folder reports once per process, not on every arc call. */
+const refusedRoots = new Set<string>();
 
 export type NestedGitCatalogProject = Pick<WorkbenchProjectOption, "id" | "kind" | "rootPath" | "roots">;
 
@@ -96,8 +100,9 @@ function rootIdText(value: string) {
 /**
  * Worktrees join only when catalogued: their registries resolve owners through the catalogue, which rejects unregistered
  * locations. Populated submodules join whether or not they are catalogued; uncatalogued ones are owned through their
- * containing project. A basename id is used unless it collides; colliding roots use their containing-root path, so an id
- * never depends on which siblings exist.
+ * containing project. Neither joins when Git refuses it as another user's: one stray folder must not fail every arc call.
+ * A basename id is used unless it collides; colliding roots use their containing-root path, so an id never depends on
+ * which siblings exist.
  */
 export async function listNestedGitRoots(
   configured: readonly ResolvedProjectRoot[],
@@ -124,14 +129,25 @@ export async function listNestedGitRoots(
       found.push({ absolute, containing: root, facts: submoduleFacts(keep, root.id, keep.mode === "commits" ? ownerOf(absolute) : undefined) });
     }
   }
+  const usable: typeof found = [];
+  for (const item of found) {
+    if (await isTrustedGitRepository(item.absolute)) usable.push(item);
+    else if (!refusedRoots.has(item.absolute)) {
+      refusedRoots.add(item.absolute);
+      logProcess({
+        source: "GIT", subject: `nested root ${item.absolute.slice(0, 200)}`, status: "skipped",
+        detail: "owned by another user, so Git refuses it; it stays outside its containing project's arc",
+      });
+    }
+  }
   const taken = new Set(configured.flatMap(({ id, name }) => [id.toLowerCase(), name.toLowerCase()]));
   const basenameCounts = new Map<string, number>();
-  for (const { absolute } of found) {
+  for (const { absolute } of usable) {
     const key = rootIdText(path.basename(absolute)).toLowerCase();
     basenameCounts.set(key, (basenameCounts.get(key) ?? 0) + 1);
   }
   const nested: NestedGitRoot[] = [];
-  for (const { absolute, containing, facts } of found) {
+  for (const { absolute, containing, facts } of usable) {
     const name = path.basename(absolute);
     const relativePath = normalizeRelativePath(path.relative(containing.root, absolute));
     const basenameId = rootIdText(name);

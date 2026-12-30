@@ -1,7 +1,7 @@
 /*
  * Exports:
  * - No production exports; tests protect nested worktree and submodule root discovery, keep modes, stable root ids,
- *   checkout ownership checks and claim stat attribution.
+ *   checkout ownership checks, leaving out roots Git refuses as foreign-owned, and claim stat attribution.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -80,6 +80,36 @@ test("only catalogued worktrees registered inside a project root join its arc", 
   assert.equal(resolved.project.roots[0].id, "main");
   assert.equal(resolved.root.id, "main");
   assert.ok(!resolved.project.roots.some(({ root }) => root === uncatalogued));
+});
+
+test("a nested worktree Git refuses as owned by someone else stays out of the arc instead of failing it", async (context) => {
+  const { addWorktree, main } = await createCheckout(context);
+  const trusted = await addWorktree(path.join(main, ".worktrees", "trusted"), "trusted");
+  const foreign = await addWorktree(path.join(main, ".worktrees", "foreign"), "foreign");
+  const names = ["GIT_TEST_ASSUME_DIFFERENT_OWNER", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
+    "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2"];
+  const saved = new Map(names.map(name => [name, process.env[name]]));
+  context.after(() => {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  // Every repository now looks foreign; only the checkout and one worktree are allowlisted, as a sandbox-made one is not.
+  const allowed = (folder: string) => folder.replace(/\\/gu, "/");
+  Object.assign(process.env, {
+    GIT_TEST_ASSUME_DIFFERENT_OWNER: "1", GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "",
+    GIT_CONFIG_KEY_1: "safe.directory", GIT_CONFIG_VALUE_1: allowed(main),
+    GIT_CONFIG_KEY_2: "safe.directory", GIT_CONFIG_VALUE_2: allowed(trusted),
+  });
+  const reported: string[] = [];
+  context.mock.method(console, "warn", (line: string) => { reported.push(String(line)); });
+  const catalog = [catalogProject("trusted", trusted), catalogProject("foreign", foreign)];
+  const resolved = await withNestedGitRoots(resolution(main), catalog);
+  assert.deepEqual(resolved.project.roots.filter(isNestedGitRoot).map(({ root }) => root), [trusted]);
+  await withNestedGitRoots(resolution(main), catalog);
+  assert.equal(reported.filter(line => line.includes(foreign)).length, 1, "the refused folder is reported once, not on every listing");
 });
 
 test("colliding nested worktree names fall back to their containing-root paths", async (context) => {
