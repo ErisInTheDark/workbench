@@ -280,6 +280,13 @@ export default class WorkbenchTurnRuntimeFeature {
         const entry = await lookup.requireThreadState().controller.getCanonicalThreadEntry(identity.projectId, identity.threadId);
         return entry && entry.entryKind !== "draft" ? { projectId: identity.projectId, lifecycle: entry.lifecycle } : null;
       },
+      readTurnItems: async (harness, threadId, turnId) => {
+        const identity = await identities.resolve({ harness, threadId: ThreadReferenceSchema.parse(threadId) });
+        const snapshot = identity && await transcriptReader.readSnapshot({ threadId: identity.threadId, turnIds: [turnId], turnLimit: 1 });
+        const turn = snapshot && transcriptReader.content(snapshot).turns.find(candidate => candidate.id === turnId);
+        if (!turn) throw new Error(`Turn ${turnId} is not in the canonical transcript.`);
+        return turn.items;
+      },
       interrupt: async (harness, threadId) => { await lookup.provider(harness).threads.interrupt(threadId); },
       inbox: { workbenchTurn: async (threadId, turn, options) => await ports.inbox().workbenchTurn(threadId, turn, options) },
       reportFailed: async (projectId, _harness, threadId) => await lookup.requireThreadState().controller.reportRecoveryFailed(projectId, threadId),

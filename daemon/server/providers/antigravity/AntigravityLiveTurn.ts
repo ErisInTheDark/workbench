@@ -5,7 +5,7 @@
  * - default AntigravityLiveTurn: drive one Workbench turn over an `agy acp` session from its first prompt to its single
  *   settlement: steers as further prompts (pending until agy's next step reads them), session updates into the transcript and context usage (a collapse marking agy's own
  *   compaction, timed by agy's pause before that step), permission requests through
- *   Workbench approvals (wb calls allowed outright, file edits answered by the thread's claims), and Stop as cancel then process restart.
+ *   Workbench approvals (wb calls allowed outright, file edits answered by the thread's claims), a quota notice ending its reply settling it as a usage-limit failure, and Stop as cancel then process restart.
  */
 import { logProcess } from "workbench-shared/process/process-log";
 import type { ProjectId, WorkbenchThreadId, WorkbenchTurnId } from "workbench-shared/workbench/identity";
@@ -23,6 +23,7 @@ import {
 import { AcpRequestError } from "./acp-wire";
 import { ANTIGRAVITY_SIGNED_OUT } from "./antigravity-process";
 import { antigravityClaimDenial, antigravityFileTargets } from "./antigravity-file-claims";
+import { antigravityQuotaNotice } from "./antigravity-quota-notice";
 import { antigravityStepTiming, antigravityStepTimingStart } from "./antigravity-step-timing";
 import { antigravitySteerBoundary, antigravitySteerQueued, type AntigravitySteerState } from "./antigravity-steers";
 import { antigravitySelfCompacted } from "./antigravity-usage";
@@ -35,6 +36,8 @@ type Settlement = "completed" | "failed" | "interrupted";
 const CANCEL_WAIT_MS = 10_000;
 /** agy answers prompts it cannot run for want of a sign-in with this code (t3code antigravityAuthSupport.ts#L189). */
 const SIGN_IN_REQUIRED = -32000;
+/** Enough of a reply's end to hold agy's quota notice line. */
+const REPLY_TAIL_CHARS = 2_000;
 
 interface Identity {
   /** The process scope, which names it in the harness and in MCP requests. */
@@ -58,6 +61,7 @@ export interface AntigravityLiveTurnSnapshot extends Identity {
   contextUsed?: number | null;
   /** Steers agy has not read yet. */
   steers?: AntigravitySteerState<WorkbenchSteerHistoryEntry>;
+  replyText?: string;
 }
 
 export interface AntigravityLiveTurnCollaborators {
@@ -124,6 +128,9 @@ export default class AntigravityLiveTurn {
   private steers: AntigravitySteerState<WorkbenchSteerHistoryEntry>;
   /** From construction, so a restored turn counts its first pause from the reload. */
   private stepTiming = antigravityStepTimingStart(Date.now());
+  /** The reply's text since agy's last tool call, where a quota stop would be its final line. */
+  private replyText: string;
+  private usageLimit: { resumeAt: number | null } | null = null;
   private resolveSettled!: () => void;
   private readonly settledPromise = new Promise<void>(resolve => { this.resolveSettled = resolve; });
 
@@ -135,6 +142,7 @@ export default class AntigravityLiveTurn {
     this.contextWindow = restored?.contextWindow ?? options.usage?.modelContextWindow ?? null;
     this.contextUsed = restored ? restored.contextUsed ?? null : options.usage?.last.totalTokens ?? null;
     this.steers = restored?.steers ?? { queued: [], replyOpen: false };
+    this.replyText = restored?.replyText ?? "";
     if (restored) {
       this.started = true;
       for (const id of restored.prompts) this.prompts.add(id);
@@ -151,7 +159,7 @@ export default class AntigravityLiveTurn {
       scope: this.scope, sessionId: this.options.sessionId, cwd: this.cwd, projectId: this.options.projectId,
       threadId: this.threadId, turnId: this.turnId, prompts: [...this.prompts], stopReasons: [...this.stopReasons],
       permissions: [...this.permissions].map(([key, pending]) => [key, { ...pending }]), contextWindow: this.contextWindow,
-      contextUsed: this.contextUsed, steers: this.steers, ...this.options.compaction ? { compaction: true as const } : {},
+      contextUsed: this.contextUsed, steers: this.steers, replyText: this.replyText, ...this.options.compaction ? { compaction: true as const } : {},
     };
   }
 
@@ -211,6 +219,10 @@ export default class AntigravityLiveTurn {
     await this.landSteers(boundary.delivered, { status: "sent", error: null });
     const timing = antigravityStepTiming(this.stepTiming, update, Date.now());
     this.stepTiming = timing.state;
+    if (update.sessionUpdate === "tool_call") this.replyText = "";
+    if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
+      this.replyText = (this.replyText + update.content.text).slice(-REPLY_TAIL_CHARS);
+    }
     if (update.sessionUpdate === "usage_update") {
       this.contextWindow = update.size > 0 ? update.size : this.contextWindow;
       const compacted = !this.options.compaction && antigravitySelfCompacted(this.contextUsed, update.used);
@@ -296,6 +308,11 @@ export default class AntigravityLiveTurn {
     if (this.prompts.size || this.stopped) return;
     this.ending = true;
     const last = this.stopReasons.at(-1);
+    const quota = last === "end_turn" && !this.failure ? antigravityQuotaNotice(this.replyText, Date.now()) : null;
+    if (quota) {
+      this.failure = quota.message;
+      this.usageLimit = { resumeAt: quota.resumeAt };
+    }
     if (last === "cancelled") await this.finish("interrupted");
     else if (last === "end_turn" && !this.failure) await this.finish("completed");
     else {
@@ -347,6 +364,7 @@ export default class AntigravityLiveTurn {
         projectId: this.options.projectId, turnStarted: null, displayLabel: null,
         lifecycle: { threadId: this.threadId, event: {
           kind: "turnCompleted", turnId: this.turnId, status, ...(status === "failed" && this.failure ? { error: this.failure } : {}),
+          ...(status === "failed" && this.usageLimit ? { usageLimit: this.usageLimit } : {}),
         } },
       });
       const turn = await this.options.readTurn();

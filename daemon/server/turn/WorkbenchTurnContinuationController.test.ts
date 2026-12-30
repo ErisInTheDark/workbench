@@ -1,4 +1,4 @@
-/* No production exports. Tests protect which turns core continues or refreshes, telling turns their provider resumed itself, the in-lane supersession check, and failure reporting. */
+/* No production exports. Tests protect which turns core continues or refreshes (never an idle nudge again), telling turns their provider resumed itself, the in-lane supersession check, and failure reporting. */
 import assert from "node:assert/strict";
 import { formatProcessLog } from "workbench-shared/process/process-log";
 import test from "node:test";
@@ -6,8 +6,9 @@ import { ProjectIdSchema, WorkbenchThreadIdSchema, WorkbenchTurnIdSchema } from 
 import type { WorkbenchProviderObservation } from "workbench-shared/workbench/provider/provider-observation";
 import type { WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import {
-  isWorkbenchThreadRecoveryInput, isWorkbenchUnfinishedTurnInput,
+  WORKBENCH_UNFINISHED_TURN_MESSAGE, isWorkbenchThreadRecoveryInput, isWorkbenchUnfinishedTurnInput,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
+import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import WorkbenchTurnRecoveryController from "../WorkbenchTurnRecoveryController";
 import WorkbenchHeldTurnEnds from "./WorkbenchHeldTurnEnds";
 import WorkbenchTurnContinuationController, { type WorkbenchTurnContinuationOptions } from "./WorkbenchTurnContinuationController";
@@ -20,7 +21,14 @@ const working: WorkbenchThreadLifecycle = {
   kind: "working", reason: "acceptedIntent", settled: false, agent: { agentStatus: "working", turnId },
 };
 
-const resumeOutcome = { whenCompactionDue: () => "compact" as const, onHeld: async () => assert.fail("not held") };
+const userMessage = (text: string): ThreadItem => ({
+  type: "userMessage", id: "user", clientId: null, content: [{ type: "text", text, text_elements: [] }],
+});
+const reply: ThreadItem = {
+  type: "agentMessage", id: "reply", text: "⚠ Individual quota reached.", phase: null, memoryCitation: null, delivery: null, questions: null,
+};
+
+const resumeOutcome ={ whenCompactionDue: () => "compact" as const, onHeld: async () => assert.fail("not held") };
 
 const completion = (status: "completed" | "interrupted" | "failed" = "completed"): WorkbenchProviderObservation => ({
   turnStarted: null, displayLabel: null, lifecycle: { threadId, event: { kind: "turnCompleted", turnId, status } },
@@ -32,6 +40,7 @@ function fixture(options: {
   live?: () => boolean;
   admit?: WorkbenchTurnContinuationOptions["inbox"]["workbenchTurn"];
   tell?: WorkbenchTurnContinuationOptions["tellResumedAfterRestart"];
+  items?: () => ThreadItem[];
 } = {}) {
   const coordinator = new WorkbenchTurnRecoveryController(() => undefined);
   const events: string[] = [];
@@ -42,6 +51,7 @@ function fixture(options: {
     coordinator,
     heldEnds,
     readLifecycle: async () => ({ projectId, lifecycle: options.lifecycle?.() ?? unfinished }),
+    readTurnItems: async () => options.items?.() ?? [userMessage("hi")],
     // The provider reports the interrupted turn's end while interrupting it.
     interrupt: async () => {
       events.push("interrupt");
@@ -75,6 +85,24 @@ test("only a completed turn that left its thread unfinished is continued, with t
   owner.observe("opencode", completion(), unfinished);
   await idle();
   assert.deepEqual(events, ["unfinished"]);
+});
+
+test("a nudged turn that only messaged is not nudged again; one that worked, or a turn that could not be read, decides alone", async () => {
+  const nudge = userMessage(WORKBENCH_UNFINISHED_TURN_MESSAGE);
+  const tool: ThreadItem = {
+    type: "dynamicToolCall", id: "tool", namespace: null, tool: "read_file", arguments: {}, status: "completed",
+    contentItems: null, success: true, durationMs: 1,
+  };
+  const continued = async (items: () => ThreadItem[]) => {
+    const { owner, events, idle } = fixture({ items });
+    owner.observe("claude", completion(), unfinished);
+    await idle();
+    return events;
+  };
+  assert.deepEqual(await continued(() => [nudge, reply]), [], "an idle nudge ends the chain");
+  assert.deepEqual(await continued(() => [nudge, reply, tool]), ["unfinished"], "a nudged turn that worked is nudged again");
+  assert.deepEqual(await continued(() => [userMessage("hi"), reply]), ["unfinished"], "a user's turn is always nudged once");
+  assert.deepEqual(await continued(() => { throw new Error("transcript unavailable"); }), [], "an unreadable turn is never nudged");
 });
 
 test("a turn its provider resumed itself after a restart is told so once, and a failed tell is only logged", async () => {

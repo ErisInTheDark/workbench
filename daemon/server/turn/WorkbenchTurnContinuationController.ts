@@ -3,7 +3,7 @@
  * - WorkbenchTurnContinuationTarget: one thread turn a hidden continuation follows.
  * - WorkbenchTurnContinuationOptions: lifecycle reads, interruption, the inbox hidden turns enter by, restart notice and failure ports.
  * - WorkbenchTurnAutoResume: what one auto resume sends, and its outcome callbacks.
- * - default WorkbenchTurnContinuationController: start hidden Workbench turns for every provider, waking agents whose turn ended unfinished, refreshing live turns on request (holding the refreshed turn's end until its resume carries the work) and carrying out auto resumes; a stop cancels them. Tells a turn its provider resumed itself after a restart what happened.
+ * - default WorkbenchTurnContinuationController: start hidden Workbench turns for every provider, waking agents whose turn ended unfinished (never again after a nudged turn that only talked), refreshing live turns on request (holding the refreshed turn's end until its resume carries the work) and carrying out auto resumes; a stop cancels them. Tells a turn its provider resumed itself after a restart what happened.
  */
 import type { ProcessLogPort } from "workbench-shared/process/process-log";
 import type { WorkbenchHarness } from "workbench-shared/types";
@@ -11,8 +11,9 @@ import type { ProjectId, WorkbenchThreadId, WorkbenchTurnId } from "workbench-sh
 import type { WorkbenchProviderObservation } from "workbench-shared/workbench/provider/provider-observation";
 import type { WorkbenchProviderThreads } from "workbench-shared/workbench/provider/provider-thread";
 import {
-  createWorkbenchThreadRecoveryId, createWorkbenchThreadRecoveryInput, createWorkbenchUnfinishedTurnInput,
+  createWorkbenchThreadRecoveryId, createWorkbenchThreadRecoveryInput, createWorkbenchUnfinishedTurnInput, isWorkbenchUnfinishedTurnInput,
 } from "workbench-shared/workbench/thread/thread-recovery-message";
+import type { ThreadItem } from "workbench-shared/workbench/thread/workbench-thread-items";
 import { getWorkbenchAutoResumeCause, getWorkbenchLifecycleTurnId, type WorkbenchThreadLifecycle } from "workbench-shared/workbench/thread/thread-state";
 import type WorkbenchTurnRecoveryController from "../WorkbenchTurnRecoveryController";
 import type { WorkbenchProviderHiddenTurn } from "../providers/WorkbenchProviderHandle";
@@ -33,6 +34,8 @@ export interface WorkbenchTurnContinuationOptions {
   readLifecycle(harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<{
     projectId: ProjectId; lifecycle: WorkbenchThreadLifecycle;
   } | null>;
+  /** A stored turn's items; throws when the transcript cannot be read. */
+  readTurnItems(harness: WorkbenchHarness, threadId: WorkbenchThreadId, turnId: WorkbenchTurnId): Promise<ThreadItem[]>;
   interrupt(harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<void>;
   inbox: Pick<WorkbenchThreadInbox, "workbenchTurn">;
   reportFailed(projectId: ProjectId, harness: WorkbenchHarness, threadId: WorkbenchThreadId): Promise<unknown>;
@@ -50,6 +53,18 @@ export interface WorkbenchTurnAutoResume {
   onHeld: () => Promise<void>;
   /** The thread stays armed: its lifecycle still says why it stopped, so nothing is reported as failed. */
   onFailed: () => void;
+}
+
+const MESSAGE_ITEMS = new Set<ThreadItem["type"]>(["userMessage", "agentMessage", "reasoning", "plan"]);
+
+/**
+ * A nudged turn that only talked changed nothing, so nudging it again would loop: a provider answering every turn with the
+ * same refusal or error text would otherwise be prompted forever.
+ */
+function isIdleNudge(items: readonly ThreadItem[]) {
+  const input = items.find(item => item.type === "userMessage");
+  return input?.type === "userMessage" && isWorkbenchUnfinishedTurnInput(input.content)
+    && items.every(item => MESSAGE_ITEMS.has(item.type));
 }
 
 type ProviderTurnFacts = Pick<WorkbenchProviderThreads, "latestTurn" | "isTurnLive">;
@@ -98,7 +113,8 @@ export default class WorkbenchTurnContinuationController {
         if (signal.aborted || !current || !this.options.coordinator.shouldContinue(current.lifecycle)) return false;
         // Runtime liveness can lag the completion that scheduled this; the stored turn reopening or a newer turn cannot.
         const latest = await threads.latestTurn(target.threadId);
-        return latest?.status === "completed" && latest.id === target.turnId;
+        if (latest?.status !== "completed" || latest.id !== target.turnId) return false;
+        return !isIdleNudge(await this.options.readTurnItems(harness, target.threadId, target.turnId));
       }, { id: `unfinished:${target.turnId}`, input: createWorkbenchUnfinishedTurnInput() });
     } catch (error) {
       // Draining for reload: the thread stays in needs attention, where manual recovery remains available.
