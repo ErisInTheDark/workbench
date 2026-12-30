@@ -12,6 +12,7 @@
  * - readGitProjectMetadata: read origin, portable `workbench.identity` and worktree classification without network access or a subprocess.
  * - readPopulatedGitSubmodules: populated submodules below a checkout, recursing through commits-mode ones.
  * - readNestedGitWorktrees: linked worktrees a checkout or its commits-mode submodules register, those checkouts excluded.
+ * - isNestedGitRootOf: whether a path is one of those worktrees or populated submodules, strictly inside the checkout.
  * - initGitRepository: create an empty Git repository in an existing folder.
  * - syncGitInfoExclude: replace one owner's block of exact root-anchored paths in the repository's `info/exclude`, keeping other lines.
  */
@@ -20,7 +21,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type { ChangeSummary } from "workbench-shared/types";
-import { comparablePath } from "./comparable-path";
+import { comparablePath, isPathInside } from "./comparable-path";
 import { readGitConfigValue, readGitSubmodules, type GitSubmodule } from "./git-config-text";
 import createKeyedExclusive from "./keyed-exclusive";
 import { gitProcesses } from "./workbench/git/GitProcessHost";
@@ -304,6 +305,14 @@ export async function readNestedGitWorktrees(checkout: string) {
   const registered = await resolveGitDirectory(root) ? await readRegisteredGitWorktrees(root) : [];
   for (const submodule of submodules) registered.push(...await readRegisteredGitWorktrees(submodule));
   return registered.filter(candidate => !checkouts.has(comparablePath(candidate)));
+}
+
+/** Whether `candidate` is a populated submodule or linked worktree strictly inside `checkout` and registered by it or one of its commits-mode submodules. */
+export async function isNestedGitRootOf(checkout: string, candidate: string) {
+  const nested = comparablePath(candidate);
+  if (nested === comparablePath(checkout) || !isPathInside(candidate, checkout)) return false;
+  if ((await readPopulatedGitSubmodules(checkout)).some(({ absolute }) => comparablePath(absolute) === nested)) return true;
+  return (await readNestedGitWorktrees(checkout)).some(registered => comparablePath(registered) === nested);
 }
 
 export async function isLinkedGitWorktree(rootDir: string) {

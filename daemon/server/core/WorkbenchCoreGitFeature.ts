@@ -14,7 +14,6 @@ import { NetworkGrant } from "workbench-shared/workbench/network/network-grants"
 import type { WorkbenchHarness } from "workbench-shared/types";
 import type { DaemonDatabaseRegistration, DaemonRuntimeObjects } from "../daemon-runtime-objects";
 import { HistoryQuerySchema } from "../database/history/history-query-contract";
-import { isPathWithinRoot } from "../lib/project-paths";
 import { projectRoot } from "../lib/project-root";
 import GitArcRegistry, { getGitArcLiveClaimPaths } from "../lib/workbench/git/GitArcRegistry";
 import { enableGitObjectMaintenance } from "../lib/workbench/git/git-object-maintenance";
@@ -164,11 +163,6 @@ export default class WorkbenchCoreGitFeature {
       )).rows[0]?.id ?? null,
       identities,
       resolveProjectFromCwd: async (cwd, ownerThreadId) => await projectCatalog.resolveAgentEndpointProjectFromCwd(cwd, { endpointName: "Thread Git", ownerThreadId }),
-      inNestedRoot: async (projectId, folder) => {
-        const project = await projectCatalog.resolveProjectById(projectId);
-        const nested = await listNestedGitRoots(project.roots, (await projectCatalog.readCatalog()).data);
-        return nested.some(root => isPathWithinRoot(folder, root.root));
-      },
       transitions,
       integrations: {
         listClaims: async repository => (await new GitArcRegistry(repository, resolveGitArcIdentity).list())

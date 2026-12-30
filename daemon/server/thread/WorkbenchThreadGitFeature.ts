@@ -1,6 +1,6 @@
 /*
  * Exports:
- * - WorkbenchThreadGitFeatureOptions: project and nested-root resolution, thread Git construction, stable transition,
+ * - WorkbenchThreadGitFeatureOptions: cwd project resolution, thread Git construction, stable transition,
  *   integration claim, arc transfer, thread mirror, submodule claim-check and folder rediscovery ports.
  * - WorkbenchThreadGitArcSend: one exported arc transfer the agent command host asks the user about and relays.
  * - WorkbenchThreadGitMirrorApproval: one mirror start the agent command host asks the user about.
@@ -14,8 +14,7 @@
  *   integration), `wb git transfer` sends, receives and
  *   staged-transfer housekeeping, `wb git mirror`, `wb git submodule` adds, removals, pin updates and syncs, and
  *   `wb git worktree` adds, lists and removals; pushes, commits, history edits, mirrors and submodule and worktree
- *   changes happen only as the user approved. A thread's commands also run
- *   in its project's nested repository roots, though the catalogue names those as their own projects.
+ *   changes happen only as the user approved.
  */
 import type http from "node:http";
 import path from "node:path";
@@ -218,9 +217,8 @@ export interface WorkbenchThreadGitFeatureOptions {
   selectionStore?: Pick<WorkbenchDatabaseController, "executeThreadGitSelection" | "findThreadGitCommitOwners" | "readThreadStateProject">;
   /** The thread's newest turn created by `time`, epoch milliseconds. */
   readTurnAt?(threadId: string, time: number): Promise<string | null>;
+  /** The project `ownerThreadId` acts in at `cwd`; a nested repository of its own checkout counts as its own project. */
   resolveProjectFromCwd(cwd: string, ownerThreadId?: string): Promise<{ cwd: string; project?: { id: ProjectId } }>;
-  /** Whether `folder` lies in a nested repository root (populated submodule, registered worktree) of project `projectId`. */
-  inNestedRoot?(projectId: ProjectId, folder: string): Promise<boolean>;
   transitions: Pick<WorkbenchThreadTransitionCoordinator, "read" | "run" | "runMany">;
   /** `wb git integrate`: live claims per thread, and re-running a blocked check whenever claims change. */
   integrations?: {
@@ -493,18 +491,11 @@ export default class WorkbenchThreadGitFeature {
     }
   }
 
-  /**
-   * The calling thread, acting in `resolved.cwd`. A nested repository root of its own project counts as that project,
-   * though the catalogue names the root's own; any other folder must belong to the thread's project.
-   */
+  /** The calling thread, which must belong to the project it acts in at `resolved.cwd`. */
   private async resolveCaller(body: Record<string, unknown>, resolved: { cwd: string; project?: { id: ProjectId } }) {
     const threadId = readString(body.threadId);
     if (!threadId) throw new Error("A managed Workbench thread id is required.");
-    const reference = ThreadReferenceSchema.parse(threadId);
-    const own = await this.options.identities.resolve({ threadId: reference });
-    if (own && resolved.project && own.projectId !== resolved.project.id
-      && await this.options.inNestedRoot?.(own.projectId, resolved.cwd)) return own;
-    const identity = await this.options.identities.resolve({ threadId: reference, projectId: resolved.project?.id });
+    const identity = await this.options.identities.resolve({ threadId: ThreadReferenceSchema.parse(threadId), projectId: resolved.project?.id });
     if (!identity) throw new Error("The managed thread has no Git storage identity.");
     return identity;
   }

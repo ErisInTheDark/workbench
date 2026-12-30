@@ -12,11 +12,11 @@ import { promisify } from "node:util";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { ProjectIdSchema } from "workbench-shared/workbench/identity";
 
+import { isNestedGitRootOf } from "../lib/git";
 import type { AgentEndpointProjectResolution } from "../lib/workbench/project/agent-endpoint-project";
 import {
   claimSnapshotsFor,
   isNestedGitRoot,
-  isNestedGitRootOf,
   isNestedGitWorktreeRoot,
   withNestedGitRoots,
   type NestedGitCatalogProject,

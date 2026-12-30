@@ -4,8 +4,6 @@
  * - NestedGitRootFacts/NestedGitRoot: Git arc root for a linked worktree (of the root or a submodule in it) or populated
  *   submodule inside a project root, with its kind, its keep mode (submodules), the containing root, and its own catalogue
  *   owner when it has one.
- * - isNestedGitRootOf: whether a path is a linked worktree or populated submodule inside, and registered by, a checkout
- *   or one of its commits-mode submodules.
  * - isNestedGitRoot: narrow a workspace root to a nested root.
  * - isNestedGitWorktreeRoot/isNestedGitSubmoduleRoot: narrow a workspace root to one nested kind.
  * - listNestedGitRoots: a project's nested roots, beside its configured ones.
@@ -77,12 +75,6 @@ function submoduleFacts(
   return owner
     ? { ...keep, containingRootId, projectId: owner.id, rootId: owner.roots[0]!.id }
     : { ...keep, containingRootId, projectId: null, rootId: null };
-}
-
-export async function isNestedGitRootOf(location: string, candidate: string) {
-  if (!isStrictlyInside(candidate, location)) return false;
-  if ((await readPopulatedSubmodules(location)).some(({ absolute }) => isSamePath(absolute, candidate))) return true;
-  return (await readNestedGitWorktrees(location)).some(registered => isSamePath(registered, candidate));
 }
 
 export function isNestedGitRoot(root: ResolvedProjectRoot): root is NestedGitRoot {

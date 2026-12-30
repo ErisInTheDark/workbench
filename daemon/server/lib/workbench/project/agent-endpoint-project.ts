@@ -2,8 +2,9 @@
  * Exports:
  * - AgentEndpointProjectResolution: validated cwd, project, owning root, and other projects sharing that deepest root.
  * - resolveAgentEndpointProjectFromProjects: resolve cwd against a supplied catalogue without admitting excluded checkouts;
- *   an owner project breaks ties between projects sharing the deepest matching root, and the rest are reported.
- * - AgentEndpointProjectResolverOptions: endpoint label and the thread whose project wins shared-root ties.
+ *   an owner project breaks ties between projects sharing the deepest matching root (the rest are reported) and owns
+ *   nested repositories (submodules, registered worktrees) its checkout holds, though the catalogue names their own.
+ * - AgentEndpointProjectResolverOptions: endpoint label and the thread whose project wins shared roots and its nested repositories.
  * - AgentEndpointProjectResolver: catalogue-owned cwd resolution port.
  */
 import fs from "node:fs/promises";
@@ -13,7 +14,7 @@ import { resolveDiscoveredProject, type ResolvedProject } from "../../project";
 import { normalizeRelativePath } from "../../project-paths";
 import type { WorkbenchProjectOption } from "workbench-shared/types";
 import type { ProjectId } from "workbench-shared/workbench/identity";
-import { isLinkedGitWorktree, resolveGitDirectory } from "../../git";
+import { isLinkedGitWorktree, isNestedGitRootOf, resolveGitDirectory } from "../../git";
 
 export interface AgentEndpointProjectResolution {
   cwd: string;
@@ -25,7 +26,10 @@ export interface AgentEndpointProjectResolution {
 
 export interface AgentEndpointProjectResolverOptions {
   endpointName?: string;
-  /** The thread acting at cwd; its project wins when several projects share the deepest root containing cwd. */
+  /**
+   * The thread acting at cwd; its project wins when several projects share the deepest root containing cwd, and when
+   * that root is a nested repository its own checkout registers.
+   */
   ownerThreadId?: string | null;
 }
 
@@ -89,10 +93,11 @@ async function findProjectMatchForCwd(
 
   const [deepest, ...rest] = matches.sort((left, right) => right.rootPath.length - left.rootPath.length);
   if (!deepest) return null;
-  const tied = [deepest, ...rest.filter(match => match.rootPath.length === deepest.rootPath.length)];
-  const owner = tied.length > 1 && ownerProjectId ? await ownerProjectId() : null;
-  const chosen = tied.find(match => match.project.id === owner) ?? deepest;
-  const shared = new Set(tied.map(match => match.project.id));
+  const owner = rest.length && ownerProjectId ? await ownerProjectId() : null;
+  const own = matches.find(match => match.project.id === owner);
+  const chosen = own && (own.rootPath.length === deepest.rootPath.length || await isNestedGitRootOf(own.rootPath, deepest.rootPath))
+    ? own : deepest;
+  const shared = new Set(matches.filter(match => match.rootPath.length === chosen.rootPath.length).map(match => match.project.id));
   shared.delete(chosen.project.id);
   return { match: chosen, sharedRootProjectIds: Array.from(shared) };
 }
@@ -112,7 +117,7 @@ export async function resolveAgentEndpointProjectFromProjects(
   { endpointName = "Agent endpoint", excludedRootPaths = [], ownerProjectId }: {
     endpointName?: string;
     excludedRootPaths?: readonly string[];
-    /** Read only when projects tie on the deepest root, so unambiguous resolutions never look up the owner. */
+    /** Read only when several projects contain cwd, so a cwd only one project holds never looks up the owner. */
     ownerProjectId?: () => Promise<ProjectId | null>;
   } = {},
 ): Promise<AgentEndpointProjectResolution> {

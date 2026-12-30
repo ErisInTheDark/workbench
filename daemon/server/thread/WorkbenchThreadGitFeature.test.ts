@@ -312,16 +312,16 @@ async function submoduleWorld(context: TestContext) {
   await init(wrapper);
   await git(wrapper, "commit", "-q", "--allow-empty", "-m", "start");
   const claimed: string[] = [];
-  /** Folders the catalogue names as another project, and which of those are nested roots of the wrapper's project. */
+  /** Folders the catalogue names as another project; the wrapper's threads act as the wrapper's project in its nested roots. */
   const foreign: string[] = [];
   const nestedRoots: string[] = [];
   const rediscovered: string[] = [];
   const feature = new WorkbenchThreadGitFeature({
     identities: threadGitIdentities(),
     resolveProjectFromCwd: async cwd => ({
-      cwd, project: { id: foreign.some(folder => isPathWithinRoot(cwd, folder)) ? testProjectIds.other : testProjectIds.project },
+      cwd, project: { id: foreign.some(folder => isPathWithinRoot(cwd, folder)) && !nestedRoots.some(root => isPathWithinRoot(cwd, root))
+        ? testProjectIds.other : testProjectIds.project },
     }),
-    inNestedRoot: async (projectId, folder) => projectId === testProjectIds.project && nestedRoots.some(root => isPathWithinRoot(folder, root)),
     transitions: new WorkbenchThreadTransitionCoordinator(),
     integrations: { listClaims: async () => [], waitForClaims: async () => assert.fail("no claim waits here") },
     submodules: {

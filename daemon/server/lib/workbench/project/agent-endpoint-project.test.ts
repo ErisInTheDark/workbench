@@ -1,12 +1,19 @@
-/* No production exports. Tests cwd resolution reporting projects that share the deepest matching root. */
+/*
+ * No production exports. Tests cwd resolution reporting projects that share the deepest matching root, and a thread
+ * acting as its own project in nested repositories its checkout registers.
+ */
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { promisify } from "node:util";
 import type { WorkbenchProjectOption } from "workbench-shared/types";
 import { testProjectIds } from "workbench-shared/workbench/test-identities";
 import WorkbenchTemporaryDirectory from "workbench-shared/WorkbenchTemporaryDirectory";
 import { resolveAgentEndpointProjectFromProjects } from "./agent-endpoint-project";
+
+const execFileAsync = promisify(execFile);
 
 async function sharedRoot(context: TestContext) {
   const temporary = await WorkbenchTemporaryDirectory.create("wb-endpoint-project-");
@@ -44,4 +51,47 @@ test("a deeper project owns cwd outright without reporting shallower ones", asyn
   const resolution = await resolveAgentEndpointProjectFromProjects([...projects, nested], cwd);
   assert.equal(resolution.project.id, testProjectIds.repo);
   assert.deepEqual(resolution.sharedRootProjectIds, []);
+});
+
+/** A checkout registering `vendor/lib` as a populated submodule, beside an unregistered clone; each catalogued as its own project. */
+async function nestedCheckout(context: TestContext) {
+  const temporary = await WorkbenchTemporaryDirectory.create("wb-endpoint-nested-");
+  context.after(() => temporary.dispose());
+  const checkout = await fs.realpath(temporary.path);
+  const submodule = path.join(checkout, "vendor", "lib");
+  const clone = path.join(checkout, "scratch", "clone");
+  for (const repository of [checkout, submodule, clone]) {
+    await fs.mkdir(path.join(repository, "src"), { recursive: true });
+    await execFileAsync("git", ["init", "-q"], { cwd: repository });
+  }
+  await fs.writeFile(path.join(checkout, ".gitmodules"), "[submodule \"lib\"]\n\tpath = vendor/lib\n\turl = https://example.com/lib.git\n", "utf8");
+  const option = (id: WorkbenchProjectOption["id"], rootPath: string): WorkbenchProjectOption => ({
+    id, kind: "git", lastCommitTimeMs: null, name: id, relativePath: id, rootPath,
+    roots: [{ id: path.basename(rootPath), isPrimary: true, name: path.basename(rootPath), relativePath: ".", rootPath }],
+  });
+  return {
+    submodule, clone,
+    projects: [option(testProjectIds.first, checkout), option(testProjectIds.second, submodule), option(testProjectIds.repo, clone)],
+  };
+}
+
+test("a thread acting in a nested repository of its own checkout acts as its own project", async context => {
+  const { submodule, projects } = await nestedCheckout(context);
+  const resolution = await resolveAgentEndpointProjectFromProjects(projects, path.join(submodule, "src"), { ownerProjectId: async () => testProjectIds.first });
+  assert.equal(resolution.project.id, testProjectIds.first);
+});
+
+test("the nested repository stays its own project for its own threads, other projects' threads and no thread", async context => {
+  const { submodule, projects } = await nestedCheckout(context);
+  const cwd = path.join(submodule, "src");
+  for (const owner of [testProjectIds.second, testProjectIds.other, null]) {
+    const resolution = await resolveAgentEndpointProjectFromProjects(projects, cwd, { ownerProjectId: async () => owner });
+    assert.equal(resolution.project.id, testProjectIds.second);
+  }
+});
+
+test("a clone the checkout does not register stays its own project even for the checkout's threads", async context => {
+  const { clone, projects } = await nestedCheckout(context);
+  const resolution = await resolveAgentEndpointProjectFromProjects(projects, path.join(clone, "src"), { ownerProjectId: async () => testProjectIds.first });
+  assert.equal(resolution.project.id, testProjectIds.repo);
 });

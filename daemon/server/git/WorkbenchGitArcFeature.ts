@@ -82,9 +82,9 @@ import GitArcProposalDiffController, { type GitArcProposalDiffStore } from "../l
 import GitArcMutations, { type GitArcWaitPhase } from "./GitArcMutations";
 import WorkbenchGitArcWaitController from "./WorkbenchGitArcWaitController";
 import type { GitArcEditOwner, GitArcEditPendingCheck } from "../lib/workbench/git/GitArcEditSessionController";
+import { isNestedGitRootOf } from "../lib/git";
 import {
   claimSnapshotsFor,
-  isNestedGitRootOf,
   qualifiesGitArcRoot,
   withNestedGitRoots,
   type NestedGitCatalogProject,

@@ -23,7 +23,7 @@ import type { WorkbenchQuestionnaireControllerOptions } from "../interactions/Wo
 export function createWorkbenchQuestionnaireStatePorts(
   owners: NativeTranscriptIdentityOwners,
   state: Pick<WorkbenchThreadStateController, "getCanonicalThreadEntry" | "setPendingQuestionnaire" | "clearPendingQuestionnaire" | "subscribe">,
-  /** The cwd project the questionnaire caller acts in; the caller breaks ties between projects sharing a root. */
+  /** The cwd project the questionnaire caller acts in, which counts its own checkout's nested repositories as its own. */
   resolveProject: (cwd: string, callerThreadId: string) => Promise<ProjectId>,
 ): Pick<WorkbenchQuestionnaireControllerOptions, "clearPending" | "publishPending" | "resolveThread" | "subscribePending"> {
   const { threads, items } = owners;
